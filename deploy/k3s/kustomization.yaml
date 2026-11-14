@@ -46,3 +46,4 @@ configMapGenerator:
       - LLM_MODEL=gemini-4-argon-high
       - LLM_TIMEOUT_MS=120000
       - ADSENSE_ENABLED=false
+      - GOOGLE_SITE_VERIFICATION=

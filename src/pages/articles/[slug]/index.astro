@@ -3,6 +3,7 @@ import BaseLayout from "../../../layouts/BaseLayout.astro";
 import AdSlot from "../../../components/AdSlot.astro";
 import { renderSafeMarkdown } from "../../../components/markdown";
 import {
+  blogPostingJsonLd,
   formatIsoDateTime,
   formatKoreanDate,
   getCategoryMeta,
@@ -38,6 +39,7 @@ const sourceMap = new Map(article.sources.map((src) => [src.sourceId, src]));
   ogType="article"
   publishedTime={article.publishedAt}
   modifiedTime={article.updatedAt}
+  jsonLd={blogPostingJsonLd(article)}
 >
   <article aria-labelledby="article-title">
     <header class="article-header">

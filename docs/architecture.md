@@ -61,31 +61,32 @@ persisted status, never a fabricated successful API response.
 
 ## Environment contract
 
-| Variable                  | Default / meaning                                                                |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `SITE_URL`                | `https://blog.jclee.me`; canonical site origin                                   |
-| `BLOG_DATA_DIR`           | `/data`; absolute local persistent storage root                                  |
-| `BLOG_INITIAL_SITE`       | `/app/dist`; credential-free initial static site                                 |
-| `PORT`                    | `8080`; HTTP server listens on `0.0.0.0`                                         |
-| `BLOG_ARTICLES_FILE`      | Unset for initial build; absolute JSON snapshot file for a release               |
-| `BLOG_BUILD_OUT`          | `dist`; release builder supplies `Build.outputDir`                               |
-| `BLOG_BUILD_CACHE`        | `./.astro`; release builder supplies an isolated writable cache                  |
-| `SOURCE_CONFIG_PATH`      | `/app/config/sources.json`; automation-owned source allow-list                   |
-| `HTTP_TIMEOUT_MS`         | `15000`; bounded source/report requests                                          |
-| `SOURCE_MAX_BYTES`        | `500000`; bounded source response body                                           |
-| `SOURCE_MAX_AGE_HOURS`    | `168`; automation publication freshness policy                                   |
-| `MAX_NEW_ARTICLES`        | `1`; daily creation limit                                                        |
-| `LLM_BASE_URL`            | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                            |
-| `LLM_MODEL`               | `gemini-4-argon-high`; candidate verified by prior platform discovery            |
-| `LLM_API_KEY`             | Required for generation; blog-specific Secret, never a shared app key            |
-| `LLM_TIMEOUT_MS`          | `120000`; bounded model request                                                  |
-| `GOOGLE_CLIENT_ID`        | Optional configured Google OAuth client                                          |
-| `GOOGLE_CLIENT_SECRET`    | Secret; optional until consent/integration configured                            |
-| `GOOGLE_REFRESH_TOKEN`    | Secret issued after actual user consent                                          |
-| `SEARCH_CONSOLE_SITE_URL` | Exact verified property, e.g. `sc-domain:blog.jclee.me`                          |
-| `ADSENSE_ACCOUNT_ID`      | Real report account, e.g. the API's `accounts/...` resource                      |
-| `ADSENSE_PUBLISHER_ID`    | Real approved `ca-pub-...` ID; absent by default                                 |
-| `ADSENSE_ENABLED`         | `false`; site emits no ad scripts unless explicitly enabled with a valid real ID |
+| Variable                   | Default / meaning                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `SITE_URL`                 | `https://blog.jclee.me`; canonical site origin                                      |
+| `BLOG_DATA_DIR`            | `/data`; absolute local persistent storage root                                     |
+| `BLOG_INITIAL_SITE`        | `/app/dist`; credential-free initial static site                                    |
+| `PORT`                     | `8080`; HTTP server listens on `0.0.0.0`                                            |
+| `BLOG_ARTICLES_FILE`       | Unset for initial build; absolute JSON snapshot file for a release                  |
+| `BLOG_BUILD_OUT`           | `dist`; release builder supplies `Build.outputDir`                                  |
+| `BLOG_BUILD_CACHE`         | `./.astro`; release builder supplies an isolated writable cache                     |
+| `SOURCE_CONFIG_PATH`       | `/app/config/sources.json`; automation-owned source allow-list                      |
+| `HTTP_TIMEOUT_MS`          | `15000`; bounded source/report requests                                             |
+| `SOURCE_MAX_BYTES`         | `500000`; bounded source response body                                              |
+| `SOURCE_MAX_AGE_HOURS`     | `168`; automation publication freshness policy                                      |
+| `MAX_NEW_ARTICLES`         | `1`; daily creation limit                                                           |
+| `LLM_BASE_URL`             | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                               |
+| `LLM_MODEL`                | `gemini-4-argon-high`; candidate verified by prior platform discovery               |
+| `LLM_API_KEY`              | Required for generation; blog-specific Secret, never a shared app key               |
+| `LLM_TIMEOUT_MS`           | `120000`; bounded model request                                                     |
+| `GOOGLE_CLIENT_ID`         | Optional configured Google OAuth client                                             |
+| `GOOGLE_CLIENT_SECRET`     | Secret; optional until consent/integration configured                               |
+| `GOOGLE_REFRESH_TOKEN`     | Secret issued after actual user consent                                             |
+| `SEARCH_CONSOLE_SITE_URL`  | Exact verified property, e.g. `sc-domain:blog.jclee.me`                             |
+| `ADSENSE_ACCOUNT_ID`       | Real report account, e.g. the API's `accounts/...` resource                         |
+| `ADSENSE_PUBLISHER_ID`     | Real approved `ca-pub-...` ID; absent by default; a valid ID also serves `/ads.txt` |
+| `GOOGLE_SITE_VERIFICATION` | Search Console meta token (`[A-Za-z0-9_-]{10,100}`); empty emits no meta tag        |
+| `ADSENSE_ENABLED`          | `false`; site emits no ad scripts unless explicitly enabled with a valid real ID    |
 
 The core only reads `BLOG_ARTICLES_FILE` in `loadBuildArticles()`. Astro config
 reads the site/build variables. The automation lane parses operational

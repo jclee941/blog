@@ -6,7 +6,14 @@ import editorialCss from "../styles/editorial.css?raw";
 import articleCss from "../styles/article.css?raw";
 import SiteHeader from "../components/SiteHeader.astro";
 import SiteFooter from "../components/SiteFooter.astro";
-import { SITE_META, canonicalUrl, resolveAdSenseConfig } from "../components/site-data";
+import {
+  SITE_META,
+  canonicalUrl,
+  resolveAdSenseConfig,
+  resolveSiteVerification,
+  serializeJsonLd,
+  type JsonLd,
+} from "../components/site-data";
 
 export interface Props {
   readonly title: string;
@@ -17,6 +24,7 @@ export interface Props {
   readonly publishedTime?: string;
   readonly modifiedTime?: string;
   readonly noindex?: boolean;
+  readonly jsonLd?: JsonLd;
 }
 
 const {
@@ -28,12 +36,14 @@ const {
   publishedTime,
   modifiedTime,
   noindex = false,
+  jsonLd,
 } = Astro.props;
 
 const fullTitle = title === SITE_META.title ? title : `${title} | ${SITE_META.title}`;
 const canonical = canonicalUrl(canonicalPath);
 const rssUrl = canonicalUrl("/rss.xml");
 const adConfig = resolveAdSenseConfig();
+const siteVerification = resolveSiteVerification();
 const inlineStyles = `${tokensCss}\n${baseCss}\n${chromeCss}\n${editorialCss}\n${articleCss}`;
 ---
 
@@ -45,6 +55,7 @@ const inlineStyles = `${tokensCss}\n${baseCss}\n${chromeCss}\n${editorialCss}\n$
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex, follow" />}
+    {siteVerification && <meta name="google-site-verification" content={siteVerification} />}
     <link rel="canonical" href={canonical} />
     <link rel="alternate" type="application/rss+xml" title={`${SITE_META.title} RSS 피드`} href={rssUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -55,6 +66,10 @@ const inlineStyles = `${tokensCss}\n${baseCss}\n${chromeCss}\n${editorialCss}\n$
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    {jsonLd && <script type="application/ld+json" set:html={serializeJsonLd(jsonLd)} />}
     {publishedTime && <meta property="article:published_time" content={publishedTime} />}
     {modifiedTime && <meta property="article:modified_time" content={modifiedTime} />}
 

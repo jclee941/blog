@@ -112,19 +112,78 @@ export type AdSenseConfig =
   | { readonly enabled: false }
   | { readonly enabled: true; readonly publisherId: string };
 
+export function resolvePublisherId(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const parsed = AdSenseIdSchema.safeParse(env["ADSENSE_PUBLISHER_ID"]?.trim() ?? "");
+  return parsed.success ? parsed.data : null;
+}
+
 export function resolveAdSenseConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): AdSenseConfig {
-  const enabledRaw = env["ADSENSE_ENABLED"]?.trim().toLowerCase();
-  const publisherRaw = env["ADSENSE_PUBLISHER_ID"]?.trim() ?? "";
-  if (enabledRaw !== "true") {
+  const publisherId = resolvePublisherId(env);
+  if (env["ADSENSE_ENABLED"]?.trim().toLowerCase() !== "true" || publisherId === null) {
     return { enabled: false };
   }
-  const parsed = AdSenseIdSchema.safeParse(publisherRaw);
-  if (!parsed.success) {
-    return { enabled: false };
-  }
-  return { enabled: true, publisherId: parsed.data };
+  return { enabled: true, publisherId };
+}
+
+/** ads.txt body, or null when no valid publisher ID is configured (the route then emits no file). */
+export function resolveAdsTxt(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const publisherId = resolvePublisherId(env);
+  return publisherId === null
+    ? null
+    : `google.com, ${publisherId.replace(/^ca-/, "")}, DIRECT, f08c47fec0942fa0\n`;
+}
+
+const SiteVerificationSchema = z.string().regex(/^[A-Za-z0-9_-]{10,100}$/);
+
+export function resolveSiteVerification(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const parsed = SiteVerificationSchema.safeParse(env["GOOGLE_SITE_VERIFICATION"]?.trim() ?? "");
+  return parsed.success ? parsed.data : null;
+}
+
+export type JsonLd = Readonly<Record<string, unknown>>;
+
+/** JSON for an inline ld+json script; "<" is escaped so content cannot close the tag. */
+export function serializeJsonLd(data: JsonLd): string {
+  return JSON.stringify(data).replaceAll("<", "\\u003c");
+}
+
+const SITE_ORGANIZATION = { "@type": "Organization", name: SITE_META.title } as const;
+
+export function websiteJsonLd(): JsonLd {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_META.title,
+    description: SITE_META.description,
+    url: canonicalUrl("/"),
+    inLanguage: "ko",
+  };
+}
+
+export function blogPostingJsonLd(article: Article): JsonLd {
+  const url = canonicalUrl(`/articles/${article.slug}/`);
+  return {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: article.title,
+    description: article.description,
+    datePublished: article.publishedAt,
+    dateModified: article.updatedAt,
+    inLanguage: "ko",
+    url,
+    mainEntityOfPage: { "@type": "WebPage", "@id": url },
+    author: SITE_ORGANIZATION,
+    publisher: SITE_ORGANIZATION,
+    citation: article.sources.map((source) => source.url),
+  };
 }
 
 function assertNever(value: never): never {

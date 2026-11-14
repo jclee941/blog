@@ -1,7 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import ArticleLedger from "../components/ArticleLedger.astro";
-import { CATEGORIES, SITE_META, getSortedArticles } from "../components/site-data";
+import { CATEGORIES, SITE_META, getSortedArticles, websiteJsonLd } from "../components/site-data";
 
 const articles = getSortedArticles();
 ---
@@ -11,6 +11,7 @@ const articles = getSortedArticles();
   description={SITE_META.description}
   canonicalPath="/"
   currentPath="/"
+  jsonLd={websiteJsonLd()}
 >
   <section class="editorial-intro" aria-labelledby="home-heading">
     <h1 id="home-heading">1차 공식 문서에 기반한 개발·운영·자동화 기술 기록</h1>

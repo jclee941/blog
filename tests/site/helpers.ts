@@ -8,6 +8,7 @@ export function runAstroBuild(options: {
   readonly siteUrl?: string;
   readonly adsenseEnabled?: string;
   readonly adsensePublisherId?: string;
+  readonly googleSiteVerification?: string;
 }): void {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -15,7 +16,8 @@ export function runAstroBuild(options: {
       value !== undefined &&
       key !== "BLOG_ARTICLES_FILE" &&
       key !== "ADSENSE_ENABLED" &&
-      key !== "ADSENSE_PUBLISHER_ID"
+      key !== "ADSENSE_PUBLISHER_ID" &&
+      key !== "GOOGLE_SITE_VERIFICATION"
     ) {
       env[key] = value;
     }
@@ -31,6 +33,10 @@ export function runAstroBuild(options: {
   }
   if (options.adsensePublisherId !== undefined) {
     env["ADSENSE_PUBLISHER_ID"] = options.adsensePublisherId;
+  }
+
+  if (options.googleSiteVerification !== undefined) {
+    env["GOOGLE_SITE_VERIFICATION"] = options.googleSiteVerification;
   }
 
   const proc = Bun.spawnSync(["bun", "--bun", "astro", "build"], {
