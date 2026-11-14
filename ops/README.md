@@ -31,11 +31,12 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 Create each from a file or stdin so the value never appears in argv or shell history, for example
 `kubectl -n blog create secret generic blog-llm --from-file=LLM_API_KEY=/dev/stdin`.
 
-## Runner image (digest pending)
+## Runner image
 
-`deploy/k3s/ci/runner.yaml` uses `registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb` (tag from the
-sources in `.cicd/runner`). The image is not pushed yet, so it carries **no digest**. After the authorized
-one-time build and push, append `@sha256:<digest>` to that image line. The runner keeps its identity on the
+`deploy/k3s/ci/runner.yaml` uses
+`registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f`
+(tag from the sources in `.cicd/runner`, index digest from the one-time push on 2026-11-14). When the runner
+sources change, rebuild and push the new tag, then replace both tag and digest on that image line. The runner keeps its identity on the
 `runner-state` PVC (local-path, 64Mi, `/runner-state`); the registration Secret is only read on the first start.
 
 ## Rollout order (not done yet)

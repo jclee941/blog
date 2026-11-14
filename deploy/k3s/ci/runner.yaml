@@ -48,10 +48,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: github-runner
-          # PENDING ROLLOUT: the image is built from .cicd/runner and not yet pushed, so no digest exists.
+          # Built from .cicd/runner and pushed once (2026-11-14); pinned by index digest (see ops/README.md).
           # The tag is the first 16 hex of `sha256sum Dockerfile entrypoint.sh | sha256sum` run in .cicd/runner.
-          # After the authorized one-time push, append @sha256:<digest> here (see ops/README.md).
-          image: registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb
+          image: registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f
           env:
             - { name: GITHUB_REPOSITORY, value: jclee941/blog }
             - name: RUNNER_NAME
