@@ -158,7 +158,8 @@ else
 				"WP_APP_PASSWORD" => base64_encode(trim(file_get_contents($argv[1]))),
 			],
 		];
-		file_put_contents($argv[5], json_encode($body));
+		// apply-patch+yaml is parsed as YAML 1.1, which rejects the \/ escape json_encode emits by default.
+		file_put_contents($argv[5], json_encode($body, JSON_UNESCAPED_SLASHES));
 	' "$work/app-password" "$secret" "$namespace" "$publisher" "$work/secret-apply.json"
 	rm -f "$work/app-password"
 	# Server-side apply: creates or replaces the Secret; no last-applied annotation copies the data.
