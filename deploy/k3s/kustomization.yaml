@@ -24,6 +24,7 @@ labels:
 images:
   - name: registry.jclee.me/blog/app
     newTag: src-c7cb8b866716abef
+    digest: sha256:663c472e16d2aef8cce01d22092efc42d466cede98a7492752a749836c4d6a5b
 configMapGenerator:
   # Non-secret process environment (names from docs/architecture.md). Credentials are Secrets.
   - name: blog-env
