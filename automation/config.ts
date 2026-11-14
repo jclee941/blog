@@ -17,6 +17,8 @@ const EnvSchema = z.object({
   SOURCE_MAX_BYTES: positive.max(500000).default(500000),
   SOURCE_MAX_AGE_HOURS: positive.max(8760).default(168),
   MAX_NEW_ARTICLES: z.coerce.number().int().min(0).max(1).default(1),
+  // Minimum visible body characters per article (see length.ts for what is counted).
+  MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
   LLM_BASE_URL: HttpUrlSchema.default("http://ytauto-cpa.youtube.svc.cluster.local:8317/v1"),
   LLM_MODEL: z.string().min(1).max(120).default("gemini-4-argon-high"),
   LLM_API_KEY: optionalSecret,

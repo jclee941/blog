@@ -3,16 +3,17 @@ import { ArticleIdSchema, BlogStore, SlugSchema, StorageError, digest } from "..
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
-import { generate } from "./model";
+import { generateLongEnough } from "./model";
 import { checkPublicContent, validateArticle } from "./validate";
 import { connect, publishPost, publishedPost } from "./wordpress";
-import { chooseTrend, trendPick } from "./trends";
+import { chooseTrend, rejectTrend, rememberTrend, trendPick } from "./trends";
 import { WorkerError } from "./http";
 
 export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
+  "article-too-short",
   "invalid-external-data",
   "model-empty-response",
   "model-changed-identity",
@@ -103,29 +104,42 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           ) {
             throw new WorkerError("daily-limit-reached");
           }
-          const chosen =
-            input.command === "daily" && !trend && env.TOPIC_MODE === "trends"
-              ? await chooseTrend({ store, lease, env, signal: cancellation.signal }, id)
-              : null;
-          if (chosen) {
-            trend = chosen.pick;
-            config = chosen.pick.config;
+          const write = async (found: Awaited<ReturnType<typeof collect>>, topic: typeof trend) => {
+            const sources = found.map((s) => store.content.saveSource(lease, s));
+            const used = new Set(
+              store.content
+                .listApproved()
+                .filter((a) => a.id !== id)
+                .flatMap((a) => a.sources.map((s) => s.sourceId)),
+            );
+            const eligible = sources.filter((s) => !used.has(s.id));
+            if (!eligible.length) throw new WorkerError("no-new-source-revisions");
+            return generateLongEnough(
+              { id, sources: eligible, previous, trend: topic },
+              env,
+              cancellation.signal,
+            );
+          };
+          if (input.command === "daily" && !trend && env.TOPIC_MODE === "trends") {
+            const context = { store, lease, env, signal: cancellation.signal };
+            // A trend whose article stays too short is rejected; the next trend is tried.
+            while (!article) {
+              const chosen = await chooseTrend(context, id);
+              try {
+                article = await write(chosen.sources, chosen.pick);
+              } catch (error) {
+                if (!(error instanceof WorkerError && error.code === "article-too-short"))
+                  throw error;
+                rejectTrend(context, chosen.pick.keyword, id);
+                continue;
+              }
+              trend = chosen.pick;
+              config = chosen.pick.config;
+              rememberTrend(context, chosen.pick, id);
+            }
+          } else {
+            article = await write(await collect(config, env, cancellation.signal), trend);
           }
-          const fetched = chosen?.sources ?? (await collect(config, env, cancellation.signal));
-          const sources = fetched.map((s) => store.content.saveSource(lease, s));
-          const used = new Set(
-            store.content
-              .listApproved()
-              .filter((a) => a.id !== id)
-              .flatMap((a) => a.sources.map((s) => s.sourceId)),
-          );
-          const eligible = sources.filter((s) => !used.has(s.id));
-          if (!eligible.length) throw new WorkerError("no-new-source-revisions");
-          article = await generate(
-            { id, sources: eligible, previous, trend },
-            env,
-            cancellation.signal,
-          );
           // A rejected draft is not persisted, so its retry makes a fresh model call.
           // A transient link-check failure says nothing about the draft: keep it.
           try {

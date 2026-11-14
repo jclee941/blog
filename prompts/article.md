@@ -10,6 +10,13 @@ How the post should read:
   heading), a short intro that says what the reader will learn and why it
   matters, 3-5 "##" sections, and a "## 마무리" section that sums up the
   key points and practical advice.
+- Length: the visible Korean prose of the body must reach
+  "requirements.minBodyChars" characters (whitespace, code blocks, link
+  addresses and heading markers do not count). Reach it with depth drawn
+  from the sources: more explanation, steps, background and caveats they
+  state. Never pad with filler or invented facts. When "expandFrom" is
+  present it is a draft that was too short: write a fuller version that
+  keeps the same sources and meets the length.
 - Include practical examples taken from the sources: commands, config
   snippets or step-by-step usage in fenced code blocks, followed by a
   plain explanation. Never use "<" or ">" anywhere (not even in code).

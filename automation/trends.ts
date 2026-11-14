@@ -63,6 +63,8 @@ export type TrendContext = {
 
 const pickKey = (id: ArticleId) => `trend-pick:${id}`;
 const coverageKey = (keyword: string) => `trend:${normalize(keyword).slice(0, 200)}`;
+const rejectedKey = (id: ArticleId, keyword: string) =>
+  `trend-rejected:${id}:${normalize(keyword).slice(0, 200)}`;
 /** Spacing, punctuation and case never make a keyword new. */
 const normalize = (text: string) =>
   text
@@ -80,8 +82,8 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 
 /**
  * Highest-traffic trend that is uncovered, passes the deny-list and the model's safety check,
- * and has enough fetchable news. The choice is recorded before generation so a retry or a
- * refresh reuses the same topic and sources.
+ * and has enough fetchable news, skipping topics already rejected for this article. The caller
+ * records the choice with rememberTrend once an article was written from it.
  */
 export async function chooseTrend(context: TrendContext, id: ArticleId) {
   const { store, env, signal } = context;
@@ -104,6 +106,7 @@ export async function chooseTrend(context: TrendContext, id: ArticleId) {
         t.news.length > 0 &&
         normalize(t.keyword) !== "" &&
         !covered(store, approved, t) &&
+        store.jobs.get(rejectedKey(id, t.keyword))?.status !== "succeeded" &&
         ![t.keyword, ...t.news.map((n) => n.title)].some((text) =>
           deny.some((term) => normalize(text).includes(term)),
         ),
@@ -124,11 +127,20 @@ export async function chooseTrend(context: TrendContext, id: ArticleId) {
       traffic: trend.traffic,
       config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
     });
-    record(context, coverageKey(trend.keyword), id);
-    record(context, pickKey(id), JSON.stringify(pick));
     return { pick, sources };
   }
   throw new WorkerError("no-eligible-trend", true);
+}
+
+/** Marks the trend covered and keeps its sources for a retry or refresh of this article. */
+export function rememberTrend(context: TrendContext, pick: TrendPick, id: ArticleId): void {
+  record(context, coverageKey(pick.keyword), id);
+  record(context, pickKey(id), JSON.stringify(pick));
+}
+
+/** A trend whose article stayed too short is not tried again for this article. */
+export function rejectTrend(context: TrendContext, keyword: string, id: ArticleId): void {
+  record(context, rejectedKey(id, keyword), "article-too-short");
 }
 
 function covered(store: BlogStore, approved: readonly Article[], trend: Trend): boolean {

@@ -22,6 +22,12 @@ export async function fixture() {
     // Keywords the safety classifier denies; every other topic is allowed.
     modelDeny: [] as string[],
     classifyCount: 0,
+    // Body length: filler repeats in the first answer and in an answer to an expansion request.
+    repeats: 1,
+    expandedRepeats: null as number | null,
+    expansions: 0,
+    // Trends whose answers stay short even when expansion is requested.
+    shortTrends: [] as string[],
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const server = Bun.serve({
@@ -75,7 +81,19 @@ export async function fixture() {
             }),
           );
         }
-        const template = z.object({ template: ArticleSchema }).parse(JSON.parse(content)).template;
+        const request = z
+          .object({
+            template: ArticleSchema,
+            trend: z.object({ keyword: z.string() }).optional(),
+            expandFrom: z.string().optional(),
+          })
+          .parse(JSON.parse(content));
+        const template = request.template;
+        const expanding = request.expandFrom !== undefined;
+        if (expanding) state.expansions++;
+        const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");
+        const repeats =
+          expanding && !stayShort ? (state.expandedRepeats ?? state.repeats) : state.repeats;
         const links = template.sources.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
         const article = {
           ...template,
@@ -85,7 +103,7 @@ export async function fixture() {
           tags: ["kubernetes", "크론"],
           markdown:
             state.markdown ||
-            `## 실행 정책\n${state.revision} 예약 작업은 동시 실행을 제어해야 합니다. ${links}`,
+            `## 실행 정책\n${state.revision} 예약 작업은 동시 실행을 제어해야 합니다. ${FILLER.repeat(repeats - 1)}${links}`,
           sources:
             state.model === "unsupported"
               ? template.sources.map((s) => ({ ...s, url: "https://example.com/unsupported" }))
@@ -112,6 +130,7 @@ export async function fixture() {
     WP_USER: "fixture-writer",
     WP_APP_PASSWORD: "fixture-app-password",
     TOPIC_MODE: "sources",
+    MIN_ARTICLE_CHARS: "1",
     TRENDS_RSS_URL: `${server.url}trends.xml`,
   });
   onTestFinished(async () => {
@@ -121,6 +140,7 @@ export async function fixture() {
   return { root, env, state, server, wp: wordpress.state, writerId: wordpress.writerId };
 }
 
+const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
 const XML = { "content-type": "text/xml; charset=utf-8" };
 const TopicsSchema = z.strictObject({ topics: z.array(z.object({ keyword: z.string() })) });
 const completion = (output: unknown) =>

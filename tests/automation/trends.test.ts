@@ -52,6 +52,18 @@ test("trends daily posts the top safe, sourced trend in category 트렌드 with 
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
 });
 
+test("a trend whose article stays short after expansion is rejected and the next trend is posted", async () => {
+  const f = await trendsFixture();
+  f.state.shortTrends = ["가을 단풍 명소"];
+  f.state.expandedRepeats = 20;
+  await run({ command: "daily" }, { ...f.env, MIN_ARTICLE_CHARS: 300 });
+  expect({
+    references: f.wp.posts.map((p) => references(p.content)),
+    generations: f.state.generationCount,
+    expansions: f.state.expansions,
+  }).toEqual({ references: [[f.url("b1"), f.url("b2")]], generations: 4, expansions: 2 });
+});
+
 test("a retried trends daily reuses its chosen trend and posts once", async () => {
   const f = await trendsFixture();
   f.wp.loseNextCreateResponse = true;

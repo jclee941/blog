@@ -3,6 +3,7 @@ import { ArticleSchema } from "../src/core";
 import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
+import { bodyLength } from "./length";
 
 const CompletionSchema = z.object({
   choices: z
@@ -38,6 +39,8 @@ export type Generation = {
   readonly sources: readonly Source[];
   readonly previous: Article | null;
   readonly trend: TrendTopic | null;
+  /** A draft body that was too short: ask for a fuller version from the same sources. */
+  readonly expand?: string;
 };
 type Chat = {
   readonly prompt: "article.md" | "trend-article.md" | "trend-safety.md";
@@ -100,7 +103,16 @@ export async function classify(
   );
 }
 
-export async function generate(input: Generation, env: Settings, signal: AbortSignal) {
+/** One generation, then at most one expansion request; still short is a rejected topic. */
+export async function generateLongEnough(input: Generation, env: Settings, signal: AbortSignal) {
+  const first = await generate(input, env, signal);
+  if (bodyLength(first.markdown) >= env.MIN_ARTICLE_CHARS) return first;
+  const expanded = await generate({ ...input, expand: first.markdown }, env, signal);
+  if (bodyLength(expanded.markdown) >= env.MIN_ARTICLE_CHARS) return expanded;
+  throw new WorkerError("article-too-short");
+}
+
+async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const timestamp = new Date().toISOString();
   const template = {
     id: input.id,
@@ -128,22 +140,25 @@ export async function generate(input: Generation, env: Settings, signal: AbortSi
       generatedAt: timestamp,
     },
   };
+  // The length target travels in the request so both prompts apply it.
+  const user = {
+    template,
+    ...(input.trend && {
+      trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
+    }),
+    sourceData: input.sources,
+    requirements: {
+      minBodyChars: env.MIN_ARTICLE_CHARS,
+      counted: "visible Korean prose; whitespace, code blocks, URLs and heading markers excluded",
+    },
+    ...(input.expand !== undefined && {
+      expandFrom: input.expand,
+      instruction:
+        "expandFrom is too short. Write a fuller article that meets minBodyChars using only the same sources. Add depth the sources support; never pad or invent facts.",
+    }),
+  };
   const content = await chat(
-    input.trend
-      ? {
-          prompt: "trend-article.md",
-          user: {
-            template,
-            trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
-            sourceData: input.sources,
-          },
-          maxTokens: 12000,
-        }
-      : {
-          prompt: "article.md",
-          user: { template, sourceData: input.sources },
-          maxTokens: 12000,
-        },
+    { prompt: input.trend ? "trend-article.md" : "article.md", user, maxTokens: 12000 },
     env,
     signal,
   );

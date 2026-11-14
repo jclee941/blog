@@ -43,6 +43,7 @@ configMapGenerator:
       - SOURCE_MAX_BYTES=500000
       - SOURCE_MAX_AGE_HOURS=168
       - MAX_NEW_ARTICLES=1
+      - MIN_ARTICLE_CHARS=2000
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
       - LLM_MODEL=gemini-4-argon-high
       - LLM_TIMEOUT_MS=120000
