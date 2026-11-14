@@ -1,5 +1,4 @@
 {
-  "extends": "astro/tsconfigs/strict",
   "compilerOptions": {
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -13,15 +12,10 @@
     "moduleResolution": "bundler",
     "target": "ESNext",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["bun", "astro/client"],
+    "types": ["bun"],
+    "skipLibCheck": true,
     "noEmit": true
   },
-  "include": [
-    "src/**/*",
-    "automation/**/*.ts",
-    "tests/**/*.ts",
-    "astro.config.ts",
-    "oxlint-plugin.ts"
-  ],
-  "exclude": ["node_modules", "dist", ".data", ".astro"]
+  "include": ["src/**/*", "automation/**/*.ts", "tests/**/*.ts", "oxlint-plugin.ts"],
+  "exclude": ["node_modules", ".data"]
 }

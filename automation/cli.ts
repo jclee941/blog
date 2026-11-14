@@ -4,7 +4,8 @@ import { settings } from "./config";
 try {
   const command = CommandSchema.parse(process.argv[2]);
   const articleId = process.argv[3];
-  const key = process.argv[4];
+  // migrate-existing <article-id> <wordpress-slug>; other commands take an operator job key.
+  const extra = process.argv[4];
   if ((command === "publish" || command === "refresh") && !articleId) {
     throw new TypeError("Article ID required");
   }
@@ -12,7 +13,7 @@ try {
     {
       command,
       ...(articleId ? { articleId } : {}),
-      ...(key ? { key } : {}),
+      ...(extra ? (command === "migrate-existing" ? { slug: extra } : { key: extra }) : {}),
     },
     settings(),
   );

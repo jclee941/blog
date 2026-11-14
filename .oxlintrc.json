@@ -23,5 +23,5 @@
   "overrides": [
     { "files": ["src/**/*", "automation/**/*"], "rules": { "blog/no-em-dash-copy": "error" } }
   ],
-  "ignorePatterns": ["node_modules/**", "dist/**", ".astro/**", ".data/**"]
+  "ignorePatterns": ["node_modules/**", ".data/**"]
 }

@@ -9,7 +9,6 @@ export const ArticleIdSchema = z
   .regex(/^[a-z0-9][a-z0-9-]{0,79}$/)
   .brand<"ArticleId">();
 export const SourceIdSchema = HashSchema.brand<"SourceId">();
-export const ReleaseIdSchema = z.string().uuid().brand<"ReleaseId">();
 export const LeaseSchema = z.string().uuid().brand<"Lease">();
 export const SlugSchema = z
   .string()
@@ -84,7 +83,6 @@ export const ArticleSchema = z
     message: "updatedAt precedes publishedAt",
   })
   .readonly();
-export const ArticlesSchema = z.array(ArticleSchema).readonly();
 
 export const IntegrationSchema = z
   .strictObject({
@@ -111,6 +109,5 @@ export type Source = z.infer<typeof SourceSchema>;
 export type SourceId = z.infer<typeof SourceIdSchema>;
 export type Hash = z.infer<typeof HashSchema>;
 export type Lease = z.infer<typeof LeaseSchema>;
-export type ReleaseId = z.infer<typeof ReleaseIdSchema>;
 export type Integration = z.infer<typeof IntegrationSchema>;
 export type Report = z.infer<typeof ReportSchema>;

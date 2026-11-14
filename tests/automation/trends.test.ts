@@ -1,0 +1,97 @@
+import { expect, onTestFinished, setSystemTime, test } from "bun:test";
+import { BlogStore } from "../../src/core";
+import { run } from "../../automation/worker";
+import { dailyKey, fixture, swallow } from "./fixture";
+
+type FeedTrend = { readonly keyword: string; readonly traffic: string; readonly news: string[] };
+
+const article = (topic: string) =>
+  `<html><body><nav><p>메뉴</p></nav><article><h1>${topic}</h1>${`<p>${topic}에 관한 기사 본문 문단입니다. 관련 내용과 배경을 설명합니다.</p>`.repeat(8)}</article></body></html>`;
+
+// Highest traffic first: denied by the shipped deny-list, denied by the model, only one usable
+// news page, then the two trends with enough sources.
+const TRENDS: readonly FeedTrend[] = [
+  { keyword: "대통령 선거 토론", traffic: "5,000+", news: ["e1", "e2"] },
+  { keyword: "인기 드라마", traffic: "2K+", news: ["d1", "d2"] },
+  { keyword: "신형 스마트폰", traffic: "1000+", news: ["s1", "s2", "s3"] },
+  { keyword: "가을 단풍 명소", traffic: "500+", news: ["a1", "a2"] },
+  { keyword: "프로농구 개막", traffic: "200+", news: ["b1", "b2"] },
+];
+
+async function trendsFixture() {
+  const f = await fixture();
+  const url = (path: string) => `${f.server.url}news/${path}`;
+  f.state.feed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel><title>Daily Search Trends</title>
+${TRENDS.map(
+  (t) => `<item><title>${t.keyword}</title><ht:approx_traffic>${t.traffic}</ht:approx_traffic>
+${t.news.map((n) => `<ht:news_item><ht:news_item_title>${t.keyword} 소식 ${n}</ht:news_item_title><ht:news_item_snippet/><ht:news_item_url>${url(n)}</ht:news_item_url><ht:news_item_source>뉴스</ht:news_item_source></ht:news_item>`).join("")}</item>`,
+).join("\n")}
+</channel></rss>`;
+  f.state.news = Object.fromEntries(
+    TRENDS.flatMap((t) => t.news.map((n) => [n, article(t.keyword)])),
+  );
+  f.state.news["s2"] = 404;
+  f.state.news["s3"] = "<html><body><p>짧은 안내</p></body></html>";
+  f.state.modelDeny = ["인기 드라마"];
+  return { ...f, env: { ...f.env, TOPIC_MODE: "trends" as const }, url };
+}
+
+const references = (content: string | undefined) =>
+  [...((content ?? "").split("<h2>참고 자료</h2>")[1]?.matchAll(/href="([^"]+)"/g) ?? [])].map(
+    (m) => m[1],
+  );
+
+test("trends daily posts the top safe, sourced trend in category 트렌드 with its news as references", async () => {
+  const f = await trendsFixture();
+  await run({ command: "daily" }, f.env);
+  const category = f.wp.categories.find((c) => c.slug === "trends");
+  expect(category?.name).toBe("트렌드");
+  expect(
+    f.wp.posts.map((p) => ({ categories: p.categories, references: references(p.content) })),
+  ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
+});
+
+test("a retried trends daily reuses its chosen trend and posts once", async () => {
+  const f = await trendsFixture();
+  f.wp.loseNextCreateResponse = true;
+  await run({ command: "daily" }, f.env).catch(swallow);
+  f.state.feed = f.state.feed.replace("가을 단풍 명소", "다른 주제");
+  const postId = await run({ command: "daily" }, f.env);
+  expect(await run({ command: "daily" }, f.env)).toBe(postId);
+  expect({
+    posts: f.wp.posts.map((p) => [String(p.id), references(p.content)]),
+    classifications: f.state.classifyCount,
+    generations: f.state.generationCount,
+  }).toEqual({
+    posts: [[postId, [f.url("a1"), f.url("a2")]]],
+    classifications: 1,
+    generations: 1,
+  });
+});
+
+test("the next day's trends daily skips the trend already covered", async () => {
+  const f = await trendsFixture();
+  await run({ command: "daily" }, f.env);
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date(Date.now() + 86_400_000));
+  f.state.slug = "pro-basketball-season";
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([
+    [f.url("a1"), f.url("a2")],
+    [f.url("b1"), f.url("b2")],
+  ]);
+});
+
+test("without a trend that has two fetchable news pages nothing is generated or posted", async () => {
+  const f = await trendsFixture();
+  f.state.news["a2"] = 500;
+  f.state.news["b1"] = 429;
+  await run({ command: "daily" }, f.env).catch(swallow);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect({
+    job: store.jobs.get(dailyKey())?.error,
+    generations: f.state.generationCount,
+    posts: f.wp.posts.length,
+  }).toEqual({ job: "no-eligible-trend", generations: 0, posts: 0 });
+});

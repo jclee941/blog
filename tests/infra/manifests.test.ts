@@ -33,8 +33,15 @@ const Container = z.looseObject({
       capabilities: z.looseObject({ drop: z.array(z.string()).optional() }).optional(),
     })
     .default({}),
-  livenessProbe: z.looseObject({ httpGet: z.looseObject({ path: z.string() }) }).optional(),
-  readinessProbe: z.looseObject({ httpGet: z.looseObject({ path: z.string() }) }).optional(),
+  ports: z
+    .array(z.looseObject({ name: z.string().optional(), containerPort: z.number() }))
+    .default([]),
+  livenessProbe: z
+    .looseObject({ httpGet: z.looseObject({ path: z.string() }).optional() })
+    .optional(),
+  readinessProbe: z
+    .looseObject({ httpGet: z.looseObject({ path: z.string() }).optional() })
+    .optional(),
   volumeMounts: z
     .array(
       z.looseObject({ name: z.string(), mountPath: z.string(), readOnly: z.boolean().optional() }),
@@ -51,9 +58,14 @@ const Volume = z.looseObject({
     })
     .optional(),
   hostPath: z.looseObject({ path: z.string() }).optional(),
+  persistentVolumeClaim: z
+    .looseObject({ claimName: z.string(), readOnly: z.boolean().optional() })
+    .optional(),
+  projected: z.looseObject({ sources: z.array(z.record(z.string(), z.unknown())) }).optional(),
 });
 const Pod = z.looseObject({
   containers: z.array(Container),
+  initContainers: z.array(Container).default([]),
   serviceAccountName: z.string().optional(),
   automountServiceAccountToken: z.boolean().optional(),
   nodeSelector: z.record(z.string(), z.string()).default({}),
@@ -61,6 +73,7 @@ const Pod = z.looseObject({
     .looseObject({
       runAsNonRoot: z.boolean().optional(),
       seccompProfile: z.looseObject({ type: z.string() }).optional(),
+      sysctls: z.array(z.looseObject({ name: z.string(), value: z.string() })).optional(),
     })
     .default({}),
   volumes: z.array(Volume).default([]),
@@ -80,11 +93,16 @@ const Doc = z.looseObject({
 type Doc = z.infer<typeof Doc>;
 
 const Deployment = Doc.extend({
-  spec: z.looseObject({ replicas: z.number(), template: Template }),
+  spec: z.looseObject({
+    replicas: z.number(),
+    strategy: z.looseObject({ type: z.string() }).optional(),
+    template: Template,
+  }),
 });
 const StatefulSet = Doc.extend({
   spec: z.looseObject({
     template: Template,
+    persistentVolumeClaimRetentionPolicy: z.record(z.string(), z.string()).optional(),
     volumeClaimTemplates: z
       .array(
         z.looseObject({
@@ -102,6 +120,7 @@ const CronJob = Doc.extend({
   spec: z.looseObject({
     concurrencyPolicy: z.string(),
     timeZone: z.string(),
+    suspend: z.boolean().optional(),
     jobTemplate: z.looseObject({ spec: z.looseObject({ template: Template }) }),
   }),
 });
@@ -111,16 +130,33 @@ const Job = Doc.extend({
 });
 const Service = Doc.extend({
   spec: z.looseObject({
-    type: z.string(),
-    ports: z.array(z.looseObject({ port: z.number(), nodePort: z.number().optional() })),
+    type: z.string().default("ClusterIP"),
+    ports: z.array(
+      z.looseObject({
+        port: z.number(),
+        targetPort: z.union([z.string(), z.number()]).optional(),
+        nodePort: z.number().optional(),
+      }),
+    ),
   }),
 });
 const Claim = Doc.extend({ spec: z.looseObject({ storageClassName: z.string() }) });
 const ConfigMap = Doc.extend({ data: z.record(z.string(), z.string()) });
+const Peer = z.looseObject({
+  podSelector: z.looseObject({ matchLabels: z.record(z.string(), z.string()) }).optional(),
+  ipBlock: z.looseObject({ cidr: z.string() }).optional(),
+});
+const PolicyRule = z.looseObject({
+  from: z.array(Peer).default([]),
+  to: z.array(Peer).default([]),
+  ports: z.array(z.looseObject({ port: z.number() })).default([]),
+});
 const NetworkPolicy = Doc.extend({
   spec: z.looseObject({
     podSelector: z.record(z.string(), z.unknown()),
     policyTypes: z.array(z.string()),
+    ingress: z.array(PolicyRule).default([]),
+    egress: z.array(PolicyRule).default([]),
   }),
 });
 const Rule = z.looseObject({
@@ -214,6 +250,10 @@ function podSpecs(docs: Doc[]) {
   ];
 }
 
+function allContainers(pod: z.infer<typeof Pod>) {
+  return [...pod.initContainers, ...pod.containers];
+}
+
 describe("every root", () => {
   test("names its namespace explicitly and never ships cluster-scoped kinds or Secret values", () => {
     const clusterScoped = new Set([
@@ -235,16 +275,42 @@ describe("every root", () => {
 });
 
 describe("blog runtime", () => {
-  test("every container has requests, limits and no mutable image tag", () => {
+  const deployments = select(blog, "Deployment", Deployment);
+  const cronJobs = select(blog, "CronJob", CronJob);
+  const policies = select(blog, "NetworkPolicy", NetworkPolicy);
+  const db = only(select(blog, "StatefulSet", StatefulSet), "StatefulSet");
+  const wordpress = named(deployments, "wordpress");
+  const setup = only(select(blog, "Job", Job), "Job");
+  const cronPod = (n: string) => named(cronJobs, n).spec.jobTemplate.spec.template.spec;
+  const configMap = (prefix: string) =>
+    only(
+      select(blog, "ConfigMap", ConfigMap).filter((c) => c.metadata.name.startsWith(`${prefix}-`)),
+      prefix,
+    );
+  const policy = (n: string) => named(policies, n).spec;
+  const peers = (rules: z.infer<typeof PolicyRule>[], port: number, side: "from" | "to") =>
+    rules
+      .filter((r) => r.ports.some((p) => p.port === port))
+      .flatMap((r) => r[side])
+      .map(
+        (p) =>
+          p.podSelector?.matchLabels["app.kubernetes.io/component"] ?? p.ipBlock?.cidr ?? "any",
+      )
+      .toSorted();
+
+  test("every container has requests, limits and a pinned image", () => {
     for (const { name, pod } of podSpecs(blog)) {
-      for (const c of pod.containers) {
+      for (const c of allContainers(pod)) {
         const id = `${name}/${c.name}`;
         expect(c.resources.requests?.["cpu"], id).toBeDefined();
         expect(c.resources.requests?.["memory"], id).toBeDefined();
         expect(c.resources.limits?.["cpu"], id).toBeDefined();
         expect(c.resources.limits?.["memory"], id).toBeDefined();
-        expect(c.image, id).toMatch(/:[^/:@]+$|@sha256:[0-9a-f]{64}$/);
         expect(c.image, id).not.toMatch(/:latest($|@)/);
+        // The worker image is pinned by the kustomization images entry; every other one by digest.
+        if (c.image.startsWith("registry.jclee.me/"))
+          expect(c.image, id).toMatch(/@sha256:[0-9a-f]{64}$/);
+        else expect(c.image, id).toMatch(/^[a-z0-9./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/);
       }
     }
   });
@@ -255,7 +321,7 @@ describe("blog runtime", () => {
       expect(pod.securityContext.seccompProfile?.type, name).toBe("RuntimeDefault");
       expect(pod.serviceAccountName, name).toMatch(/^blog-/);
       expect(pod.automountServiceAccountToken, name).toBe(false);
-      for (const c of pod.containers) {
+      for (const c of allContainers(pod)) {
         expect(c.securityContext.readOnlyRootFilesystem, name).toBe(true);
         expect(c.securityContext.allowPrivilegeEscalation, name).toBe(false);
         expect(c.securityContext.capabilities?.drop, name).toEqual(["ALL"]);
@@ -263,53 +329,106 @@ describe("blog runtime", () => {
     }
   });
 
-  test("web is one replica with health and readiness probes on the contract paths", () => {
-    const web = named(select(blog, "Deployment", Deployment), "web");
-    expect(web.spec.replicas).toBe(1);
-    const c = only(web.spec.template.spec.containers, "web container");
-    expect(c.command).toEqual(["bun", "run", "start"]);
-    expect(c.livenessProbe?.httpGet.path).toBe("/healthz");
-    expect(c.readinessProbe?.httpGet.path).toBe("/readyz");
-    expect(
-      only(
-        c.volumeMounts.filter((m) => m.mountPath === "/data"),
-        "/data mount",
-      ).readOnly,
-    ).toBe(true);
+  test("the retired static web server and rebuild hook are gone", () => {
+    expect(deployments.map((d) => d.metadata.name).toSorted()).toEqual([
+      "cloudflared",
+      "wordpress",
+    ]);
+    expect(setup.metadata.name).toBe("wp-setup");
   });
 
-  test("Service publishes NodePort 30900 and the in-cluster origin the domain workspace expects", () => {
-    const svc = only(select(blog, "Service", Service), "Service");
-    expect(svc.metadata.name).toBe("blog");
-    expect(svc.spec.type).toBe("NodePort");
-    const port = only(svc.spec.ports, "Service port");
-    expect(port.port).toBe(8080);
-    expect(port.nodePort).toBe(30900);
+  test("WordPress is one Recreate replica on port 80 with probes and only the port sysctl", () => {
+    expect(wordpress.spec.replicas).toBe(1);
+    expect(wordpress.spec.strategy?.type).toBe("Recreate");
+    const pod = wordpress.spec.template.spec;
+    const c = only(pod.containers, "wordpress container");
+    expect(c.image).toStartWith("docker.io/library/wordpress:");
+    expect(c.image).toContain("-apache@sha256:");
+    expect(c.ports).toEqual([{ name: "http", containerPort: 80 }]);
+    expect(c.livenessProbe?.httpGet?.path).toBeDefined();
+    expect(c.readinessProbe?.httpGet?.path).toBe("/");
+    expect(pod.securityContext.sysctls).toEqual([
+      { name: "net.ipv4.ip_unprivileged_port_start", value: "0" },
+    ]);
+    expect(volumeNamed(pod.volumes, "wp-content").persistentVolumeClaim?.claimName).toBe(
+      "wp-content",
+    );
+    expect(only(pod.initContainers, "core init").image).toBe(c.image);
   });
 
-  test("state lives on local-path with explicit classes and cannot be pruned by Argo CD", () => {
+  test("Service blog keeps the tunnel origin port 8080 and targets WordPress", () => {
+    const svc = named(select(blog, "Service", Service), "blog");
+    expect(svc.spec.type).toBe("ClusterIP");
+    expect(only(svc.spec.ports, "Service port")).toEqual({
+      name: "http",
+      port: 8080,
+      targetPort: "http",
+    });
+  });
+
+  test("MariaDB keeps its data on a retained local-path claim", () => {
+    expect(only(db.spec.template.spec.containers, "mariadb container").image).toStartWith(
+      "docker.io/library/mariadb:",
+    );
+    const claim = only(db.spec.volumeClaimTemplates, "volumeClaimTemplate");
+    expect(claim.spec.storageClassName).toBe("local-path");
+    expect(db.spec.persistentVolumeClaimRetentionPolicy).toEqual({
+      whenDeleted: "Retain",
+      whenScaled: "Retain",
+    });
+  });
+
+  test("passwords and keys are only Secret files or Secret references, never values", () => {
+    const secretish = /PASSWORD|_KEY|SALT|TOKEN|SECRET/;
+    for (const { name, pod } of podSpecs(blog)) {
+      for (const c of allContainers(pod)) {
+        for (const e of c.env.filter((v) => secretish.test(v.name))) {
+          if (e.name.endsWith("_FILE"))
+            expect(e.value, `${name}/${e.name}`).toStartWith("/run/secrets/");
+          else expect(e.valueFrom?.secretKeyRef, `${name}/${e.name}`).toBeDefined();
+        }
+      }
+    }
+    const wpEnv = configMap("wordpress-env").data;
+    for (const [k, v] of Object.entries(wpEnv).filter(([key]) => secretish.test(key))) {
+      expect(k).toEndWith("_FILE");
+      expect(v).toStartWith("/run/secrets/");
+    }
+    expect(wpEnv["WORDPRESS_CONFIG_EXTRA"]).toContain("FORCE_SSL_ADMIN");
+    const env = configMap("blog-env").data;
+    expect(JSON.stringify(env)).not.toMatch(/API_KEY|SECRET|TOKEN/);
+    expect(Object.keys(env).filter((key) => /ADSENSE|GOOGLE|PORT|SITE/.test(key))).toEqual([]);
+    expect(env["WP_BASE_URL"]).toBe("http://blog.blog.svc.cluster.local:8080");
+  });
+
+  test("state lives on explicit classes and cannot be pruned by Argo CD", () => {
     const pvcs = select(blog, "PersistentVolumeClaim", Claim);
     expect(named(pvcs, "blog-data").spec.storageClassName).toBe("local-path");
+    expect(named(pvcs, "wp-content").spec.storageClassName).toBe("local-path");
     expect(named(pvcs, "blog-backup").spec.storageClassName).toBe("nfs-nas");
     for (const p of pvcs) {
       expect(p.metadata.annotations?.["argocd.argoproj.io/sync-options"]).toContain("Prune=false");
     }
   });
 
-  test("scheduled jobs forbid overlap, run the contract commands and stay on the data node", () => {
-    const jobs = select(blog, "CronJob", CronJob);
-    expect(jobs.map((j) => j.metadata.name).sort()).toEqual([
+  test("scheduled jobs forbid overlap and stay on the data node", () => {
+    expect(cronJobs.map((j) => j.metadata.name).toSorted()).toEqual([
       "backup",
-      "backup-offload",
       "daily",
-      "reports",
+      "migrate-existing",
     ]);
-    const pod = (n: string) => named(jobs, n).spec.jobTemplate.spec.template.spec;
-    const cmd = (n: string) => only(pod(n).containers, `${n} container`).command;
-    expect(cmd("daily")).toEqual(["bun", "run", "job:daily"]);
-    expect(cmd("reports")).toEqual(["bun", "run", "job:reports"]);
-    expect(cmd("backup")).toEqual(["bun", "run", "job:backup"]);
-    for (const j of jobs) {
+    expect(only(cronPod("daily").containers, "daily").command).toEqual(["bun", "run", "job:daily"]);
+    expect(named(cronJobs, "daily").spec.suspend).toBeUndefined();
+    // The migration is an operator one-off (kubectl create job --from), never scheduled.
+    expect(named(cronJobs, "migrate-existing").spec.suspend).toBe(true);
+    expect(only(cronPod("migrate-existing").containers, "migrate").command).toEqual([
+      "bun",
+      "run",
+      "job:migrate-existing",
+      "daily-2026-11-14",
+      "bun-cron-kubernetes-cronjob",
+    ]);
+    for (const j of cronJobs) {
       expect(j.spec.concurrencyPolicy).toBe("Forbid");
       expect(j.spec.timeZone).toBe("Asia/Seoul");
       expect(j.spec.jobTemplate.spec.template.spec.nodeSelector["kubernetes.io/hostname"]).toBe(
@@ -318,60 +437,101 @@ describe("blog runtime", () => {
     }
   });
 
-  test("the PostSync rebuild hook runs job:rebuild with the daily image, data and no egress rule", () => {
-    const hook = only(select(blog, "Job", Job), "Job");
-    expect(hook.metadata.annotations).toEqual({
+  test("backup dumps with the database image and reads wp-content read-only", () => {
+    const pod = cronPod("backup");
+    const c = only(pod.containers, "backup container");
+    expect(c.image).toBe(only(db.spec.template.spec.containers, "mariadb").image);
+    expect(c.command).toEqual(["/bin/bash", "/scripts/backup.sh"]);
+    expect(volumeNamed(pod.volumes, "wp-content").persistentVolumeClaim).toEqual({
+      claimName: "wp-content",
+      readOnly: true,
+    });
+    expect(volumeNamed(pod.volumes, "backup").persistentVolumeClaim?.claimName).toBe("blog-backup");
+  });
+
+  test("both writers require the model key and the publisher credential", () => {
+    for (const job of ["daily", "migrate-existing"]) {
+      const env = only(cronPod(job).containers, `${job} container`).env;
+      const ref = (n: string) =>
+        only(
+          env.filter((e) => e.name === n),
+          n,
+        ).valueFrom?.secretKeyRef;
+      expect(ref("LLM_API_KEY")).toEqual({ name: "blog-llm", key: "LLM_API_KEY" });
+      expect(ref("WP_USER")).toEqual({ name: "blog-wp-publisher", key: "WP_USER" });
+      expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
+    }
+  });
+
+  test("wp-setup is a PostSync hook with WP-CLI and a token only in its setup container", () => {
+    expect(setup.metadata.annotations).toEqual({
       "argocd.argoproj.io/hook": "PostSync",
       "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookSucceeded",
     });
-    // "worker" would select the egress NetworkPolicy; rebuild calls no model or source.
-    expect(hook.metadata.labels["app.kubernetes.io/component"]).toBe("rebuild");
-    const pod = hook.spec.template.spec;
-    const daily = named(select(blog, "CronJob", CronJob), "daily").spec.jobTemplate.spec.template
-      .spec;
-    const c = only(pod.containers, "rebuild container");
-    expect(c.command).toEqual(["bun", "run", "job:rebuild"]);
-    expect(c.image).toBe(only(daily.containers, "daily container").image);
-    expect(c.env).toEqual([]);
-    expect(pod.nodeSelector).toEqual(daily.nodeSelector);
-    expect(c.volumeMounts.map((m) => [m.mountPath, m.readOnly])).toEqual([
-      ["/data", undefined],
-      ["/tmp", undefined],
+    expect(setup.metadata.labels["app.kubernetes.io/component"]).toBe("wp-setup");
+    const pod = setup.spec.template.spec;
+    expect(pod.serviceAccountName).toBe("blog-wp-setup");
+    const c = only(pod.containers, "setup container");
+    expect(c.image).toStartWith("docker.io/library/wordpress:cli-");
+    expect(volumeNamed(pod.volumes, "kube-api").projected).toBeDefined();
+    const tokenUsers = allContainers(pod).filter((x) =>
+      x.volumeMounts.some((m) => m.name === "kube-api"),
+    );
+    expect(tokenUsers.map((x) => x.name)).toEqual(["setup"]);
+  });
+
+  test("Roles: the runner writes only the tunnel token, wp-setup only the publisher Secret", () => {
+    const roles = select(blog, "Role", Role);
+    expect(roles.map((r) => r.metadata.name).toSorted()).toEqual([
+      "connector-token-writer",
+      "wp-setup",
+    ]);
+    const expected = {
+      "connector-token-writer": "blog-cloudflared-token",
+      "wp-setup": "blog-wp-publisher",
+    };
+    for (const [roleName, secretName] of Object.entries(expected)) {
+      const rules = named(roles, roleName).rules;
+      expect(rules.every((r) => r.resources.join() === "secrets")).toBe(true);
+      expect(rules.flatMap((r) => r.verbs)).not.toContain("list");
+      expect(rules.flatMap((r) => r.verbs)).not.toContain("watch");
+      for (const r of rules) {
+        if (r.resourceNames === undefined) expect(r.verbs).toEqual(["create"]);
+        else expect(r.resourceNames).toEqual([secretName]);
+      }
+    }
+    expect(
+      named(roles, "wp-setup")
+        .rules.flatMap((r) => r.verbs)
+        .toSorted(),
+    ).toEqual(["create", "get", "patch"]);
+    const binding = named(select(blog, "RoleBinding", RoleBinding), "wp-setup");
+    expect(binding.subjects).toEqual([
+      { kind: "ServiceAccount", name: "blog-wp-setup", namespace: "blog" },
     ]);
   });
 
-  test("model key is required for the daily job, Google keys are optional, no value is in the manifests", () => {
-    const env = (n: string) =>
-      only(
-        named(select(blog, "CronJob", CronJob), n).spec.jobTemplate.spec.template.spec.containers,
-        `${n} container`,
-      ).env;
-    const llm = only(
-      env("daily").filter((e) => e.name === "LLM_API_KEY"),
-      "LLM_API_KEY",
-    );
-    expect(llm.valueFrom?.secretKeyRef?.optional).toBeUndefined();
-    expect(llm.value).toBeUndefined();
-    for (const e of env("reports")) expect(e.valueFrom?.secretKeyRef?.optional).toBe(true);
-    const config = only(select(blog, "ConfigMap", ConfigMap), "ConfigMap");
-    expect(JSON.stringify(config.data)).not.toMatch(/API_KEY|SECRET|TOKEN/);
-    expect(config.data["ADSENSE_ENABLED"]).toBe("false");
-  });
-
-  test("default deny covers both directions", () => {
-    const deny = named(select(blog, "NetworkPolicy", NetworkPolicy), "default-deny");
-    expect(deny.spec.podSelector).toEqual({});
-    expect(deny.spec.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
-  });
-
-  test("the runner account can write only the connector token Secret in blog", () => {
-    const role = only(select(blog, "Role", Role), "Role");
-    const secretRules = role.rules.filter((r) => r.resources.includes("secrets"));
-    expect(role.rules).toHaveLength(secretRules.length);
-    expect(secretRules.flatMap((r) => r.verbs)).not.toContain("list");
-    expect(secretRules.flatMap((r) => r.verbs)).not.toContain("watch");
-    const limited = secretRules.filter((r) => r.resourceNames !== undefined);
-    expect(limited.every((r) => r.resourceNames?.join() === "blog-cloudflared-token")).toBe(true);
+  test("default deny covers both directions and each allowed flow is explicit", () => {
+    const deny = policy("default-deny");
+    expect(deny.podSelector).toEqual({});
+    expect(deny.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
+    expect(peers(policy("wordpress").ingress, 80, "from")).toEqual([
+      "cloudflared",
+      "worker",
+      "wp-setup",
+    ]);
+    expect(peers(policy("mariadb").ingress, 3306, "from")).toEqual([
+      "backup",
+      "wordpress",
+      "wp-setup",
+    ]);
+    expect(peers(policy("wordpress").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("wordpress").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
+    expect(peers(policy("cloudflared").egress, 80, "to")).toEqual(["wordpress"]);
+    expect(peers(policy("worker").egress, 80, "to")).toEqual(["wordpress"]);
+    expect(peers(policy("wp-setup").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("wp-setup").egress, 6443, "to")).toEqual(["192.168.50.220/32"]);
+    expect(peers(policy("backup").egress, 3306, "to")).toEqual(["mariadb"]);
   });
 });
 
@@ -489,10 +649,10 @@ describe("Argo CD scope", () => {
       expect(p.spec.clusterResourceWhitelist).toBeUndefined();
       expect(p.spec.namespaceResourceWhitelist.map((r) => r.kind)).not.toContain("Secret");
     }
-    // Without Job the PostSync rebuild hook is rejected and the sync fails.
-    expect(named(projects, "blog").spec.namespaceResourceWhitelist.map((r) => r.kind)).toContain(
-      "Job",
-    );
+    // Without these the MariaDB StatefulSet and the PostSync wp-setup hook are rejected.
+    const blogKinds = named(projects, "blog").spec.namespaceResourceWhitelist.map((r) => r.kind);
+    expect(blogKinds).toContain("Job");
+    expect(blogKinds).toContain("StatefulSet");
   });
 
   test("each application tracks main of the blog repository in its own project and namespace", () => {

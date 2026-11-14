@@ -1,8 +1,9 @@
-# Scheduled workers, all the application image, all writers of /data. Forbid stops a CronJob from
+# Publication workers (the worker image, writers of /data) and the WordPress backup. Forbid stops a CronJob from
 # overlapping itself; exclusion BETWEEN the different jobs is the application's SQLite writer lease
 # (docs/architecture.md), so a job that starts while another holds it fails visibly (nonzero exit)
 # and is retried by backoffLimit instead of corrupting state. Times are Asia/Seoul.
-# A missing blog-llm Secret keeps the daily pod in CreateContainerConfigError: nothing is published.
+# A missing blog-llm or blog-wp-publisher Secret keeps the daily pod in CreateContainerConfigError:
+# nothing is published.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -49,11 +50,25 @@ spec:
                 - configMapRef:
                     name: blog-env
               env:
+                # Topic from Google Trends (KR) and its news links; "sources" uses config/sources.json.
+                - name: TOPIC_MODE
+                  value: trends
                 - name: LLM_API_KEY
                   valueFrom:
                     secretKeyRef:
                       name: blog-llm
                       key: LLM_API_KEY
+                # Written by the wp-setup PostSync Job; publishing through the REST API needs both.
+                - name: WP_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_USER
+                - name: WP_APP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_APP_PASSWORD
               resources:
                 requests:
                   cpu: 2m
@@ -79,23 +94,27 @@ spec:
               emptyDir:
                 sizeLimit: 1Gi
 ---
-# Search Console / AdSense report ingestion. The Google Secret is optional on purpose: without it
-# the job records an explicit not-configured status instead of failing or inventing numbers.
+# One-off migration of the article the retired static site already published (daily-2026-11-14) into
+# WordPress under a reader-friendly slug. Suspended: it never runs on a schedule. The operator starts it
+# once, after the first sync has run wp-setup (which writes Secret blog-wp-publisher):
+#   kubectl -n blog create job --from=cronjob/migrate-existing migrate-existing-manual
+# Idempotent: the job key is migrate-existing:<article id>, a succeeded run replays its result and an
+# article that already has a recorded WordPress post is skipped. Site Kit replaced the reports job.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: reports
+  name: migrate-existing
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: worker
 spec:
-  schedule: "30 8 * * *"
+  suspend: true
+  schedule: "0 0 1 1 *"
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 3
-  failedJobsHistoryLimit: 5
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 2
@@ -120,28 +139,42 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           containers:
-            - name: reports
+            - name: migrate-existing
               image: registry.jclee.me/blog/app
-              command: ["bun", "run", "job:reports"]
+              command:
+                [
+                  "bun",
+                  "run",
+                  "job:migrate-existing",
+                  "daily-2026-11-14",
+                  "bun-cron-kubernetes-cronjob",
+                ]
               envFrom:
                 - configMapRef:
                     name: blog-env
               env:
-                - name: GOOGLE_CLIENT_ID
+                # Not used to generate anything here; the public-content check also screens for it.
+                - name: LLM_API_KEY
                   valueFrom:
-                    secretKeyRef: { name: blog-google, key: GOOGLE_CLIENT_ID, optional: true }
-                - name: GOOGLE_CLIENT_SECRET
+                    secretKeyRef:
+                      name: blog-llm
+                      key: LLM_API_KEY
+                - name: WP_USER
                   valueFrom:
-                    secretKeyRef: { name: blog-google, key: GOOGLE_CLIENT_SECRET, optional: true }
-                - name: GOOGLE_REFRESH_TOKEN
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_USER
+                - name: WP_APP_PASSWORD
                   valueFrom:
-                    secretKeyRef: { name: blog-google, key: GOOGLE_REFRESH_TOKEN, optional: true }
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_APP_PASSWORD
               resources:
                 requests:
                   cpu: 2m
                   memory: 128Mi
                 limits:
-                  cpu: 500m
+                  cpu: "1"
                   memory: 512Mi
               securityContext:
                 allowPrivilegeEscalation: false
@@ -161,7 +194,10 @@ spec:
               emptyDir:
                 sizeLimit: 128Mi
 ---
-# Consistent SQLite + content snapshot into /data/backups/<id> (completed directories only).
+# WordPress backup (script: wordpress/backup.sh): mariadb-dump of the wordpress database plus a tar of
+# wp-content, written to the NFS claim blog-backup as /backup/wordpress/<UTC stamp>/, newest 7 kept.
+# Same pinned MariaDB image as the database, run as its mysql user. wp-content is mounted read-only;
+# the dump uses the application account from Secret blog-db through a 0600 client options file.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -195,22 +231,25 @@ spec:
           enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-            fsGroup: 1000
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
             seccompProfile:
               type: RuntimeDefault
           containers:
             - name: backup
-              image: registry.jclee.me/blog/app
-              command: ["bun", "run", "job:backup"]
-              envFrom:
-                - configMapRef:
-                    name: blog-env
+              image: docker.io/library/mariadb:12.3.3-noble@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed
+              command: ["/bin/bash", "/scripts/backup.sh"]
+              env:
+                - { name: DB_HOST, value: blog-db }
+                - { name: DB_PORT, value: "3306" }
+                - { name: DB_USER, value: wordpress }
+                - { name: DB_NAME, value: wordpress }
+                - { name: DB_PASSWORD_FILE, value: /run/secrets/blog-db/MARIADB_PASSWORD }
               resources:
                 requests:
                   cpu: 2m
-                  memory: 128Mi
+                  memory: 64Mi
                 limits:
                   cpu: "1"
                   memory: 512Mi
@@ -220,108 +259,37 @@ spec:
                 capabilities:
                   drop: [ALL]
               volumeMounts:
-                - name: data
-                  mountPath: /data
-                - name: tmp
-                  mountPath: /tmp
-          volumes:
-            - name: data
-              persistentVolumeClaim:
-                claimName: blog-data
-            - name: tmp
-              emptyDir:
-                sizeLimit: 128Mi
----
-# Copies completed backups (never ".pending") to the NFS claim and keeps the newest 14 copies there.
-# /data is mounted read-only: this job cannot touch live state. Completed backup directories are
-# immutable, so copying without the application's lease is safe. Exits nonzero on any copy error.
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: backup-offload
-  namespace: blog
-  labels:
-    app.kubernetes.io/name: blog
-    app.kubernetes.io/component: backup
-spec:
-  schedule: "30 4 * * *"
-  timeZone: Asia/Seoul
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 3
-  failedJobsHistoryLimit: 5
-  jobTemplate:
-    spec:
-      backoffLimit: 1
-      activeDeadlineSeconds: 1800
-      template:
-        metadata:
-          labels:
-            app.kubernetes.io/name: blog
-            app.kubernetes.io/component: backup
-        spec:
-          restartPolicy: Never
-          nodeSelector:
-            kubernetes.io/hostname: jclee-prd
-          serviceAccountName: blog-worker
-          automountServiceAccountToken: false
-          enableServiceLinks: false
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-            fsGroup: 1000
-            seccompProfile:
-              type: RuntimeDefault
-          containers:
-            - name: offload
-              image: registry.jclee.me/blog/app
-              command:
-                - /bin/sh
-                - -ceu
-                - |
-                  if [ ! -d /data/backups ]; then echo "no /data/backups yet; nothing to offload"; exit 0; fi
-                  for src in /data/backups/*/; do
-                    [ -d "$src" ] || continue
-                    id=$(basename "$src")
-                    case "$id" in *.pending) continue ;; esac
-                    [ -e "/backup/$id" ] && continue
-                    rm -rf "/backup/$id.tmp"
-                    cp -R --preserve=mode,timestamps "$src" "/backup/$id.tmp"
-                    mv "/backup/$id.tmp" "/backup/$id"
-                    echo "offloaded $id"
-                  done
-                  ls -1dt /backup/*/ 2>/dev/null | tail -n +15 | while read -r old; do
-                    rm -rf "$old"; echo "pruned $old"
-                  done
-              resources:
-                requests:
-                  cpu: 2m
-                  memory: 16Mi
-                limits:
-                  cpu: 500m
-                  memory: 128Mi
-              securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: [ALL]
-              volumeMounts:
-                - name: data
-                  mountPath: /data
+                - name: wp-content
+                  mountPath: /wp-content
                   readOnly: true
                 - name: backup
                   mountPath: /backup
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: db-secret
+                  mountPath: /run/secrets/blog-db
+                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
-            - name: data
+            - name: wp-content
               persistentVolumeClaim:
-                claimName: blog-data
+                claimName: wp-content
                 readOnly: true
             - name: backup
               persistentVolumeClaim:
                 claimName: blog-backup
+            - name: scripts
+              configMap:
+                name: wordpress-scripts
+            - name: db-secret
+              secret:
+                secretName: blog-db
+                defaultMode: 0440
+                items:
+                  - key: MARIADB_PASSWORD
+                    path: MARIADB_PASSWORD
             - name: tmp
               emptyDir:
-                sizeLimit: 16Mi
+                sizeLimit: 64Mi

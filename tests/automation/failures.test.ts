@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { run } from "../../automation/worker";
-import { fixture } from "./fixture";
+import { dailyKey, fixture, swallow } from "./fixture";
 
 test.each([
   ["invalid", "invalid-external-data", "retryable"],
@@ -20,13 +20,8 @@ test.each([
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const job = store.jobs.get(`daily:${new Date().toISOString().slice(0, 10)}`);
   expect({ status: job?.status, code: job?.error }).toEqual({ status, code });
-  expect(store.releases.active()).toBeNull();
+  expect(f.wp.posts).toEqual([]);
 });
-
-const dailyKey = () => `daily:${new Date().toISOString().slice(0, 10)}`;
-const swallow = (error: unknown) => {
-  if (!(error instanceof Error)) throw error;
-};
 
 test("invalid model output recovers on the next same-day run with one article", async () => {
   const f = await fixture();
@@ -74,15 +69,16 @@ test.each([
   ["## 내용\n근거 없는 주장입니다.", "missing-citation-link"],
   ["## 내용\n[참고](javascript:alert%281%29)", "unsafe-markdown"],
   ["## 내용\nfixture-only-key", "secret-in-output"],
+  ["## 내용\n문서 식별자 기준으로 정리합니다.", "internal-metadata-in-output"],
+  ["## 내용\ngemini-4-argon-high 모델이 정리했습니다.", "internal-metadata-in-output"],
 ])("rejects generated executable or unsupported Markdown: %s", async (markdown, code) => {
   const f = await fixture();
   f.state.markdown = markdown;
-  await run({ command: "daily" }, f.env).catch((error: unknown) => {
-    if (!(error instanceof Error)) throw error;
-  });
+  await run({ command: "daily" }, f.env).catch(swallow);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(`daily:${new Date().toISOString().slice(0, 10)}`)?.error).toBe(code);
+  expect(store.jobs.get(dailyKey())?.error).toBe(code);
   expect(store.content.listApproved()).toEqual([]);
+  expect(f.wp.posts).toEqual([]);
 });
 
 test("missing model credentials fail explicitly before collecting or generating", async () => {
@@ -95,6 +91,18 @@ test("missing model credentials fail explicitly before collecting or generating"
   expect(error).toMatchObject({ code: "model-not-configured" });
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   expect(store.content.listSources()).toEqual([]);
+});
+
+test("missing WordPress credentials fail before collecting or generating", async () => {
+  const f = await fixture();
+  const { WP_APP_PASSWORD: _password, ...env } = f.env;
+  await run({ command: "daily" }, env).catch(swallow);
+  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())?.error).toBe("wordpress-not-configured");
+  expect({ sources: store.content.listSources(), generated: f.state.generationCount }).toEqual({
+    sources: [],
+    generated: 0,
+  });
 });
 
 test.each([
@@ -112,51 +120,6 @@ test.each([
   expect(f.state.generationCount).toBe(0);
 });
 
-test("unconfigured Google integrations persist explicit statuses and no measurements", async () => {
-  const f = await fixture();
-  await run({ command: "reports" }, f.env);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.content.listIntegrations().map((i) => [i.provider, i.status])).toEqual([
-    ["adsense", "disabled"],
-    ["search-console", "not-configured"],
-  ]);
-  expect(store.content.listReports()).toEqual([]);
-});
-
-test("configured Google ingestion preserves API dimensions and numeric metrics", async () => {
-  const f = await fixture();
-  await run(
-    { command: "reports" },
-    {
-      ...f.env,
-      GOOGLE_CLIENT_ID: "fixture-client",
-      GOOGLE_CLIENT_SECRET: "fixture-secret",
-      GOOGLE_REFRESH_TOKEN: "fixture-consent",
-      SEARCH_CONSOLE_SITE_URL: "sc-domain:blog.jclee.me",
-      ADSENSE_ACCOUNT_ID: "accounts/pub-123456",
-      ADSENSE_ENABLED: "true",
-    },
-  );
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  const reports = store.content.listReports();
-  expect(
-    reports
-      .map((r) => ({ provider: r.provider, dimensions: r.dimensions, metrics: r.metrics }))
-      .sort((a, b) => a.provider.localeCompare(b.provider)),
-  ).toEqual([
-    {
-      provider: "adsense",
-      dimensions: { DATE: "2026-11-10" },
-      metrics: { ESTIMATED_EARNINGS: 1.25 },
-    },
-    {
-      provider: "search-console",
-      dimensions: { date: "2026-11-10", page: "https://blog.jclee.me/articles/cron/" },
-      metrics: { clicks: 2, impressions: 10, ctr: 0.2, position: 3 },
-    },
-  ]);
-});
-
 test("CLI missing credentials exits nonzero with a sanitized actionable status", async () => {
   const f = await fixture();
   const child = Bun.spawn([process.execPath, "run", "automation/cli.ts", "daily"], {
@@ -164,6 +127,8 @@ test("CLI missing credentials exits nonzero with a sanitized actionable status",
       ...process.env,
       BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
       SOURCE_CONFIG_PATH: f.env.SOURCE_CONFIG_PATH,
+      WP_USER: "fixture-writer",
+      WP_APP_PASSWORD: "fixture-app-password",
       LLM_API_KEY: "",
     },
     stdin: "ignore",

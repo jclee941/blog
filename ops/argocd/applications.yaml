@@ -11,7 +11,7 @@ metadata:
   name: blog
   namespace: argocd
 spec:
-  description: Blog runtime (web, tunnel connector, scheduled workers)
+  description: Blog runtime (WordPress, MariaDB, tunnel connector, scheduled workers)
   sourceRepos:
     - git@github.com:jclee941/blog.git
   destinations:
@@ -23,8 +23,10 @@ spec:
     - { group: "", kind: Service }
     - { group: "", kind: ServiceAccount }
     - { group: apps, kind: Deployment }
+    # MariaDB (deploy/k3s/mariadb.yaml).
+    - { group: apps, kind: StatefulSet }
     - { group: batch, kind: CronJob }
-    # The PostSync rebuild hook (deploy/k3s/rebuild.yaml).
+    # The PostSync WordPress setup hook (deploy/k3s/wp-setup.yaml).
     - { group: batch, kind: Job }
     - { group: networking.k8s.io, kind: NetworkPolicy }
     - { group: rbac.authorization.k8s.io, kind: Role }

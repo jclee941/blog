@@ -1,7 +1,8 @@
 # SQLite and all published content live on local-path, never NFS. The cluster has two default
 # StorageClasses, so the class is always named. local-path reclaims with Delete: the annotations
 # keep Argo CD from pruning or deleting these claims, because deleting a claim deletes the data.
-# local-path binds on first use (WaitForFirstConsumer); the claim stays Pending until the web pod starts.
+# local-path binds on first use (WaitForFirstConsumer); a claim stays Pending until its first pod starts.
+# blog-data keeps the automation workers' state.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -16,7 +17,23 @@ spec:
     requests:
       storage: 10Gi
 ---
-# Off-volume copies of completed backups (written by the backup-offload CronJob). NFS is only a
+# WordPress uploads, themes, plugins and language packs (the MariaDB data claim comes from the
+# StatefulSet's volumeClaimTemplates in mariadb.yaml).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wp-content
+  namespace: blog
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi
+---
+# Off-node copies: the daily WordPress backup sets (written by the backup CronJob). NFS is only a
 # copy target; the live database is never placed here. The provisioner retains released volumes.
 apiVersion: v1
 kind: PersistentVolumeClaim

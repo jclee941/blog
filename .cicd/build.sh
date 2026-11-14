@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and smoke-tests the application image; with --push also publishes it.
+# Builds and smoke-tests the worker image; with --push also publishes it.
 #
 #   build.sh identity   print the image tag for the current tree (no Docker needed)
 #   build.sh            build + smoke test, print "BUILD_IMAGE <repo>:<tag>"
@@ -70,49 +70,25 @@ have_bun="$(docker run --rm --network none --entrypoint bun "$image" --version)"
 [ "$have_bun" = "$want_bun" ] || die "image bun $have_bun != package.json engines.bun $want_bun"
 
 # Smoke test with the production constraints: UID 1000, read-only root, no capabilities, no network,
-# empty read-only /data (initial-site fallback). Probes run inside the container, so this also works
-# on a runner whose Docker daemon is on another host network namespace.
+# an empty writable data volume owned by UID 1000. Without WordPress credentials the daily worker must
+# load every module, open its SQLite state, parse its configuration and then fail closed with exactly
+# "wordpress-not-configured" before any source or model request (nothing can be published from here).
 hardening=(--network none --read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --tmpfs "/tmp:rw,size=64m")
-cid=""
-cleanup() { [ -z "$cid" ] || docker rm -f "$cid" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
-cid="$(docker run -d "${hardening[@]}" --tmpfs /data:ro "$image")"
-
-# shellcheck disable=SC2016 # JavaScript source for bun -e, expanded by Bun, not the shell
-probe='
-const want = [["/healthz",200],["/readyz",200],["/",200],["/about/",200],["/privacy/",200],
-  ["/category/developer-tools/",200],["/category/server-operation/",200],["/category/automation/",200],
-  ["/rss.xml",200],["/sitemap.xml",200],["/robots.txt",200],["/missing-page/",404],["/state.sqlite",404]];
-let bad = 0;
-for (const [path, status] of want) {
-  const res = await fetch("http://127.0.0.1:8080" + path);
-  const type = res.headers.get("content-type") ?? "";
-  console.log(`${res.status} ${path} ${type}`);
-  if (res.status !== status) bad++;
-}
-process.exit(bad === 0 ? 0 : 1);
-'
-ready=false
-for _ in $(seq 1 30); do
-  if docker exec "$cid" bun -e 'const r = await fetch("http://127.0.0.1:8080/readyz"); process.exit(r.ok ? 0 : 1)' >/dev/null 2>&1; then
-    ready=true
-    break
-  fi
-  sleep 1
-done
-[ "$ready" = true ] || {
-  docker logs "$cid" >&2 || true
-  die "container never became ready"
-}
-docker exec "$cid" bun -e "$probe" || die "public route probe failed"
-[ "$(docker exec "$cid" id -u)" = "1000" ] || die "server is not running as UID 1000"
-if docker exec "$cid" sh -c 'touch /app/.write-probe' 2>/dev/null; then die "/app is writable"; fi
-docker rm -f "$cid" >/dev/null
-cid=""
-
-# Worker entrypoint against an empty writable data volume owned by UID 1000.
-docker run --rm "${hardening[@]}" --tmpfs /data:rw,uid=1000,gid=1000,mode=0700 "$image" bun run recover >/dev/null ||
-  die "worker recover failed on an empty data volume"
+data=(--tmpfs "/data:rw,uid=1000,gid=1000,mode=0700")
+want_failure='{"status":"failed","code":"wordpress-not-configured"}'
+set +e
+failure="$(docker run --rm "${hardening[@]}" "${data[@]}" "$image" 2>&1 >/dev/null)"
+rc=$?
+set -e
+if [ "$rc" != 1 ] || ! printf '%s\n' "$failure" | grep -Fxq "$want_failure"; then
+  die "worker without credentials: rc $rc, stderr '$failure' (want rc 1 and a $want_failure line)"
+fi
+# shellcheck disable=SC2016 # shell source for the container, expanded there, not here
+docker run --rm "${hardening[@]}" "${data[@]}" --entrypoint sh "$image" -c '
+  [ "$(id -u)" = 1000 ] || { echo "worker is not UID 1000" >&2; exit 1; }
+  if touch /app/.write-probe 2>/dev/null; then echo "/app is writable" >&2; exit 1; fi
+  test -r /app/prompts/article.md && test -r /app/config/sources.json && test -r /app/db/001-initial.sql
+' || die "worker image layout or user check failed"
 echo "build: smoke test passed for $image (revision $revision)"
 
 ref="$image"

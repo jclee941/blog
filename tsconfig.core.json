@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "include": ["src/core/**/*.ts", "tests/core/**/*.ts"],
-  "exclude": ["node_modules", "dist", ".data", ".astro"]
+  "exclude": ["node_modules", ".data"]
 }

@@ -1,32 +1,25 @@
 import { z } from "zod";
-import { ArticleIdSchema, BlogStore, StorageError, digest } from "../src/core";
-import type { Lease, ReleaseId } from "../src/core";
+import { ArticleIdSchema, BlogStore, SlugSchema, StorageError, digest } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
 import { generate } from "./model";
-import { validateArticle } from "./validate";
-import { buildIdentity, buildSite, releaseIdentity } from "./build";
-import { ingestReports } from "./reports";
+import { checkPublicContent, validateArticle } from "./validate";
+import { connect, publishPost, publishedPost } from "./wordpress";
+import { chooseTrend, trendPick } from "./trends";
 import { WorkerError } from "./http";
 
-export const CommandSchema = z.enum([
-  "daily",
-  "publish",
-  "refresh",
-  "reports",
-  "backup",
-  "recover",
-  "rebuild",
-]);
+export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "invalid-external-data",
   "model-empty-response",
   "model-changed-identity",
+  "model-invalid-slug",
   "secret-in-output",
   "unsafe-markdown",
+  "internal-metadata-in-output",
   "unsupported-link",
   "missing-citation-link",
   "unsupported-evidence",
@@ -37,14 +30,16 @@ export type RunInput = {
   readonly command: Command;
   readonly articleId?: string;
   readonly key?: string;
+  /** migrate-existing only: WordPress slug for an article whose stored slug is not reader-friendly. */
+  readonly slug?: string;
 };
 export async function run(input: RunInput, env: Settings): Promise<string> {
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const day = new Date().toISOString().slice(0, 10);
   const key =
     input.key ??
-    (input.command === "daily" || input.command === "reports"
-      ? `${input.command}:${day}`
+    (input.command === "daily"
+      ? `daily:${day}`
       : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
   const lease = store.acquire(key);
   const cancellation = new AbortController();
@@ -57,24 +52,30 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       cancellation.abort();
     }
   }, 60000);
-  const kind =
-    input.command === "refresh" || input.command === "rebuild" ? "publish" : input.command;
   let claimed = false;
   let attempt = 1;
   try {
-    const job = store.jobs.claim(lease, { key, kind });
+    const job = store.jobs.claim(lease, {
+      key,
+      kind: input.command === "daily" ? "daily" : "publish",
+    });
     if (job.status === "succeeded") return job.result ?? "";
     claimed = true;
     attempt = job.attempt;
+    // Fails before any source or model call when publisher credentials are absent.
+    const wordpress = { store, lease, call: connect(env, cancellation.signal) };
     let result: string;
     switch (input.command) {
       case "daily":
       case "refresh":
       case "publish": {
-        const config = SourcesSchema.parse(await Bun.file(env.SOURCE_CONFIG_PATH).json());
         const id = ArticleIdSchema.parse(
           input.command === "daily" ? `daily-${day}` : input.articleId,
         );
+        // A trend article keeps the news sources chosen for it, on retry and on refresh.
+        let trend = trendPick(store, id);
+        let config =
+          trend?.config ?? SourcesSchema.parse(await Bun.file(env.SOURCE_CONFIG_PATH).json());
         const previous = store.content.getArticle(id);
         if (input.command === "refresh" && !previous) throw new WorkerError("article-not-found");
         // A refresh needs its own durable draft identity: the original article's
@@ -89,7 +90,15 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           if (!previous && env.MAX_NEW_ARTICLES === 0) {
             throw new WorkerError("new-articles-disabled");
           }
-          const fetched = await collect(config, env, cancellation.signal);
+          const chosen =
+            input.command === "daily" && !trend && env.TOPIC_MODE === "trends"
+              ? await chooseTrend({ store, lease, env, signal: cancellation.signal }, id)
+              : null;
+          if (chosen) {
+            trend = chosen.pick;
+            config = chosen.pick.config;
+          }
+          const fetched = chosen?.sources ?? (await collect(config, env, cancellation.signal));
           const sources = fetched.map((s) => store.content.saveSource(lease, s));
           const used = new Set(
             store.content
@@ -100,11 +109,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           const eligible = sources.filter((s) => !used.has(s.id));
           if (!eligible.length) throw new WorkerError("no-new-source-revisions");
           article = await generate(
-            {
-              id,
-              sources: eligible,
-              previous,
-            },
+            { id, sources: eligible, previous, trend },
             env,
             cancellation.signal,
           );
@@ -126,29 +131,24 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
         if (!validated) await validateArticle(article, { store, config, env }, cancellation.signal);
         if (leaseFailure) throw leaseFailure;
         store.content.approve(lease, article);
-        result = await publishRelease(store, lease, cancellation.signal);
+        result = String(await publishPost(article, wordpress));
         break;
       }
-      case "rebuild": {
-        // Deploy/config changes: same approved articles, current code and env. No model or source calls.
-        const active = store.releases.active();
-        const current = await buildIdentity();
-        if (active && (await releaseIdentity(env.BLOG_DATA_DIR, active.id)) === current) {
-          result = active.id;
-          break;
+      case "migrate-existing": {
+        // Publishes approved articles that have no recorded post; recorded ones are left alone.
+        const id = input.articleId === undefined ? null : ArticleIdSchema.parse(input.articleId);
+        const slug = input.slug === undefined ? undefined : SlugSchema.parse(input.slug);
+        const articles = id ? [store.content.getArticle(id)] : store.content.listApproved();
+        const published: string[] = [];
+        for (const article of articles) {
+          if (!article) throw new WorkerError("article-not-found");
+          if (publishedPost(store, article.id) !== null) continue;
+          checkPublicContent(article, env);
+          published.push(`${article.id}:${await publishPost(article, wordpress, slug)}`);
         }
-        result = await publishRelease(store, lease, cancellation.signal);
+        result = JSON.stringify({ published, skipped: articles.length - published.length });
         break;
       }
-      case "reports":
-        result = await ingestReports({ store, lease }, env, cancellation.signal);
-        break;
-      case "backup":
-        result = store.backup(lease);
-        break;
-      case "recover":
-        result = store.releases.recover(lease)?.id ?? "initial-site";
-        break;
       default:
         return assertNever(input.command);
     }
@@ -167,17 +167,6 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     cancellation.abort();
     store.release(lease);
   }
-}
-async function publishRelease(
-  store: BlogStore,
-  lease: Lease,
-  signal: AbortSignal,
-): Promise<ReleaseId> {
-  const build = store.releases.begin(lease);
-  await buildSite(build, signal);
-  store.releases.prepare(lease, build.id);
-  store.releases.promote(lease, build.id);
-  return build.id;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

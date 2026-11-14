@@ -1,0 +1,155 @@
+# Idempotent WordPress bootstrap after every Argo CD sync (script: wordpress/wp-setup.sh). Argo runs
+# PostSync hooks only after the synced resources are healthy, so WordPress has already populated the
+# wp-content claim and MariaDB answers.
+# Init container "core" (wordpress/core.sh) copies core files and wp-config from the same pinned
+# WordPress image into an emptyDir, so WP-CLI runs against exactly the served version and config.
+# The only Kubernetes credential is a short-lived projected token mounted into the setup container;
+# Role wp-setup lets it write only Secret blog-wp-publisher (create cannot be limited by name).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wp-setup
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: wp-setup
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blog
+        app.kubernetes.io/component: wp-setup
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: jclee-prd
+      serviceAccountName: blog-wp-setup
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Copies core from this same image into the docroot emptyDir (wordpress/core.sh).
+        - name: core
+          image: docker.io/library/wordpress:7.1.4-php8.5-apache@sha256:ad1f0968c4241a683a6ca827b2b584fb6a27aecc899641f5b2cac56ece8a8472
+          command: ["/bin/sh", "/scripts/core.sh"]
+          resources:
+            requests:
+              cpu: 2m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: docroot
+              mountPath: /var/www/html
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      containers:
+        - name: setup
+          image: docker.io/library/wordpress:cli-2.12.0-php8.5@sha256:d16fa67b450f61a8e16d738e502f29dd30daa08c5e7d2bc39a1e32ec29815aed
+          command: ["/bin/sh", "/scripts/wp-setup.sh"]
+          envFrom:
+            - configMapRef:
+                name: wordpress-env
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          resources:
+            requests:
+              cpu: 2m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: docroot
+              mountPath: /var/www/html
+            - name: wp-content
+              mountPath: /var/www/html/wp-content
+            - name: mu-plugins
+              mountPath: /var/www/html/wp-content/mu-plugins
+              readOnly: true
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: db-secret
+              mountPath: /run/secrets/blog-db
+              readOnly: true
+            - name: wp-keys
+              mountPath: /run/secrets/blog-wp-keys
+              readOnly: true
+            - name: wp-admin
+              mountPath: /run/secrets/blog-wp-admin
+              readOnly: true
+            - name: kube-api
+              mountPath: /run/secrets/kubernetes
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: docroot
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: wp-content
+          persistentVolumeClaim:
+            claimName: wp-content
+        - name: mu-plugins
+          configMap:
+            name: wordpress-mu-plugins
+        - name: scripts
+          configMap:
+            name: wordpress-scripts
+        - name: db-secret
+          secret:
+            secretName: blog-db
+            defaultMode: 0440
+            items:
+              - key: MARIADB_PASSWORD
+                path: MARIADB_PASSWORD
+        - name: wp-keys
+          secret:
+            secretName: blog-wp-keys
+            defaultMode: 0440
+        - name: wp-admin
+          secret:
+            secretName: blog-wp-admin
+            defaultMode: 0440
+        - name: kube-api
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi

@@ -3,5 +3,5 @@
   "tabWidth": 2,
   "semi": true,
   "singleQuote": false,
-  "ignorePatterns": ["node_modules/**", "dist/**", ".astro/**", ".data/**", "bun.lock"]
+  "ignorePatterns": ["node_modules/**", ".data/**", "bun.lock"]
 }

@@ -1,9 +1,9 @@
 import { onTestFinished } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { ArticleSchema, BlogStore } from "../../src/core";
-import type { Build, Source } from "../../src/core";
+import type { Source } from "../../src/core";
 
 export function fixture() {
   const root = mkdtempSync(join(tmpdir(), "blog-core-"));
@@ -53,24 +53,4 @@ export function article(source: Source) {
       generatedAt: "2026-11-14T10:30:00Z",
     },
   });
-}
-
-export function builtFiles(build: Build, slugs: readonly string[] = []): void {
-  for (const path of [
-    "index.html",
-    "404.html",
-    "about/index.html",
-    "privacy/index.html",
-    "rss.xml",
-    "sitemap.xml",
-    "robots.txt",
-    "category/developer-tools/index.html",
-    "category/server-operation/index.html",
-    "category/automation/index.html",
-    ...slugs.map((slug) => `articles/${slug}/index.html`),
-  ]) {
-    const full = join(build.outputDir, path);
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, `Test fixture: ${path}`);
-  }
 }

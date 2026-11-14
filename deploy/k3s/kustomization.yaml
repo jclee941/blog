@@ -1,4 +1,5 @@
-# Namespace "blog": the web server, its tunnel connector and the scheduled workers.
+# Namespace "blog": WordPress + MariaDB, the tunnel connector, the WP-CLI setup hook and the
+# scheduled workers.
 # Every object names its namespace explicitly (no namespace transformer) so the cross-namespace
 # RoleBinding subject in rbac.yaml is rendered exactly as written. The Namespace object itself is
 # in ops/namespaces and is applied once by the operator, so Argo CD can never prune it.
@@ -8,16 +9,17 @@ resources:
   - serviceaccounts.yaml
   - storage.yaml
   - networkpolicy.yaml
-  - web.yaml
+  - mariadb.yaml
+  - wordpress.yaml
+  - wp-setup.yaml
   - connector.yaml
   - jobs.yaml
-  - rebuild.yaml
   - rbac.yaml
 labels:
   - pairs:
       app.kubernetes.io/part-of: blog
     includeSelectors: false
-# The only lines a release may edit: the application image. Replace this whole entry with the
+# The only lines a release may edit: the worker image (daily and migrate-existing CronJobs). Replace this whole entry with the
 # immutable reference that was actually built and pushed, either
 #   newTag: <immutable tag>     or     digest: sha256:<64 hex>
 # Until an image is published the tag below does not exist, so pods stay in ImagePullBackOff
@@ -27,17 +29,15 @@ images:
     newTag: src-29467e8cdf7308a3
     digest: sha256:dc0ced92fdd8a2f9eb1c2ad173f17d43275231813503737710ba489c11f6d5a8
 configMapGenerator:
-  # Non-secret process environment (names from docs/architecture.md). Credentials are Secrets.
+  # Non-secret worker environment (automation/config.ts). Credentials are Secrets. Search Console,
+  # Analytics and AdSense are configured in WordPress through Site Kit, not here.
   - name: blog-env
     namespace: blog
     literals:
       - TZ=Asia/Seoul
       - HOME=/tmp
       - TMPDIR=/tmp
-      - PORT=8080
-      - SITE_URL=https://blog.jclee.me
       - BLOG_DATA_DIR=/data
-      - BLOG_INITIAL_SITE=/app/dist
       - SOURCE_CONFIG_PATH=/app/config/sources.json
       - HTTP_TIMEOUT_MS=15000
       - SOURCE_MAX_BYTES=500000
@@ -46,5 +46,40 @@ configMapGenerator:
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
       - LLM_MODEL=gemini-4-argon-high
       - LLM_TIMEOUT_MS=120000
-      - ADSENSE_ENABLED=false
-      - GOOGLE_SITE_VERIFICATION=
+      # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).
+      - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080
+  # WordPress configuration shared by the Deployment and the setup Job. wp-config.php reads every
+  # WORDPRESS_* value at runtime; *_FILE values point at mounted Secret files, never values.
+  - name: wordpress-env
+    namespace: blog
+    literals:
+      - TZ=Asia/Seoul
+      - WORDPRESS_DB_HOST=blog-db:3306
+      - WORDPRESS_DB_NAME=wordpress
+      - WORDPRESS_DB_USER=wordpress
+      - WORDPRESS_DB_PASSWORD_FILE=/run/secrets/blog-db/MARIADB_PASSWORD
+      - WORDPRESS_DB_CHARSET=utf8mb4
+      - WORDPRESS_AUTH_KEY_FILE=/run/secrets/blog-wp-keys/AUTH_KEY
+      - WORDPRESS_SECURE_AUTH_KEY_FILE=/run/secrets/blog-wp-keys/SECURE_AUTH_KEY
+      - WORDPRESS_LOGGED_IN_KEY_FILE=/run/secrets/blog-wp-keys/LOGGED_IN_KEY
+      - WORDPRESS_NONCE_KEY_FILE=/run/secrets/blog-wp-keys/NONCE_KEY
+      - WORDPRESS_AUTH_SALT_FILE=/run/secrets/blog-wp-keys/AUTH_SALT
+      - WORDPRESS_SECURE_AUTH_SALT_FILE=/run/secrets/blog-wp-keys/SECURE_AUTH_SALT
+      - WORDPRESS_LOGGED_IN_SALT_FILE=/run/secrets/blog-wp-keys/LOGGED_IN_SALT
+      - WORDPRESS_NONCE_SALT_FILE=/run/secrets/blog-wp-keys/NONCE_SALT
+    files:
+      - WORDPRESS_CONFIG_EXTRA=wordpress/config-extra.php
+  - name: wordpress-mu-plugins
+    namespace: blog
+    files:
+      - wordpress/blog-hardening.php
+  - name: wordpress-php
+    namespace: blog
+    files:
+      - wordpress/php.ini
+  - name: wordpress-scripts
+    namespace: blog
+    files:
+      - wordpress/core.sh
+      - wordpress/wp-setup.sh
+      - wordpress/backup.sh

@@ -5,10 +5,7 @@
 !.dockerignore
 !package.json
 !bun.lock
-!astro.config.ts
-!tsconfig.json
 !src
-!public
 !db
 !config
 !prompts

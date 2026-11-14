@@ -13,7 +13,7 @@ if [ "$have" != "$want" ]; then
 fi
 
 CI=1 bun install --frozen-lockfile
-for script in check check:types lint format:check test build; do
+for script in check check:types lint format:check test; do
   echo "::group::bun run $script"
   CI=1 bun run "$script"
   echo "::endgroup::"

@@ -30,7 +30,7 @@ jobs:
         with:
           terraform_version: 1.15.8
           terraform_wrapper: false
-      - name: Gates (types, lint, format, tests, build)
+      - name: Gates (types, lint, format, tests)
         run: .cicd/check.sh
 
   image:

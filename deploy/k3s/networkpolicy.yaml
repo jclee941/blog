@@ -1,6 +1,7 @@
 # Default deny both ways; every allowed flow is listed below. Enforcement by the node's network
 # plugin has not been proven for this cluster (see docs in ops/README.md); the rules are written to
-# be correct if it is enforced and harmless if it is not.
+# be correct if it is enforced and harmless if it is not. Pod ports are matched (NetworkPolicy sees
+# the pod port after Service translation): WordPress 80, MariaDB 3306.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -30,23 +31,72 @@ spec:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
 ---
-# The static server accepts HTTP from the tunnel connector (through the Service) and from LAN
-# clients (through the NodePort, whose source address cannot be narrowed). It makes no connections.
+# WordPress serves the tunnel connector, the automated writer and the setup Job. It reaches MariaDB
+# and public HTTPS (wordpress.org updates, theme/plugin/language installs, Site Kit's Google APIs,
+# WP-Cron loopback through https://blog.jclee.me). Private ranges are excluded from the public rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: web
+  name: wordpress
   namespace: blog
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/component: web
+      app.kubernetes.io/component: wordpress
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: cloudflared
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: worker
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: wp-setup
+      ports:
+        - { protocol: TCP, port: 80 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: mariadb
+      ports:
+        - { protocol: TCP, port: 3306 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# MariaDB accepts only WordPress, the setup Job and the backup job; it makes no connections.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mariadb
+  namespace: blog
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: mariadb
   policyTypes: [Ingress]
   ingress:
-    - ports:
-        - { protocol: TCP, port: 8080 }
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: wordpress
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: wp-setup
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: backup
+      ports:
+        - { protocol: TCP, port: 3306 }
 ---
-# The connector reaches only the web pods and Cloudflare's edge (port 7844, TCP and QUIC); private
+# The connector reaches only WordPress and Cloudflare's edge (port 7844, TCP and QUIC); private
 # address ranges are excluded so it cannot be used to reach LAN services.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -62,9 +112,9 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/component: web
+              app.kubernetes.io/component: wordpress
       ports:
-        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 80 }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -73,8 +123,9 @@ spec:
         - { protocol: TCP, port: 7844 }
         - { protocol: UDP, port: 7844 }
 ---
-# daily and reports workers: public HTTPS (official sources, Google APIs, the public model URL) and
-# the in-cluster model proxy. Nothing may connect to them.
+# daily and migrate-existing workers: public HTTPS (official sources, trends.google.com and the
+# news sites a trend links to; private ranges excluded), the in-cluster model proxy, and the
+# WordPress REST API. Nothing may connect to them.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -101,5 +152,72 @@ spec:
               app.kubernetes.io/component: cpa-core
       ports:
         - { protocol: TCP, port: 8317 }
-# Backup and offload pods (component=backup) match no allow rule, so they have no network at all
-# beyond DNS: they work only on mounted volumes.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: wordpress
+      ports:
+        - { protocol: TCP, port: 80 }
+---
+# The setup Job: MariaDB, the WordPress REST API (credential check), public HTTPS (wordpress.org
+# theme/plugin/language downloads) and the Kubernetes API to write Secret blog-wp-publisher.
+# The API server is the node itself (Service kubernetes -> 192.168.50.220:6443); both the Service
+# address and the endpoint are listed because policy may be evaluated before or after translation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wp-setup
+  namespace: blog
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: wp-setup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: mariadb
+      ports:
+        - { protocol: TCP, port: 3306 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: wordpress
+      ports:
+        - { protocol: TCP, port: 80 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock:
+            cidr: 192.168.50.220/32
+      ports:
+        - { protocol: TCP, port: 6443 }
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# The backup job reaches only MariaDB; everything else it does is on mounted volumes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup
+  namespace: blog
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: backup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: mariadb
+      ports:
+        - { protocol: TCP, port: 3306 }

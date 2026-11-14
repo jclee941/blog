@@ -18,43 +18,42 @@ const OutputSchema = z.strictObject({
   outline: z.array(z.string().min(1)).min(1).max(12),
   article: ArticleSchema,
 });
+const DecisionsSchema = z.strictObject({
+  decisions: z
+    .array(z.strictObject({ keyword: z.string(), allow: z.boolean() }))
+    .max(50)
+    .readonly(),
+});
+/** The search trend a post explains; absent for posts written from the official source list. */
+export type TrendTopic = {
+  readonly keyword: string;
+  readonly traffic: number;
+};
+export type TopicSummary = {
+  readonly keyword: string;
+  readonly headlines: readonly string[];
+};
 export type Generation = {
   readonly id: string;
   readonly sources: readonly Source[];
   readonly previous: Article | null;
+  readonly trend: TrendTopic | null;
 };
-export async function generate(input: Generation, env: Settings, signal: AbortSignal) {
+type Chat = {
+  readonly prompt: "article.md" | "trend-article.md" | "trend-safety.md";
+  readonly user: unknown;
+  readonly maxTokens: number;
+};
+// Shown to the model for new articles; returning it unchanged is an invalid slug.
+const SLUG_PLACEHOLDER = "short-english-topic-slug";
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v1" } as const;
+
+async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
-  const timestamp = new Date().toISOString();
-  const template = {
-    id: input.id,
-    slug: input.previous?.slug ?? input.id,
-    title: "한국어 제목",
-    description: "한국어 설명",
-    category: "automation",
-    tags: ["자동화"],
-    language: "ko",
-    publishedAt: input.previous?.publishedAt ?? timestamp,
-    updatedAt: timestamp,
-    markdown: "## 설명\n근거를 포함한 한국어 본문과 출처 링크",
-    sources: input.sources.map(({ id, url, title, fetchedAt, contentHash }) => ({
-      sourceId: id,
-      url,
-      title,
-      fetchedAt,
-      contentHash,
-    })),
-    evidence: input.sources.map((s) => ({ sourceId: s.id, quote: s.content.slice(0, 100) })),
-    generation: { model: env.LLM_MODEL, promptVersion: "article-v1", generatedAt: timestamp },
-  };
-  const system = await Bun.file(new URL("../prompts/article.md", import.meta.url)).text();
+  const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
   const response = await request(
     `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`,
-    {
-      timeout: env.LLM_TIMEOUT_MS,
-      maxBytes: 500000,
-      signal,
-    },
+    { timeout: env.LLM_TIMEOUT_MS, maxBytes: 500000, signal },
     {
       method: "POST",
       headers: {
@@ -63,25 +62,104 @@ export async function generate(input: Generation, env: Settings, signal: AbortSi
       },
       body: JSON.stringify({
         model: env.LLM_MODEL,
-        max_tokens: 12000,
+        max_tokens: input.maxTokens,
         temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: system },
-          { role: "user", content: JSON.stringify({ template, sourceData: input.sources }) },
+          { role: "user", content: JSON.stringify(input.user) },
         ],
       }),
     },
   );
   const completion = CompletionSchema.parse(JSON.parse(response)).choices[0];
   if (!completion) throw new WorkerError("model-empty-response");
-  const output = OutputSchema.parse(JSON.parse(completion.message.content));
+  return completion.message.content;
+}
+
+/**
+ * Keywords the model judged safe for an ad-supported general blog. A topic it omits, or
+ * answers both ways, counts as denied.
+ */
+export async function classify(
+  topics: readonly TopicSummary[],
+  env: Settings,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string>> {
+  const content = await chat(
+    { prompt: "trend-safety.md", user: { topics }, maxTokens: 2000 },
+    env,
+    signal,
+  );
+  const { decisions } = DecisionsSchema.parse(JSON.parse(content));
+  const denied = new Set(decisions.filter((d) => !d.allow).map((d) => d.keyword));
+  return new Set(
+    topics
+      .map((t) => t.keyword)
+      .filter((k) => !denied.has(k) && decisions.some((d) => d.allow && d.keyword === k)),
+  );
+}
+
+export async function generate(input: Generation, env: Settings, signal: AbortSignal) {
+  const timestamp = new Date().toISOString();
+  const template = {
+    id: input.id,
+    slug: input.previous?.slug ?? SLUG_PLACEHOLDER,
+    title: "한국어 제목",
+    description: "한국어 설명",
+    category: "automation",
+    tags: [input.trend ? "트렌드" : "자동화"],
+    language: "ko",
+    publishedAt: input.previous?.publishedAt ?? timestamp,
+    updatedAt: timestamp,
+    markdown:
+      "도입 문단과 출처 링크\n\n## 섹션 제목\n본문, 예시와 출처 링크\n\n## 마무리\n정리와 출처 링크",
+    sources: input.sources.map(({ id, url, title, fetchedAt, contentHash }) => ({
+      sourceId: id,
+      url,
+      title,
+      fetchedAt,
+      contentHash,
+    })),
+    evidence: input.sources.map((s) => ({ sourceId: s.id, quote: s.content.slice(0, 100) })),
+    generation: {
+      model: env.LLM_MODEL,
+      promptVersion: input.trend ? PROMPT_VERSIONS.trend : PROMPT_VERSIONS.article,
+      generatedAt: timestamp,
+    },
+  };
+  const content = await chat(
+    input.trend
+      ? {
+          prompt: "trend-article.md",
+          user: {
+            template,
+            trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
+            sourceData: input.sources,
+          },
+          maxTokens: 12000,
+        }
+      : {
+          prompt: "article.md",
+          user: { template, sourceData: input.sources },
+          maxTokens: 12000,
+        },
+    env,
+    signal,
+  );
+  const output = OutputSchema.parse(JSON.parse(content));
   if (
     output.article.id !== template.id ||
-    output.article.slug !== template.slug ||
-    output.article.publishedAt !== template.publishedAt
+    output.article.publishedAt !== template.publishedAt ||
+    (input.previous && output.article.slug !== input.previous.slug)
   )
     throw new WorkerError("model-changed-identity");
+  const slug = output.article.slug;
+  if (
+    !input.previous &&
+    (slug === SLUG_PLACEHOLDER || slug.length > 60 || /^daily-|\d{4}-\d{2}-\d{2}/.test(slug))
+  )
+    throw new WorkerError("model-invalid-slug");
   return ArticleSchema.parse({
     ...output.article,
     updatedAt: timestamp,

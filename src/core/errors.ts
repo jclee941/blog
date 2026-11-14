@@ -5,8 +5,7 @@ export type StorageErrorCode =
   | "missing"
   | "invalid-transition"
   | "provenance"
-  | "unsafe-content"
-  | "corrupt-release";
+  | "unsafe-content";
 
 export class StorageError extends Error {
   readonly name = "StorageError";

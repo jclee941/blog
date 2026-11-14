@@ -28,9 +28,6 @@ export class State {
       this.paths.sources,
       this.paths.drafts,
       this.paths.approved,
-      this.paths.work,
-      this.paths.releases,
-      this.paths.backups,
     ])
       mkdirSync(path, { recursive: true });
     syncPath(this.paths.root);

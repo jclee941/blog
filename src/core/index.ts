@@ -3,8 +3,6 @@ export type { StoreOptions } from "./state";
 export { ContentStore } from "./content";
 export { JobStore, JobKindSchema, JobSchema } from "./jobs";
 export type { Job, JobOutcome } from "./jobs";
-export { ReleaseStore, currentRelease, loadBuildArticles } from "./releases";
-export type { Release, Build } from "./releases";
 export { StorageError } from "./errors";
 export type { StorageErrorCode } from "./errors";
 export { dataPaths, digest } from "./files";

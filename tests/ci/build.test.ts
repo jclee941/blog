@@ -34,6 +34,6 @@ test("a release pin commit does not change the image tag", async () => {
 
 test("any change to an image input changes the image tag", async () => {
   const before = await identity();
-  appendFileSync(join(tmp, "automation/server.ts"), "\n");
+  appendFileSync(join(tmp, "automation/worker.ts"), "\n");
   expect(await identity()).not.toBe(before);
 });
