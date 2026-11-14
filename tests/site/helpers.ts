@@ -34,7 +34,7 @@ export function runAstroBuild(options: {
   }
 
   const proc = Bun.spawnSync(["bun", "--bun", "astro", "build"], {
-    cwd: "/home/jclee/dev/blog",
+    cwd: new URL("../..", import.meta.url).pathname,
     env,
     stdin: "ignore",
     stdout: "pipe",
