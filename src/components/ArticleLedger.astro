@@ -1,0 +1,77 @@
+---
+import type { Article } from "../core/schema";
+import { formatKoreanDate, getCategoryMeta } from "./site-data";
+
+export interface Props {
+  readonly articles: readonly Article[];
+  readonly emptyTitle?: string;
+  readonly emptyDescription?: string;
+}
+
+const {
+  articles,
+  emptyTitle = "현재 발행된 기술 기록이 없습니다",
+  emptyDescription = "초기 부트스트랩 상태이거나 해당 분류에 승인된 게시물이 아직 등록되지 않았습니다. 본 간행물은 임의의 샘플 글이나 가짜 게시물을 생성하지 않으며, 1차 공식 문서 스냅샷과 인용 검증이 완료된 글만 게시합니다.",
+} = Astro.props;
+---
+
+{
+  articles.length === 0 ? (
+    <div class="empty-ledger-panel" role="status">
+      <h3 class="empty-ledger-title">{emptyTitle}</h3>
+      <p class="empty-ledger-desc">{emptyDescription}</p>
+      <div class="editorial-actions">
+        <a class="btn-secondary" href="/about/">편집 원칙 및 검증 기준 확인</a>
+        <a class="btn-secondary" href="/rss.xml">RSS 피드 주소 확인</a>
+      </div>
+    </div>
+  ) : (
+    <ol class="article-ledger">
+      {articles.map((article) => {
+        const category = getCategoryMeta(article.category);
+        const updatedChanged = article.updatedAt !== article.publishedAt;
+        return (
+          <li class="article-ledger-item">
+            <article>
+              <div class="article-meta-row">
+                <a class="category-pill" href={`/category/${category.slug}/`}>
+                  {category.label}
+                </a>
+                <span>
+                  발행:{" "}
+                  <time datetime={article.publishedAt}>
+                    {formatKoreanDate(article.publishedAt)}
+                  </time>
+                </span>
+                {updatedChanged && (
+                  <span>
+                    갱신:{" "}
+                    <time datetime={article.updatedAt}>
+                      {formatKoreanDate(article.updatedAt)}
+                    </time>
+                  </span>
+                )}
+              </div>
+
+              <h3 class="article-card-title">
+                <a class="article-card-link" href={`/articles/${article.slug}/`}>
+                  {article.title}
+                </a>
+              </h3>
+
+              <p class="article-card-desc">{article.description}</p>
+
+              <div class="article-provenance-bar">
+                <span>검증 출처 {article.sources.length}건</span>
+                <span>원문 인용 근거 {article.evidence.length}건</span>
+                <span>
+                  주 출처: {article.sources[0]?.title ?? "공식 기술 문서"}
+                </span>
+              </div>
+            </article>
+          </li>
+        );
+      })}
+    </ol>
+  )
+}

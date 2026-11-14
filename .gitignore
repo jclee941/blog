@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.astro/
+.data/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.tfstate*
+**/.terraform/
+*.tfplan
+*.pem
+*.key

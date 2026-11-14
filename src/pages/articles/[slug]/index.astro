@@ -1,0 +1,185 @@
+---
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import AdSlot from "../../../components/AdSlot.astro";
+import { renderSafeMarkdown } from "../../../components/markdown";
+import {
+  formatIsoDateTime,
+  formatKoreanDate,
+  getCategoryMeta,
+  getSortedArticles,
+} from "../../../components/site-data";
+import type { Article } from "../../../core/schema";
+
+export function getStaticPaths() {
+  const articles = getSortedArticles();
+  return articles.map((article) => ({
+    params: { slug: article.slug },
+    props: { article },
+  }));
+}
+
+export interface Props {
+  readonly article: Article;
+}
+
+const { article } = Astro.props;
+const category = getCategoryMeta(article.category);
+const canonicalPath = `/articles/${article.slug}/`;
+const safeHtml = renderSafeMarkdown(article.markdown);
+const primarySource = article.sources[0];
+const sourceMap = new Map(article.sources.map((src) => [src.sourceId, src]));
+---
+
+<BaseLayout
+  title={article.title}
+  description={article.description}
+  canonicalPath={canonicalPath}
+  currentPath={`/category/${category.slug}/`}
+  ogType="article"
+  publishedTime={article.publishedAt}
+  modifiedTime={article.updatedAt}
+>
+  <article aria-labelledby="article-title">
+    <header class="article-header">
+      <div class="article-meta-row">
+        <a class="category-pill" href={`/category/${category.slug}/`}>
+          {category.label}
+        </a>
+        <span>문서 식별자: <code class="hash-code">{article.id}</code></span>
+      </div>
+
+      <h1 id="article-title">{article.title}</h1>
+      <p class="editorial-lead">{article.description}</p>
+
+      <div class="editorial-actions">
+        {
+          primarySource && (
+            <a class="btn-primary" href={primarySource.url} rel="noopener noreferrer">
+              1차 원문 공식 문서 열람
+            </a>
+          )
+        }
+        <a class="btn-secondary" href="#provenance-ledger">
+          출처 및 인용 검증 기록 보기
+        </a>
+      </div>
+
+      <div class="article-byline-grid" aria-label="발행 및 생성 메타데이터">
+        <div class="byline-item">
+          <span class="byline-label">최초 발행 시각</span>
+          <time class="byline-value" datetime={article.publishedAt}>
+            <span>{formatKoreanDate(article.publishedAt)}</span>
+            <span class="byline-sub">{formatIsoDateTime(article.publishedAt)}</span>
+          </time>
+        </div>
+        <div class="byline-item">
+          <span class="byline-label">최종 갱신 시각</span>
+          <time class="byline-value" datetime={article.updatedAt}>
+            <span>{formatKoreanDate(article.updatedAt)}</span>
+            <span class="byline-sub">{formatIsoDateTime(article.updatedAt)}</span>
+          </time>
+        </div>
+        <div class="byline-item">
+          <span class="byline-label">초안 보조 모델 · 프롬프트</span>
+          <span class="byline-value">
+            <span>{article.generation.model}</span>
+            <span class="byline-sub">{article.generation.promptVersion}</span>
+          </span>
+        </div>
+        <div class="byline-item">
+          <span class="byline-label">초안 생성 시각</span>
+          <time class="byline-value" datetime={article.generation.generatedAt}>
+            {formatIsoDateTime(article.generation.generatedAt)}
+          </time>
+        </div>
+      </div>
+
+      {
+        article.tags.length > 0 && (
+          <ul class="tag-list" aria-label="관련 기술 태그">
+            {article.tags.map((tag) => (
+              <li class="tag-item">{tag}</li>
+            ))}
+          </ul>
+        )
+      }
+    </header>
+
+    <div class="article-prose" set:html={safeHtml} />
+
+    <AdSlot slotName="article-footer" />
+
+    <section id="provenance-ledger" class="provenance-section" aria-labelledby="provenance-heading">
+      <h2 id="provenance-heading">원문 출처 및 인용 검증 원장</h2>
+      <p>
+        아래 목록은 이 글의 작성 근거로 사용된 1차 공식 문서 스냅샷과 SHA-256 무결성 해시,
+        그리고 스냅샷 원문에서 직접 대조된 인용 문구입니다. 자동 검증은 출처 일치와 인용문 존재를
+        확인하지만 문장 전체의 무오류를 보증하지 않으므로, 프로덕션 적용 시 원문 링크를 함께 확인하시기 바랍니다.
+      </p>
+
+      <h3>참조된 1차 공식 문서 ({article.sources.length}건)</h3>
+      <div class="source-table-wrap">
+        <table class="editorial-table">
+          <thead>
+            <tr>
+              <th scope="col">문서 제목 및 원문 링크</th>
+              <th scope="col">수집 시각</th>
+              <th scope="col">콘텐츠 SHA-256 해시</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              article.sources.map((src) => (
+                <tr>
+                  <td class="source-url-cell">
+                    <a href={src.url} rel="noopener noreferrer">
+                      {src.title}
+                    </a>
+                    <div>
+                      <small class="source-url-text">{src.url.replace(/^https?:\/\//, "")}</small>
+                    </div>
+                  </td>
+                  <td class="source-time-cell">
+                    <time datetime={src.fetchedAt}>{formatIsoDateTime(src.fetchedAt)}</time>
+                  </td>
+                  <td>
+                    <code class="hash-code">{src.contentHash}</code>
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <h3>원문 스냅샷 대조 인용 근거 ({article.evidence.length}건)</h3>
+      <ol class="evidence-list">
+        {
+          article.evidence.map((item) => {
+            const matchedSource = sourceMap.get(item.sourceId);
+            return (
+              <li class="evidence-item">
+                <blockquote class="evidence-quote">"{item.quote}"</blockquote>
+                <div class="evidence-cite">
+                  <span>
+                    출처:{" "}
+                    {matchedSource ? (
+                      <a href={matchedSource.url} rel="noopener noreferrer">
+                        {matchedSource.title}
+                      </a>
+                    ) : (
+                      item.sourceId
+                    )}
+                  </span>
+                  <span>
+                    스냅샷 ID: <code class="hash-code">{item.sourceId}</code>
+                  </span>
+                </div>
+              </li>
+            );
+          })
+        }
+      </ol>
+    </section>
+  </article>
+</BaseLayout>

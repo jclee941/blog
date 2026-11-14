@@ -1,0 +1,27 @@
+{
+  "plugins": ["typescript", "import", "oxc"],
+  "jsPlugins": [{ "name": "blog", "specifier": "./oxlint-plugin.ts" }],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true }
+    ],
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "no-param-reassign": "error",
+    "no-unused-vars": "error",
+    "no-empty": "error",
+    "no-fallthrough": "error",
+    "prefer-const": "error",
+    "blog/require-suppression-reason": "error"
+  },
+  "overrides": [
+    { "files": ["src/**/*", "automation/**/*"], "rules": { "blog/no-em-dash-copy": "error" } }
+  ],
+  "ignorePatterns": ["node_modules/**", "dist/**", ".astro/**", ".data/**"]
+}

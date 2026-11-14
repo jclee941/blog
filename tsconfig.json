@@ -1,0 +1,27 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "forceConsistentCasingInFileNames": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["bun", "astro/client"],
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*",
+    "automation/**/*.ts",
+    "tests/**/*.ts",
+    "astro.config.ts",
+    "oxlint-plugin.ts"
+  ],
+  "exclude": ["node_modules", "dist", ".data", ".astro"]
+}

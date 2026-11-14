@@ -1,0 +1,99 @@
+# Self-hosted GitHub Actions runner for jclee941/blog only (labels self-hosted,blog,k3s,docker).
+# Secrets are created by the operator outside Git and are blog-specific (never copied from sns/youtube):
+#   blog-ci-runner-registration  key registration_token  one-time (1 hour) runner registration token,
+#                                optional: only the first start reads it; delete the Secret afterwards.
+#                                Later starts restore the identity persisted on the runner-state volume.
+#   blog-ci-registry-auth  key .dockerconfigjson    docker auth for registry.jclee.me (blog account)
+#
+# DOCUMENTED EXCEPTION to the workload baseline: image builds use the node's Docker daemon, so this pod
+# mounts the host Docker socket and runs as root. That is host-root-equivalent for anything the
+# workflows run, exactly like the existing sns and youtube runners. Kept as narrow as it can be:
+# not privileged, no extra capabilities beyond the image default being dropped except what Docker
+# client use needs (none), no privilege escalation, and its own namespace labelled "privileged"
+# for Pod Security because hostPath is required. Only repository workflows from jclee941/blog can reach it.
+#
+# The ServiceAccount token is mounted on purpose: infra/cloudflare authenticates to Kubernetes in-cluster
+# as blog-ci/runner. Its only grants are in blog-infra (Terraform state, locks) and one Secret in blog.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runner
+  namespace: blog-ci
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: blog-runner
+  namespace: blog-ci
+  labels:
+    app.kubernetes.io/name: blog-runner
+spec:
+  serviceName: blog-runner
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: blog-runner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blog-runner
+    spec:
+      serviceAccountName: runner
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: github-runner
+          # PENDING ROLLOUT: the image is built from .cicd/runner and not yet pushed, so no digest exists.
+          # The tag is the first 16 hex of `sha256sum Dockerfile entrypoint.sh | sha256sum` run in .cicd/runner.
+          # After the authorized one-time push, append @sha256:<digest> here (see ops/README.md).
+          image: registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb
+          env:
+            - { name: GITHUB_REPOSITORY, value: jclee941/blog }
+            - name: RUNNER_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: RUNNER_LABELS, value: "self-hosted,blog,k3s,docker" }
+            - { name: TZ, value: Asia/Seoul }
+          securityContext:
+            allowPrivilegeEscalation: false
+          # CPU request is tiny because the node's CPU requests are 5980m of 6000m.
+          resources:
+            requests:
+              cpu: 2m
+              memory: 256Mi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          volumeMounts:
+            - { name: work, mountPath: /actions-runner/_work }
+            - { name: docker-socket, mountPath: /var/run/docker.sock }
+            - { name: runner-state, mountPath: /runner-state }
+            - { name: registration, mountPath: /var/run/secrets/github-runner, readOnly: true }
+            - {
+                name: registry-auth,
+                mountPath: /root/.docker/config.json,
+                subPath: .dockerconfigjson,
+                readOnly: true,
+              }
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: docker-socket
+          hostPath: { path: /var/run/docker.sock, type: Socket }
+        - name: registration
+          secret: { secretName: blog-ci-runner-registration, defaultMode: 0400, optional: true }
+        - name: registry-auth
+          secret: { secretName: blog-ci-registry-auth, defaultMode: 0400 }
+  volumeClaimTemplates:
+    - metadata:
+        name: runner-state
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 64Mi

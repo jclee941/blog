@@ -1,0 +1,47 @@
+# Namespace "blog": the web server, its tunnel connector and the scheduled workers.
+# Every object names its namespace explicitly (no namespace transformer) so the cross-namespace
+# RoleBinding subject in rbac.yaml is rendered exactly as written. The Namespace object itself is
+# in ops/namespaces and is applied once by the operator, so Argo CD can never prune it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccounts.yaml
+  - storage.yaml
+  - networkpolicy.yaml
+  - web.yaml
+  - connector.yaml
+  - jobs.yaml
+  - rbac.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: blog
+    includeSelectors: false
+# The only lines a release may edit: the application image. Replace this whole entry with the
+# immutable reference that was actually built and pushed, either
+#   newTag: <immutable tag>     or     digest: sha256:<64 hex>
+# Until an image is published the tag below does not exist, so pods stay in ImagePullBackOff
+# instead of running something unintended.
+images:
+  - name: registry.jclee.me/blog/app
+    newTag: src-c7cb8b866716abef
+configMapGenerator:
+  # Non-secret process environment (names from docs/architecture.md). Credentials are Secrets.
+  - name: blog-env
+    namespace: blog
+    literals:
+      - TZ=Asia/Seoul
+      - HOME=/tmp
+      - TMPDIR=/tmp
+      - PORT=8080
+      - SITE_URL=https://blog.jclee.me
+      - BLOG_DATA_DIR=/data
+      - BLOG_INITIAL_SITE=/app/dist
+      - SOURCE_CONFIG_PATH=/app/config/sources.json
+      - HTTP_TIMEOUT_MS=15000
+      - SOURCE_MAX_BYTES=500000
+      - SOURCE_MAX_AGE_HOURS=168
+      - MAX_NEW_ARTICLES=1
+      - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
+      - LLM_MODEL=gemini-4-argon-high
+      - LLM_TIMEOUT_MS=120000
+      - ADSENSE_ENABLED=false

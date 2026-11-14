@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: blog
+  labels:
+    app.kubernetes.io/part-of: blog
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+  annotations:
+    # Applied once by the operator; not managed or prunable by Argo CD.
+    blog.jclee.me/purpose: runtime (web, tunnel connector, scheduled workers)

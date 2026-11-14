@@ -1,0 +1,11 @@
+# Namespace "blog-ci": the repository-specific GitHub Actions runner for jclee941/blog.
+# Kept apart from the runtime namespace on purpose; the Namespace object is in ops/namespaces.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - runner.yaml
+  - networkpolicy.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: blog
+    includeSelectors: false

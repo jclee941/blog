@@ -1,0 +1,116 @@
+import { z } from "zod";
+
+export const HashSchema = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .brand<"Hash">();
+export const ArticleIdSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,79}$/)
+  .brand<"ArticleId">();
+export const SourceIdSchema = HashSchema.brand<"SourceId">();
+export const ReleaseIdSchema = z.string().uuid().brand<"ReleaseId">();
+export const LeaseSchema = z.string().uuid().brand<"Lease">();
+export const SlugSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .max(100);
+export const TimestampSchema = z.iso.datetime();
+export const HttpUrlSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = new URL(value);
+  return !url.username && !url.password;
+}, "URLs must not contain credentials");
+export const CategorySchema = z.enum(["developer-tools", "server-operation", "automation"]);
+
+export const SourceInputSchema = z
+  .strictObject({
+    url: HttpUrlSchema,
+    title: z.string().trim().min(1).max(300),
+    fetchedAt: TimestampSchema,
+    publishedAt: TimestampSchema.nullable(),
+    content: z.string().min(1).max(500_000),
+  })
+  .readonly();
+export const SourceSchema = SourceInputSchema.unwrap()
+  .extend({
+    id: SourceIdSchema,
+    contentHash: HashSchema,
+  })
+  .readonly();
+
+export const CitationSchema = z
+  .strictObject({
+    sourceId: SourceIdSchema,
+    url: HttpUrlSchema,
+    title: z.string().min(1).max(300),
+    fetchedAt: TimestampSchema,
+    contentHash: HashSchema,
+  })
+  .readonly();
+export const ArticleSchema = z
+  .strictObject({
+    id: ArticleIdSchema,
+    slug: SlugSchema,
+    title: z.string().trim().min(1).max(160),
+    description: z.string().trim().min(1).max(400),
+    category: CategorySchema,
+    tags: z.array(z.string().trim().min(1).max(40)).max(10).readonly(),
+    language: z.literal("ko"),
+    publishedAt: TimestampSchema,
+    updatedAt: TimestampSchema,
+    markdown: z.string().trim().min(1).max(100_000),
+    sources: z.array(CitationSchema).min(1).max(20).readonly(),
+    evidence: z
+      .array(
+        z
+          .strictObject({
+            sourceId: SourceIdSchema,
+            quote: z.string().trim().min(1).max(2000),
+          })
+          .readonly(),
+      )
+      .min(1)
+      .max(100)
+      .readonly(),
+    generation: z
+      .strictObject({
+        model: z.string().min(1).max(120),
+        promptVersion: z.string().min(1).max(80),
+        generatedAt: TimestampSchema,
+      })
+      .readonly(),
+  })
+  .refine((article) => Date.parse(article.updatedAt) >= Date.parse(article.publishedAt), {
+    message: "updatedAt precedes publishedAt",
+  })
+  .readonly();
+export const ArticlesSchema = z.array(ArticleSchema).readonly();
+
+export const IntegrationSchema = z
+  .strictObject({
+    provider: z.enum(["search-console", "adsense"]),
+    status: z.enum(["disabled", "not-configured", "ready", "failed"]),
+    checkedAt: TimestampSchema,
+    detail: z.string().max(1000),
+  })
+  .readonly();
+export const ReportSchema = z
+  .strictObject({
+    provider: z.enum(["search-console", "adsense"]),
+    periodStart: z.iso.date(),
+    periodEnd: z.iso.date(),
+    fetchedAt: TimestampSchema,
+    dimensions: z.record(z.string(), z.string()).readonly(),
+    metrics: z.record(z.string(), z.number().finite()).readonly(),
+  })
+  .readonly();
+
+export type Article = z.infer<typeof ArticleSchema>;
+export type ArticleId = z.infer<typeof ArticleIdSchema>;
+export type Source = z.infer<typeof SourceSchema>;
+export type SourceId = z.infer<typeof SourceIdSchema>;
+export type Hash = z.infer<typeof HashSchema>;
+export type Lease = z.infer<typeof LeaseSchema>;
+export type ReleaseId = z.infer<typeof ReleaseIdSchema>;
+export type Integration = z.infer<typeof IntegrationSchema>;
+export type Report = z.infer<typeof ReportSchema>;

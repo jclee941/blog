@@ -1,0 +1,47 @@
+name: release
+
+# Publishes the image of a commit that already passed ci.yml on main, then pins that exact
+# reference in deploy/k3s/kustomization.yaml; Argo CD (application "blog") rolls it out.
+# Trusted only: workflow_run always runs this file from the default branch, and the job requires a
+# successful *push* run of ci on main in this repository, so pull request code never gets here.
+# No loop: the pin commit is pushed with the workflow token (which starts no workflow runs), carries
+# [skip ci], and changes no image input, so a rebuild would produce the same tag (build.sh identity).
+# Rolling back is reverting a pin commit.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: blog-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'jclee941/blog' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, blog, k3s, docker]
+    timeout-minutes: 45
+    env:
+      BUILT_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Build, smoke-test and publish
+        id: image
+        env:
+          BLOG_REVISION: ${{ github.event.workflow_run.head_sha }}
+        run: .cicd/build.sh --push
+      - name: Pin the published reference for Argo CD
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: .cicd/release.sh --commit "$IMAGE"

@@ -1,0 +1,11 @@
+# Namespace "blog-infra": Terraform state and locks only. No workloads run here. The Namespace
+# object is in ops/namespaces.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac.yaml
+  - networkpolicy.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: blog
+    includeSelectors: false

@@ -1,0 +1,131 @@
+# Applied once by the operator (ops/README.md); Argo CD does not manage this file. The repository
+# credential is the operator-created Secret "repo-blog" in namespace argocd (never in Git).
+#
+# Three projects, three Applications, one namespace each. A project can deploy only into its own
+# namespace, only from this repository, only the namespaced kinds listed, and no cluster-scoped
+# kinds at all (Namespaces are applied by the operator from ops/namespaces, never by Argo CD).
+# Secrets are deliberately not in any whitelist: Argo CD can neither create nor prune them.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: blog
+  namespace: argocd
+spec:
+  description: Blog runtime (web, tunnel connector, scheduled workers)
+  sourceRepos:
+    - git@github.com:jclee941/blog.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: blog
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: PersistentVolumeClaim }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: batch, kind: CronJob }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: blog
+  namespace: argocd
+  # No resources finalizer: deleting this Application must not delete the data volume or workloads.
+spec:
+  project: blog
+  source:
+    repoURL: git@github.com:jclee941/blog.git
+    targetRevision: main
+    path: deploy/k3s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: blog
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: blog-ci
+  namespace: argocd
+spec:
+  description: Blog release runner (host Docker socket; kept apart from the runtime)
+  sourceRepos:
+    - git@github.com:jclee941/blog.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: blog-ci
+  namespaceResourceWhitelist:
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: StatefulSet }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: blog-ci
+  namespace: argocd
+  # No resources finalizer: deleting this Application leaves the runner and its operator-created Secrets alone.
+spec:
+  project: blog-ci
+  source:
+    repoURL: git@github.com:jclee941/blog.git
+    targetRevision: main
+    path: deploy/k3s/ci
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: blog-ci
+  # Scaling the runner to 0 is the way to stop CI; it must stick.
+  ignoreDifferences:
+    - group: apps
+      kind: StatefulSet
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: blog-infra
+  namespace: argocd
+spec:
+  description: Terraform state access for the blog domain workspace
+  sourceRepos:
+    - git@github.com:jclee941/blog.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: blog-infra
+  namespaceResourceWhitelist:
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: blog-infra
+  namespace: argocd
+spec:
+  project: blog-infra
+  source:
+    repoURL: git@github.com:jclee941/blog.git
+    targetRevision: main
+    path: deploy/k3s/infra
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: blog-infra
+  syncPolicy:
+    automated:
+      # Never prune: the namespace holds the Terraform state Secret and lock Lease, which are not in Git.
+      prune: false
+      selfHeal: true

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["../../automation/**/*.ts", "../../src/core/**/*.ts", "./*.ts"],
+  "exclude": ["../../node_modules"]
+}

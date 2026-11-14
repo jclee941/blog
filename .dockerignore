@@ -1,0 +1,15 @@
+# Allow-list build context. The "!" entries below are ALSO the exact input set that
+# .cicd/build.sh hashes into the image tag, so the tag changes if and only if an image input changes.
+*
+!Dockerfile
+!.dockerignore
+!package.json
+!bun.lock
+!astro.config.ts
+!tsconfig.json
+!src
+!public
+!db
+!config
+!prompts
+!automation

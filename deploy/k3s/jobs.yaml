@@ -1,0 +1,327 @@
+# Scheduled workers, all the application image, all writers of /data. Forbid stops a CronJob from
+# overlapping itself; exclusion BETWEEN the different jobs is the application's SQLite writer lease
+# (docs/architecture.md), so a job that starts while another holds it fails visibly (nonzero exit)
+# and is retried by backoffLimit instead of corrupting state. Times are Asia/Seoul.
+# A missing blog-llm Secret keeps the daily pod in CreateContainerConfigError: nothing is published.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: worker
+spec:
+  schedule: "10 6 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3000
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: worker
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: daily
+              image: registry.jclee.me/blog/app
+              command: ["bun", "run", "job:daily"]
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              env:
+                - name: LLM_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-llm
+                      key: LLM_API_KEY
+              resources:
+                requests:
+                  cpu: 2m
+                  memory: 256Mi
+                limits:
+                  cpu: "2"
+                  memory: 1536Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+---
+# Search Console / AdSense report ingestion. The Google Secret is optional on purpose: without it
+# the job records an explicit not-configured status instead of failing or inventing numbers.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reports
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: worker
+spec:
+  schedule: "30 8 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: worker
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reports
+              image: registry.jclee.me/blog/app
+              command: ["bun", "run", "job:reports"]
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              env:
+                - name: GOOGLE_CLIENT_ID
+                  valueFrom:
+                    secretKeyRef: { name: blog-google, key: GOOGLE_CLIENT_ID, optional: true }
+                - name: GOOGLE_CLIENT_SECRET
+                  valueFrom:
+                    secretKeyRef: { name: blog-google, key: GOOGLE_CLIENT_SECRET, optional: true }
+                - name: GOOGLE_REFRESH_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: blog-google, key: GOOGLE_REFRESH_TOKEN, optional: true }
+              resources:
+                requests:
+                  cpu: 2m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi
+---
+# Consistent SQLite + content snapshot into /data/backups/<id> (completed directories only).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: backup
+spec:
+  schedule: "0 4 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: registry.jclee.me/blog/app
+              command: ["bun", "run", "job:backup"]
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              resources:
+                requests:
+                  cpu: 2m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi
+---
+# Copies completed backups (never ".pending") to the NFS claim and keeps the newest 14 copies there.
+# /data is mounted read-only: this job cannot touch live state. Completed backup directories are
+# immutable, so copying without the application's lease is safe. Exits nonzero on any copy error.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-offload
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: backup
+spec:
+  schedule: "30 4 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: offload
+              image: registry.jclee.me/blog/app
+              command:
+                - /bin/sh
+                - -ceu
+                - |
+                  if [ ! -d /data/backups ]; then echo "no /data/backups yet; nothing to offload"; exit 0; fi
+                  for src in /data/backups/*/; do
+                    [ -d "$src" ] || continue
+                    id=$(basename "$src")
+                    case "$id" in *.pending) continue ;; esac
+                    [ -e "/backup/$id" ] && continue
+                    rm -rf "/backup/$id.tmp"
+                    cp -R --preserve=mode,timestamps "$src" "/backup/$id.tmp"
+                    mv "/backup/$id.tmp" "/backup/$id"
+                    echo "offloaded $id"
+                  done
+                  ls -1dt /backup/*/ 2>/dev/null | tail -n +15 | while read -r old; do
+                    rm -rf "$old"; echo "pruned $old"
+                  done
+              resources:
+                requests:
+                  cpu: 2m
+                  memory: 16Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+                readOnly: true
+            - name: backup
+              persistentVolumeClaim:
+                claimName: blog-backup
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi

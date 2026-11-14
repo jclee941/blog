@@ -1,0 +1,9 @@
+# Nothing runs here; deny anything that ever does.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: blog-infra
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

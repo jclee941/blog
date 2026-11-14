@@ -1,0 +1,14 @@
+{
+  "sources": [
+    {
+      "url": "https://bun.com/docs/runtime/cron",
+      "title": "Bun 공식 문서: Cron",
+      "format": "html"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/kubernetes/website/main/content/en/docs/concepts/workloads/controllers/cron-jobs.md",
+      "title": "Kubernetes 공식 문서: CronJob",
+      "format": "text"
+    }
+  ]
+}

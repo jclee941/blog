@@ -1,0 +1,38 @@
+{
+  "name": "jclee-blog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun astro dev --host 0.0.0.0",
+    "build": "bun --bun astro build",
+    "check": "bun run check:core && bun --bun astro check",
+    "check:core": "bun check --no-script --project tsconfig.core.json",
+    "check:types": "bun check --no-script --project tsconfig.json",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format:check": "bun fmt --no-script --check",
+    "test": "bun test --timeout 30000 ./tests",
+    "test:core": "bun test --timeout 30000 ./tests/core",
+    "start": "bun run automation/server.ts",
+    "worker": "bun run automation/cli.ts",
+    "job:daily": "bun run automation/cli.ts daily",
+    "job:reports": "bun run automation/cli.ts reports",
+    "job:backup": "bun run automation/cli.ts backup",
+    "recover": "bun run automation/cli.ts recover"
+  },
+  "dependencies": {
+    "astro": "7.4.12",
+    "ky": "2.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/bun": "1.4.4",
+    "oxlint": "1.89.0",
+    "oxlint-tsgolint": "7.0.2005"
+  },
+  "engines": {
+    "bun": "1.4.4"
+  },
+  "packageManager": "bun@1.4.4"
+}

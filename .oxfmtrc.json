@@ -1,0 +1,7 @@
+{
+  "printWidth": 100,
+  "tabWidth": 2,
+  "semi": true,
+  "singleQuote": false,
+  "ignorePatterns": ["node_modules/**", "dist/**", ".astro/**", ".data/**", "bun.lock"]
+}

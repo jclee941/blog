@@ -1,0 +1,76 @@
+---
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import ArticleLedger from "../../../components/ArticleLedger.astro";
+import {
+  CATEGORIES,
+  getCategoryMeta,
+  getSortedArticles,
+  type CategorySlug,
+} from "../../../components/site-data";
+
+export function getStaticPaths() {
+  return CATEGORIES.map((category) => ({
+    params: { category: category.slug },
+  }));
+}
+
+const categorySlug = Astro.params.category as CategorySlug;
+const currentCategory = getCategoryMeta(categorySlug);
+const allArticles = getSortedArticles();
+const filteredArticles = allArticles.filter((article) => article.category === categorySlug);
+const canonicalPath = `/category/${currentCategory.slug}/`;
+---
+
+<BaseLayout
+  title={`${currentCategory.label} 분류 기록`}
+  description={`${currentCategory.label}: ${currentCategory.summary}`}
+  canonicalPath={canonicalPath}
+  currentPath={canonicalPath}
+>
+  <section class="editorial-intro" aria-labelledby="category-heading">
+    <h1 id="category-heading">{currentCategory.label}</h1>
+    <p class="editorial-lead">{currentCategory.summary}</p>
+    <p>다루는 세부 범위: {currentCategory.scope}</p>
+    <div class="editorial-actions">
+      <a class="btn-primary" href="/rss.xml">RSS 피드 구독</a>
+      <a class="btn-secondary" href="/">전체 분류 기록 보기</a>
+    </div>
+  </section>
+
+  <section aria-labelledby="other-categories-heading">
+    <h2 id="other-categories-heading">주제 분류 이동</h2>
+    <div class="category-directory">
+      {
+        CATEGORIES.map((category) => {
+          const isCurrent = category.slug === currentCategory.slug;
+          return (
+            <a
+              class="category-directory-link"
+              href={`/category/${category.slug}/`}
+              aria-current={isCurrent ? "page" : undefined}
+            >
+              <span class="category-directory-name">
+                <span>{category.label}</span>
+                {isCurrent && (
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                )}
+              </span>
+              <p class="category-directory-summary">{category.summary}</p>
+            </a>
+          );
+        })
+      }
+    </div>
+  </section>
+
+  <section aria-labelledby="category-ledger-heading">
+    <h2 id="category-ledger-heading">{currentCategory.label} 게시물 목록</h2>
+    <ArticleLedger
+      articles={filteredArticles}
+      emptyTitle={`${currentCategory.label} 분류에 발행된 기록이 없습니다`}
+      emptyDescription={`현재 ${currentCategory.label} 분류에 승인된 게시물이 없습니다. 공식 문서 수집 및 인용 검증 절차를 통과한 기술 문서만 이 목록에 게시됩니다.`}
+    />
+  </section>
+</BaseLayout>

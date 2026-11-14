@@ -1,0 +1,54 @@
+---
+import { CATEGORIES, SITE_META, resolveAdSenseConfig } from "./site-data";
+
+const adConfig = resolveAdSenseConfig();
+---
+
+<footer class="site-footer" role="contentinfo">
+  <div class="site-container">
+    <div class="footer-grid">
+      <div>
+        <p class="footer-heading">{SITE_META.title}</p>
+        <p>
+          {SITE_META.description}
+        </p>
+        <p>
+          모든 게시물은 수집된 1차 기술 문서 스냅샷과 해시 검증을 통과한 인용 근거만 포함하며,
+          원문 링크와 최초 발행 및 최종 갱신 시각을 투명하게 공개합니다.
+        </p>
+      </div>
+
+      <div>
+        <p class="footer-heading">주제 분류</p>
+        <ul class="footer-links">
+          {
+            CATEGORIES.map((category) => (
+              <li>
+                <a class="footer-link" href={`/category/${category.slug}/`}>
+                  {category.label}
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+
+      <div>
+        <p class="footer-heading">발행 기준 및 구독</p>
+        <ul class="footer-links">
+          <li><a class="footer-link" href="/about/">소개 및 편집 원칙</a></li>
+          <li><a class="footer-link" href="/privacy/">개인정보처리방침</a></li>
+          <li><a class="footer-link" href="/rss.xml">RSS 2.0 피드 구독</a></li>
+          <li><a class="footer-link" href="/sitemap.xml">사이트맵 (XML)</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer-meta">
+      <span>도메인: blog.jclee.me · 언어: 한국어 (ko)</span>
+      <span>
+        광고 스크립트 상태: {adConfig.enabled ? `활성 (${adConfig.publisherId})` : "비활성 (미설정)"}
+      </span>
+    </div>
+  </div>
+</footer>
