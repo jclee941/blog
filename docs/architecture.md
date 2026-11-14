@@ -302,6 +302,29 @@ paths from `Build` (cache inside the isolated project), then run
 release directory and may be removed after the build. Source snapshots,
 drafts, secrets and database files are never copied into public output.
 
+### Rebuild on deploy and configuration change
+
+The image's `/app/dist` is served only before the first release exists, so a
+new image or a changed site setting would otherwise stay invisible until the
+next article is published. `bun run job:rebuild` (`automation/cli.ts rebuild`)
+closes that gap. It takes the shared writer lease, runs `begin` on the
+currently approved articles, builds them with the current code and
+environment, then calls `prepare` and `promote`. It makes no model or source
+calls. Zero approved articles still produce a full editorial release.
+
+Every worker build writes `build-identity` beside `articles.json`, outside
+`public/`, so `prepare` moves it into `/data/releases/<id>/` and it is never
+served. The identity is the sha256 of the copied project files plus `bun.lock`
+and `SITE_URL`, `ADSENSE_ENABLED`, `ADSENSE_PUBLISHER_ID` and
+`GOOGLE_SITE_VERIFICATION`. When the active release already has the current
+identity, the rebuild returns that release id and changes nothing. The core
+manifest schema is unchanged.
+
+The `rebuild` Job in `deploy/k3s/rebuild.yaml` is an Argo CD PostSync hook.
+Argo CD runs it after every sync of the `blog` application, including image
+pins and `blog-env` ConfigMap changes. A failure, such as the lease being
+busy or a broken build, leaves `/data/current` on the previous release.
+
 ## Container and HTTP contract
 
 One image, working directory `/app`, UID/GID **1000:1000**, TCP **8080**.

@@ -11,6 +11,7 @@ resources:
   - web.yaml
   - connector.yaml
   - jobs.yaml
+  - rebuild.yaml
   - rbac.yaml
 labels:
   - pairs:

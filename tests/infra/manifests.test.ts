@@ -105,6 +105,10 @@ const CronJob = Doc.extend({
     jobTemplate: z.looseObject({ spec: z.looseObject({ template: Template }) }),
   }),
 });
+const Job = Doc.extend({
+  metadata: Doc.shape.metadata.extend({ labels: z.record(z.string(), z.string()) }),
+  spec: z.looseObject({ backoffLimit: z.number(), template: Template }),
+});
 const Service = Doc.extend({
   spec: z.looseObject({
     type: z.string(),
@@ -206,6 +210,7 @@ function podSpecs(docs: Doc[]) {
       name: d.metadata.name,
       pod: d.spec.jobTemplate.spec.template.spec,
     })),
+    ...select(docs, "Job", Job).map((d) => ({ name: d.metadata.name, pod: d.spec.template.spec })),
   ];
 }
 
@@ -311,6 +316,28 @@ describe("blog runtime", () => {
         "jclee-prd",
       );
     }
+  });
+
+  test("the PostSync rebuild hook runs job:rebuild with the daily image, data and no egress rule", () => {
+    const hook = only(select(blog, "Job", Job), "Job");
+    expect(hook.metadata.annotations).toEqual({
+      "argocd.argoproj.io/hook": "PostSync",
+      "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation,HookSucceeded",
+    });
+    // "worker" would select the egress NetworkPolicy; rebuild calls no model or source.
+    expect(hook.metadata.labels["app.kubernetes.io/component"]).toBe("rebuild");
+    const pod = hook.spec.template.spec;
+    const daily = named(select(blog, "CronJob", CronJob), "daily").spec.jobTemplate.spec.template
+      .spec;
+    const c = only(pod.containers, "rebuild container");
+    expect(c.command).toEqual(["bun", "run", "job:rebuild"]);
+    expect(c.image).toBe(only(daily.containers, "daily container").image);
+    expect(c.env).toEqual([]);
+    expect(pod.nodeSelector).toEqual(daily.nodeSelector);
+    expect(c.volumeMounts.map((m) => [m.mountPath, m.readOnly])).toEqual([
+      ["/data", undefined],
+      ["/tmp", undefined],
+    ]);
   });
 
   test("model key is required for the daily job, Google keys are optional, no value is in the manifests", () => {
@@ -462,6 +489,10 @@ describe("Argo CD scope", () => {
       expect(p.spec.clusterResourceWhitelist).toBeUndefined();
       expect(p.spec.namespaceResourceWhitelist.map((r) => r.kind)).not.toContain("Secret");
     }
+    // Without Job the PostSync rebuild hook is rejected and the sync fails.
+    expect(named(projects, "blog").spec.namespaceResourceWhitelist.map((r) => r.kind)).toContain(
+      "Job",
+    );
   });
 
   test("each application tracks main of the blog repository in its own project and namespace", () => {

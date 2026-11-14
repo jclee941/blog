@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { ArticleIdSchema, BlogStore, StorageError, digest } from "../src/core";
+import type { Lease, ReleaseId } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
 import { generate } from "./model";
 import { validateArticle } from "./validate";
-import { buildSite } from "./build";
+import { buildIdentity, buildSite, releaseIdentity } from "./build";
 import { ingestReports } from "./reports";
 import { WorkerError } from "./http";
 
@@ -16,6 +17,7 @@ export const CommandSchema = z.enum([
   "reports",
   "backup",
   "recover",
+  "rebuild",
 ]);
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
@@ -55,7 +57,8 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       cancellation.abort();
     }
   }, 60000);
-  const kind = input.command === "refresh" ? "publish" : input.command;
+  const kind =
+    input.command === "refresh" || input.command === "rebuild" ? "publish" : input.command;
   let claimed = false;
   let attempt = 1;
   try {
@@ -123,11 +126,18 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
         if (!validated) await validateArticle(article, { store, config, env }, cancellation.signal);
         if (leaseFailure) throw leaseFailure;
         store.content.approve(lease, article);
-        const build = store.releases.begin(lease);
-        await buildSite(build, cancellation.signal);
-        store.releases.prepare(lease, build.id);
-        store.releases.promote(lease, build.id);
-        result = build.id;
+        result = await publishRelease(store, lease, cancellation.signal);
+        break;
+      }
+      case "rebuild": {
+        // Deploy/config changes: same approved articles, current code and env. No model or source calls.
+        const active = store.releases.active();
+        const current = await buildIdentity();
+        if (active && (await releaseIdentity(env.BLOG_DATA_DIR, active.id)) === current) {
+          result = active.id;
+          break;
+        }
+        result = await publishRelease(store, lease, cancellation.signal);
         break;
       }
       case "reports":
@@ -157,6 +167,17 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     cancellation.abort();
     store.release(lease);
   }
+}
+async function publishRelease(
+  store: BlogStore,
+  lease: Lease,
+  signal: AbortSignal,
+): Promise<ReleaseId> {
+  const build = store.releases.begin(lease);
+  await buildSite(build, signal);
+  store.releases.prepare(lease, build.id);
+  store.releases.promote(lease, build.id);
+  return build.id;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

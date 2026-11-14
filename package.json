@@ -18,6 +18,7 @@
     "job:daily": "bun run automation/cli.ts daily",
     "job:reports": "bun run automation/cli.ts reports",
     "job:backup": "bun run automation/cli.ts backup",
+    "job:rebuild": "bun run automation/cli.ts rebuild",
     "recover": "bun run automation/cli.ts recover"
   },
   "dependencies": {
