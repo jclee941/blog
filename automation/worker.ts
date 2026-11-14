@@ -70,7 +70,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       case "refresh":
       case "publish": {
         const id = ArticleIdSchema.parse(
-          input.command === "daily" ? `daily-${day}` : input.articleId,
+          input.command === "daily" ? dailyId(day, input.key) : input.articleId,
         );
         // A trend article keeps the news sources chosen for it, on retry and on refresh.
         let trend = trendPick(store, id);
@@ -167,6 +167,13 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     cancellation.abort();
     store.release(lease);
   }
+}
+// An operator key asks for a deliberate new run, so it gets its own article instead of
+// resuming the day's scheduled article.
+function dailyId(day: string, operatorKey: string | undefined): string {
+  return operatorKey === undefined
+    ? `daily-${day}`
+    : `daily-${day}-${digest(operatorKey).slice(0, 12)}`;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

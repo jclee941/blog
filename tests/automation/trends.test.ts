@@ -95,3 +95,14 @@ test("without a trend that has two fetchable news pages nothing is generated or 
     posts: f.wp.posts.length,
   }).toEqual({ job: "no-eligible-trend", generations: 0, posts: 0 });
 });
+
+test("an operator-keyed daily writes a new trend post even after the day's post exists", async () => {
+  const f = await trendsFixture();
+  await run({ command: "daily" }, f.env);
+  f.state.slug = "pro-basketball-season";
+  await run({ command: "daily", key: "operator-first-run" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([
+    [f.url("a1"), f.url("a2")],
+    [f.url("b1"), f.url("b2")],
+  ]);
+});
