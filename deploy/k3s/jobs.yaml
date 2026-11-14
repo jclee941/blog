@@ -42,6 +42,44 @@ spec:
             fsGroup: 1000
             seccompProfile:
               type: RuntimeDefault
+          # kube-router adds a new pod's IP to the NetworkPolicy sets about a second after start; until then
+          # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
+          initContainers:
+            - name: wait-network
+              image: registry.jclee.me/blog/app
+              command:
+                - bun
+                - -e
+                - |
+                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  for (let i = 0; i < 60; i++) {
+                    try {
+                      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
+                      process.exit(0);
+                    } catch {
+                      await Bun.sleep(1000);
+                    }
+                  }
+                  console.error("wait-network: WordPress unreachable after 60 attempts");
+                  process.exit(1);
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
           containers:
             - name: daily
               image: registry.jclee.me/blog/app
@@ -138,6 +176,44 @@ spec:
             fsGroup: 1000
             seccompProfile:
               type: RuntimeDefault
+          # kube-router adds a new pod's IP to the NetworkPolicy sets about a second after start; until then
+          # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
+          initContainers:
+            - name: wait-network
+              image: registry.jclee.me/blog/app
+              command:
+                - bun
+                - -e
+                - |
+                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  for (let i = 0; i < 60; i++) {
+                    try {
+                      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
+                      process.exit(0);
+                    } catch {
+                      await Bun.sleep(1000);
+                    }
+                  }
+                  console.error("wait-network: WordPress unreachable after 60 attempts");
+                  process.exit(1);
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
           containers:
             - name: migrate-existing
               image: registry.jclee.me/blog/app
