@@ -95,6 +95,7 @@ ensure_category() {
 ensure_category developer-tools "개발 도구"
 ensure_category server-operation "서버 운영"
 ensure_category automation "작업 자동화"
+ensure_category trends "트렌드"
 
 if ! wp user get "$publisher" --field=ID >/dev/null 2>&1; then
 	# No --user_pass: WordPress generates a random login password that is never shown (--porcelain
