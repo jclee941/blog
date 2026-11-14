@@ -34,6 +34,8 @@ export function wordpressFixture(credentials: {
 }) {
   const state = {
     authorized: true,
+    // An author-role account may not create categories.
+    forbidCategoryCreate: false,
     // Store the next created post, then answer 500 as if the response were lost.
     loseNextCreateResponse: false,
     posts: [] as FixturePost[],
@@ -57,6 +59,9 @@ export function wordpressFixture(credentials: {
       if (req.method === "GET") {
         const search = url.searchParams.get("search")?.toLowerCase() ?? "";
         return json(terms.filter((t) => t.name.toLowerCase().includes(search)));
+      }
+      if (taxonomy === "categories" && state.forbidCategoryCreate) {
+        return json({ code: "rest_cannot_create" }, 403);
       }
       const input = TermInputSchema.parse(await req.json());
       if (terms.some((t) => t.name.toLowerCase() === input.name.toLowerCase())) {

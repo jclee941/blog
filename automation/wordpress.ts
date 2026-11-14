@@ -49,8 +49,12 @@ export function connect(env: Settings, signal: AbortSignal): WordPressCall {
       );
       return JSON.parse(text);
     } catch (error) {
-      if (error instanceof WorkerError && (error.code === "http-401" || error.code === "http-403"))
+      // 401: the credential is wrong. 403: it works but the account may not do this (for
+      // example an author creating a category). Both are permanent until someone fixes WordPress.
+      if (error instanceof WorkerError && error.code === "http-401")
         throw new WorkerError("wordpress-auth-failed");
+      if (error instanceof WorkerError && error.code === "http-403")
+        throw new WorkerError("wordpress-forbidden");
       throw error;
     }
   };

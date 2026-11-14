@@ -45,8 +45,18 @@ created by name. The WordPress post id is recorded as the succeeded job
 `wordpress-post:<article-id>`. Refresh updates that post (the slug never
 changes). If a create succeeded but was not recorded, the next run finds the
 post by slug and adopts it when the configured user wrote it; a slug owned by
-another author fails with `wordpress-slug-conflict`. 401/403 fail the job as
-`wordpress-auth-failed`; 429/5xx/timeouts are retryable with the same job key.
+another author fails with `wordpress-slug-conflict`. 401 fails the job as
+`wordpress-auth-failed` and 403 as `wordpress-forbidden` (the account lacks a
+permission, e.g. creating a category); both are permanent for that job key, so fix
+WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
+same job key.
+
+Daily runs: the scheduled key `daily:<day>` allows one run a day and replays its result.
+`bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
+its own article (the public slug always comes from the model, never the date). If a post
+was already published today (UTC) it stops with `daily-limit-reached`; add
+`--force-new` to write a new post anyway. `--force-new` needs an operator key and does
+not override `MAX_NEW_ARTICLES=0`.
 
 `migrate-existing` publishes every approved article without a recorded post,
 once. Pass `<article-id> <wp-slug>` to give an older article (whose stored

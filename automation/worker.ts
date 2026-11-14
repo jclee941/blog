@@ -30,6 +30,8 @@ export type RunInput = {
   readonly command: Command;
   readonly articleId?: string;
   readonly key?: string;
+  /** daily only, with an operator key: write a new post even when today's limit is already used. */
+  readonly forceNew?: boolean;
   /** migrate-existing only: WordPress slug for an article whose stored slug is not reader-friendly. */
   readonly slug?: string;
 };
@@ -89,6 +91,17 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
           if (!previous && env.MAX_NEW_ARTICLES === 0) {
             throw new WorkerError("new-articles-disabled");
+          }
+          // The scheduled key already allows one run a day; an operator key must not add a
+          // second post unless the operator says so.
+          if (
+            !previous &&
+            input.command === "daily" &&
+            input.key !== undefined &&
+            !input.forceNew &&
+            publishedOn(store, day) >= env.MAX_NEW_ARTICLES
+          ) {
+            throw new WorkerError("daily-limit-reached");
           }
           const chosen =
             input.command === "daily" && !trend && env.TOPIC_MODE === "trends"
@@ -174,6 +187,9 @@ function dailyId(day: string, operatorKey: string | undefined): string {
   return operatorKey === undefined
     ? `daily-${day}`
     : `daily-${day}-${digest(operatorKey).slice(0, 12)}`;
+}
+function publishedOn(store: BlogStore, day: string): number {
+  return store.content.listApproved().filter((a) => a.publishedAt.startsWith(day)).length;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

@@ -151,7 +151,8 @@ case "$status" in
 		file_put_contents($argv[2], "Authorization: Basic " . base64_encode("$u:$p") . "\n");
 	' "$work/secret.json" "$work/wp-auth"; then
 		code=$(curl -sS -o /dev/null -w '%{http_code}' -H "@$work/wp-auth" \
-			-H 'X-Forwarded-Proto: https' "$wp_service/?rest_route=/wp/v2/users/me")
+			-H "Host: ${site_url#https://}" -H 'X-Forwarded-Proto: https' \
+			"$wp_service/?rest_route=/wp/v2/users/me")
 		[ "$code" = 200 ] && stored_valid=true
 		log "stored publisher credential check: HTTP $code"
 	fi
@@ -167,9 +168,9 @@ rm -f "$work/secret.json" "$work/wp-auth"
 if [ "$stored_valid" = true ]; then
 	log "publisher application password is valid; nothing to rotate"
 else
-	for uuid in $(wp user application-password list "$publisher" --name="$app_name" --field=uuid); do
-		wp user application-password delete "$publisher" "$uuid" >/dev/null
-	done
+	# Older passwords are revoked only after the new one is stored, so a failed store never
+	# leaves the Secret holding a revoked credential.
+	old_uuids=$(wp user application-password list "$publisher" --name="$app_name" --field=uuid)
 	wp user application-password create "$publisher" "$app_name" --porcelain >"$work/app-password"
 	php -r '
 		$body = [
@@ -210,6 +211,9 @@ else
 		;;
 	esac
 	rm -f "$work/apply-result.json"
+	for uuid in $old_uuids; do
+		wp user application-password delete "$publisher" "$uuid" >/dev/null
+	done
 	log "stored a new publisher application password in Secret $secret"
 fi
 rm -f "$work/kube-auth"

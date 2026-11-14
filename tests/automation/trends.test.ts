@@ -96,13 +96,40 @@ test("without a trend that has two fetchable news pages nothing is generated or 
   }).toEqual({ job: "no-eligible-trend", generations: 0, posts: 0 });
 });
 
-test("an operator-keyed daily writes a new trend post even after the day's post exists", async () => {
+test("an operator key with --force-new writes a new trend post after today's post exists", async () => {
   const f = await trendsFixture();
   await run({ command: "daily" }, f.env);
   f.state.slug = "pro-basketball-season";
-  await run({ command: "daily", key: "operator-first-run" }, f.env);
+  await run({ command: "daily", key: "operator-first-run", forceNew: true }, f.env);
   expect(f.wp.posts.map((p) => references(p.content))).toEqual([
     [f.url("a1"), f.url("a2")],
     [f.url("b1"), f.url("b2")],
   ]);
+});
+
+test("a second daily run on the same day writes no second post, with or without an operator key", async () => {
+  const f = await trendsFixture();
+  const postId = await run({ command: "daily" }, f.env);
+  f.state.slug = "pro-basketball-season";
+  expect(await run({ command: "daily" }, f.env)).toBe(postId);
+  const operator = await run({ command: "daily", key: "operator-no-force" }, f.env).catch(
+    (error: unknown) => error,
+  );
+  expect(operator).toMatchObject({ code: "daily-limit-reached" });
+  expect({ posts: f.wp.posts.length, generations: f.state.generationCount }).toEqual({
+    posts: 1,
+    generations: 1,
+  });
+});
+
+test("a publisher that may not create the trends category fails as forbidden, not as bad credentials", async () => {
+  const f = await trendsFixture();
+  f.wp.forbidCategoryCreate = true;
+  await run({ command: "daily" }, f.env).catch(swallow);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({
+    status: "failed",
+    error: "wordpress-forbidden",
+  });
+  expect(f.wp.posts).toEqual([]);
 });
