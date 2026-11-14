@@ -163,10 +163,25 @@ else
 	' "$work/app-password" "$secret" "$namespace" "$publisher" "$work/secret-apply.json"
 	rm -f "$work/app-password"
 	# Server-side apply: creates or replaces the Secret; no last-applied annotation copies the data.
-	curl -fsS -o /dev/null --cacert "$token_dir/ca.crt" -H "@$work/kube-auth" -X PATCH \
-		-H 'Content-Type: application/apply-patch+yaml' --data-binary "@$work/secret-apply.json" \
-		"$secret_url?fieldManager=wp-setup&force=true"
+	status=$(curl -sS -o "$work/apply-result.json" -w '%{http_code}' --cacert "$token_dir/ca.crt" \
+		-H "@$work/kube-auth" -X PATCH -H 'Content-Type: application/apply-patch+yaml' \
+		--data-binary "@$work/secret-apply.json" "$secret_url?fieldManager=wp-setup&force=true")
 	rm -f "$work/secret-apply.json"
+	case "$status" in
+	2??) ;;
+	*)
+		# Only the reason and the failing field paths: a Status message may quote submitted values.
+		log "storing Secret $secret failed: HTTP $status $(php -r '
+			$s = json_decode((string) file_get_contents($argv[1]), true);
+			if (!is_array($s)) { echo "(non-JSON response)"; exit; }
+			$fields = array_map(fn($c) => $c["field"] ?? "?", $s["details"]["causes"] ?? []);
+			echo ($s["reason"] ?? "?"), " ", implode(",", $fields);
+		' "$work/apply-result.json")"
+		rm -f "$work/apply-result.json" "$work/kube-auth"
+		exit 1
+		;;
+	esac
+	rm -f "$work/apply-result.json"
 	log "stored a new publisher application password in Secret $secret"
 fi
 rm -f "$work/kube-auth"
