@@ -23,7 +23,8 @@ namespace=${POD_NAMESPACE:?}
 secret=blog-wp-publisher
 publisher=publisher
 app_name=blog-automation
-setup_version=1
+setup_version=2
+tagline="개발 도구, 서버 운영, 작업 자동화 기술 블로그"
 
 log() { printf 'wp-setup: %s\n' "$*"; }
 
@@ -76,6 +77,7 @@ wp language plugin is-installed google-site-kit ko_KR || wp language plugin inst
 if [ "$(wp option get blog_setup_version 2>/dev/null || true)" != "$setup_version" ]; then
 	log "applying first-run defaults"
 	wp site switch-language ko_KR
+	wp option update blogdescription "$tagline"
 	wp option update timezone_string Asia/Seoul
 	wp option update default_comment_status closed
 	wp option update default_ping_status closed
@@ -83,8 +85,33 @@ if [ "$(wp option get blog_setup_version 2>/dev/null || true)" != "$setup_versio
 	wp rewrite structure '/%postname%/'
 	wp theme activate generatepress
 	wp plugin activate google-site-kit
+	wp eval '
+		update_option("widget_block", [
+			2 => ["content" => "<!-- wp:search {\"label\":\"검색\",\"showLabel\":true,\"placeholder\":\"검색어를 입력하세요\",\"buttonText\":\"검색\"} /-->"],
+			3 => ["content" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:heading --><h2 class=\"wp-block-heading\">최근 글</h2><!-- /wp:heading --><!-- wp:latest-posts /--></div><!-- /wp:group -->"],
+			4 => ["content" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:heading --><h2 class=\"wp-block-heading\">카테고리</h2><!-- /wp:heading --><!-- wp:categories /--></div><!-- /wp:group -->"],
+			"_multiwidget" => 1,
+		]);
+		$sidebars = get_option("sidebars_widgets", []);
+		if (!is_array($sidebars)) {
+			$sidebars = [];
+		}
+		$sidebars["wp_inactive_widgets"] = [];
+		$sidebars["sidebar-1"] = ["block-2", "block-3", "block-4"];
+		$sidebars["sidebar-2"] = [];
+		$sidebars["array_version"] = 3;
+		update_option("sidebars_widgets", $sidebars);
+	'
 	wp option update blog_setup_version "$setup_version" --autoload=no
 fi
+
+current_tagline=$(wp option get blogdescription 2>/dev/null || true)
+case "$current_tagline" in
+"" | "Just another WordPress site" | "또 다른 워드프레스 사이트")
+	wp option update blogdescription "$tagline"
+	log "updated blogdescription"
+	;;
+esac
 
 ensure_category() {
 	if ! wp term get category "$1" --by=slug --field=term_id >/dev/null 2>&1; then
