@@ -71,10 +71,17 @@ add_filter('wp_resource_hints', function ($urls, $relation) {
 const BLOG_ADSENSE_CLIENT = 'ca-pub-9262018159348215';
 
 // /ads.txt authorizes the publisher id; there is no physical file, so Apache hands the request to
-// WordPress and it is answered before routing would turn it into a 404.
+// WordPress and it is answered before routing would turn it into a 404. The zone apex is routed
+// here too (infra/cloudflare) because AdSense verifies jclee.me: it gets ads.txt, every other apex
+// request is sent permanently to the same path on the blog host.
 add_action('init', function () {
-	$path = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+	$path = parse_url($uri, PHP_URL_PATH);
 	if ($path !== '/ads.txt') {
+		if (strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')) === 'jclee.me') {
+			header('Location: https://blog.jclee.me' . (str_starts_with($uri, '/') ? $uri : '/'), true, 301);
+			exit;
+		}
 		return;
 	}
 	header('Content-Type: text/plain; charset=utf-8');

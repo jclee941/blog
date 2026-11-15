@@ -20,6 +20,10 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "main" {
         service  = var.origin_service
       },
       {
+        hostname = local.apex_hostname
+        service  = var.origin_service
+      },
+      {
         # Terminal catch-all: every other hostname gets 404.
         service = "http_status:404"
       },
@@ -35,6 +39,17 @@ resource "cloudflare_dns_record" "main" {
   proxied = true
   ttl     = 1
   comment = "Managed by Terraform (jclee941/blog infra/cloudflare)"
+}
+
+# Flattened apex CNAME; the zone's MX/TXT records at the apex are left untouched.
+resource "cloudflare_dns_record" "apex" {
+  zone_id = var.zone_id
+  name    = local.apex_hostname
+  type    = "CNAME"
+  content = local.tunnel_cname_target
+  proxied = true
+  ttl     = 1
+  comment = "Managed by Terraform (jclee941/blog infra/cloudflare); redirects to the blog"
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "main" {

@@ -14,6 +14,7 @@ die() { echo "domain: refusing to run: $*" >&2; exit 2; }
 STATE_NS="${BLOG_STATE_NAMESPACE:-blog-infra}"
 CRED_SECRET="blog-cloudflare-credentials"
 HOSTNAME_ALLOWED="blog.jclee.me"
+APEX_ALLOWED="jclee.me"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tf_dir="$root/infra/cloudflare"
 
@@ -60,25 +61,30 @@ terraform plan -input=false -lock-timeout=300s -out="$work/tfplan" -detailed-exi
 
 # 5. Plan guard: only the expected resources, no deletes, exact hostname only.
 terraform show -json "$work/tfplan" >"$work/plan.json"
-jq -e --arg host "$HOSTNAME_ALLOWED" '
+jq -e --arg host "$HOSTNAME_ALLOWED" --arg apex "$APEX_ALLOWED" '
   [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])] as $ch
   | ($ch | all(.type as $t | ["cloudflare_zero_trust_tunnel_cloudflared","cloudflare_zero_trust_tunnel_cloudflared_config","cloudflare_dns_record","kubernetes_secret_v1","random_id"] | index($t)))
   and ($ch | all(.change.actions | index("delete") | not))
-  and ([.resource_changes[]? | select(.type=="cloudflare_dns_record") | .change.after.name] | all(. == $host))
+  and ([.resource_changes[]? | select(.type=="cloudflare_dns_record") | .change.after.name] | all(. == $host or . == $apex))
 ' "$work/plan.json" >/dev/null || die "plan contains unexpected resources, deletes or hostnames"
 echo "domain: plan ok (exit $rc; 0=no changes, 2=changes pending)"
 
 [ "$mode" = "apply" ] || exit 0
 [ "$rc" -eq 2 ] || { echo "domain: nothing to apply"; exit 0; }
 
-# 6. Collision guard: an existing, unmanaged blog.jclee.me record aborts.
+# 6. Collision guard: an unmanaged address record (A/AAAA/CNAME) at a name this state is about to
+# create aborts. MX/TXT at the apex are allowed beside the flattened CNAME.
+state="$(terraform state list 2>/dev/null || true)"
 # shellcheck disable=SC2154  # TF_VAR_zone_id is exported by load()
-if ! terraform state list 2>/dev/null | grep -qx 'cloudflare_dns_record.main'; then
+for pair in "main:$HOSTNAME_ALLOWED" "apex:$APEX_ALLOWED"; do
+  printf '%s\n' "$state" | grep -qx "cloudflare_dns_record.${pair%%:*}" && continue
+  name="${pair#*:}"
   found="$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" |
-    curl -fsS --config - "https://api.cloudflare.com/client/v4/zones/$TF_VAR_zone_id/dns_records?name=$HOSTNAME_ALLOWED" |
-    jq -r '.result | length')" || die "cannot verify absence of $HOSTNAME_ALLOWED"
-  [ "$found" = "0" ] || die "$HOSTNAME_ALLOWED already exists outside this state; resolve manually"
-fi
+    curl -fsS --config - "https://api.cloudflare.com/client/v4/zones/$TF_VAR_zone_id/dns_records?name=$name" |
+    jq -r '[.result[] | select(.type == "A" or .type == "AAAA" or .type == "CNAME")] | length')" ||
+    die "cannot verify absence of $name"
+  [ "$found" = "0" ] || die "$name already has an address record outside this state; resolve manually"
+done
 
 terraform apply -input=false -lock-timeout=300s "$work/tfplan" >/dev/null
 echo "domain: apply complete"

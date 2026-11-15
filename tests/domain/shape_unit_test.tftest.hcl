@@ -45,6 +45,19 @@ run "exact_proxied_cname_to_new_tunnel" {
   }
 }
 
+run "apex_is_proxied_cname_to_same_tunnel" {
+  command = apply
+
+  assert {
+    condition = (
+      cloudflare_dns_record.apex.name == "jclee.me" && cloudflare_dns_record.apex.type == "CNAME" &&
+      cloudflare_dns_record.apex.proxied == true &&
+      cloudflare_dns_record.apex.content == "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415.cfargotunnel.com"
+    )
+    error_message = "The apex must be a proxied CNAME to the blog tunnel"
+  }
+}
+
 run "tunnel_is_remotely_managed" {
   command = apply
 
@@ -63,8 +76,8 @@ run "ingress_has_service_route_and_terminal_catch_all" {
   command = apply
 
   assert {
-    condition     = length(cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress) == 2
-    error_message = "Exactly the blog route and a catch-all are expected"
+    condition     = length(cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress) == 3
+    error_message = "Exactly the blog route, the apex route and a catch-all are expected"
   }
 
   assert {
@@ -77,8 +90,16 @@ run "ingress_has_service_route_and_terminal_catch_all" {
 
   assert {
     condition = (
-      cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[1].service == "http_status:404" &&
-      try(cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[1].hostname, null) == null
+      cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[1].hostname == "jclee.me" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[1].service == "http://blog.blog.svc.cluster.local:8080"
+    )
+    error_message = "Second rule must route the apex to the blog Service"
+  }
+
+  assert {
+    condition = (
+      cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[2].service == "http_status:404" &&
+      try(cloudflare_zero_trust_tunnel_cloudflared_config.main.config.ingress[2].hostname, null) == null
     )
     error_message = "Last rule must be a hostname-less http_status:404 catch-all"
   }
