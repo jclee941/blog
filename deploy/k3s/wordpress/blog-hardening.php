@@ -42,6 +42,21 @@ add_filter('generate_option_defaults', function ($defaults) {
 // Single-author blog: the byline repeats the same name on every post, so only the date is shown.
 add_filter('generate_post_author', '__return_false');
 
+// One reading column: no sidebar. Search moves into the header; the list shows category and date
+// above the title and nothing below the excerpt; a post ends with its tags and prev/next links.
+add_filter('generate_sidebar_layout', function () {
+	return 'no-sidebar';
+});
+add_filter('generate_header_entry_meta_items', function () {
+	return ['categories', 'date'];
+});
+add_filter('generate_footer_entry_meta_items', function () {
+	return is_singular() ? ['tags', 'post-navigation'] : [];
+});
+add_action('generate_after_header_content', function () {
+	get_search_form();
+});
+
 // Without an assigned menu GeneratePress still renders an empty mobile menu toggle; flag that case
 // so the stylesheet below can hide it (assigning a menu in wp-admin brings the toggle back).
 add_filter('body_class', function ($classes) {
@@ -118,7 +133,7 @@ add_action('wp_head', function () {
 	}
 }, 1);
 
-// Output Korean word-break rules, mobile heading scale, and sidebar/search layout polish.
+// Typography and layout for the single reading column (see the hooks above).
 add_action('wp_head', function () {
 	?>
 	<style id="blog-korean-polish-css">
@@ -126,7 +141,8 @@ add_action('wp_head', function () {
 		--blog-selection-bg: rgba(30, 115, 190, 0.16);
 		--blog-font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
 			"Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-		--blog-radius: 8px;
+		--blog-line: rgba(0, 0, 0, 0.08);
+		--blog-column: 720px;
 	}
 	body,
 	button,
@@ -135,96 +151,9 @@ add_action('wp_head', function () {
 	textarea {
 		font-family: var(--blog-font);
 	}
-	.blog-no-primary-menu .mobile-menu-control-wrapper,
-	.blog-no-primary-menu #site-navigation {
-		display: none;
-	}
-	.separate-containers .inside-article,
-	.separate-containers .comments-area,
-	.separate-containers .page-header,
-	.separate-containers .paging-navigation,
-	.widget-area .widget {
-		border-radius: var(--blog-radius);
-	}
-	.main-title {
-		font-weight: 800;
-		letter-spacing: -0.02em;
-	}
-	.main-title a {
-		color: var(--contrast);
-	}
-	/* Post list: title first, muted meta, taxonomy links quiet until hovered. */
-	.blog .entry-title a,
-	.archive .entry-title a,
-	.search .entry-title a {
-		color: var(--contrast);
-		text-decoration: none;
-	}
-	.blog .entry-title a:hover,
-	.archive .entry-title a:hover,
-	.search .entry-title a:hover {
-		color: var(--accent);
-	}
-	.entry-meta {
-		font-size: 0.875rem;
-		color: var(--contrast-2);
-	}
-	.entry-header .entry-meta {
-		margin-top: 0.5em;
-	}
-	.entry-summary {
-		color: var(--contrast-2);
-	}
-	.entry-summary p:last-child {
-		margin-bottom: 0;
-	}
-	footer.entry-meta {
-		margin-top: 1.25em;
-	}
-	.entry-meta a,
-	.sidebar .widget a {
-		color: var(--contrast-2);
-		text-decoration: none;
-	}
-	.sidebar .widget a {
-		color: var(--contrast);
-	}
-	.entry-meta a:hover,
-	.sidebar .widget a:hover {
-		color: var(--accent);
-		text-decoration: underline;
-	}
-	/* Article body: slightly larger reading size, links keep their underline. */
-	.single .entry-content {
-		font-size: 1.0625rem;
-		line-height: 1.8;
-	}
-	.entry-content a {
-		text-decoration-color: rgba(30, 115, 190, 0.45);
-	}
-	.entry-content a:hover {
-		text-decoration-color: currentColor;
-	}
-	.entry-content blockquote {
-		margin-left: 0;
-		padding: 16px 20px;
-		border-left: 0;
-		border-radius: var(--blog-radius);
-		background: var(--base-2);
-		font-style: normal;
-	}
-	.entry-content :not(pre) > code {
-		padding: 0.1em 0.35em;
-		border-radius: 4px;
-		background: var(--base-2);
-		font-size: 0.9em;
-	}
-	.entry-content pre {
-		padding: 16px 20px;
-		border-radius: var(--blog-radius);
-		background: var(--base-2);
-		font-size: 0.875rem;
-		line-height: 1.6;
+	body {
+		background: var(--base-3);
+		line-height: 1.7;
 	}
 	::selection {
 		background-color: var(--blog-selection-bg);
@@ -251,17 +180,13 @@ add_action('wp_head', function () {
 	body,
 	h1, h2, h3, h4, h5, h6,
 	p, li, dt, dd, blockquote, figcaption, th, td,
-	.site-branding, .main-title, .site-description,
-	.entry-title, .entry-content, .entry-summary, .entry-meta,
-	.widget, .widget-title, .wp-block-heading,
-	.wp-block-latest-posts, .wp-block-categories, .wp-block-search {
+	.main-title, .site-description,
+	.entry-title, .entry-content, .entry-summary, .entry-meta {
 		word-break: keep-all;
 		overflow-wrap: anywhere;
 	}
 	h1, h2, h3, h4,
-	.entry-title,
-	.widget-title,
-	.wp-block-heading {
+	.entry-title {
 		text-wrap: balance;
 	}
 	pre, code, kbd, samp {
@@ -274,179 +199,319 @@ add_action('wp_head', function () {
 	:not(pre) > code {
 		overflow-wrap: anywhere;
 	}
-	.inside-header,
-	.site-branding-container,
-	.site-branding,
-	.main-title,
-	.main-title a,
-	.site-description,
+	.blog-no-primary-menu .mobile-menu-control-wrapper,
+	.blog-no-primary-menu #site-navigation {
+		display: none;
+	}
+
+	/* One column for header, content and footer. */
+	body .grid-container {
+		max-width: calc(var(--blog-column) + 48px);
+	}
 	.site-content,
 	.content-area,
 	.site-main,
 	.inside-article,
 	.entry-header,
 	.entry-content,
-	.entry-summary,
-	.sidebar,
-	.inside-right-sidebar,
-	.widget {
+	.entry-summary {
 		min-width: 0;
 		max-width: 100%;
 	}
-	.site-branding-container {
-		flex-shrink: 1;
+	.site-content .content-area {
+		width: 100%;
+	}
+	.site-header {
+		border-bottom: 1px solid var(--blog-line);
+	}
+	.inside-header {
+		gap: 16px 24px;
+		padding: 28px 24px;
+	}
+	.site-branding {
+		min-width: 0;
 	}
 	.main-title {
+		font-size: 1.5rem;
 		line-height: 1.35;
+		font-weight: 800;
+		letter-spacing: -0.02em;
+	}
+	.main-title a {
+		color: var(--contrast);
+		text-decoration: none;
 	}
 	.site-description {
 		margin-top: 4px;
-		font-size: 0.9375rem;
+		font-size: 0.875rem;
 		line-height: 1.5;
 		color: var(--contrast-2);
 	}
-	body {
-		line-height: 1.7;
+	.inside-header .search-form {
+		position: relative;
+		display: flex;
+		margin-left: auto;
+		width: 220px;
 	}
-	h1,
-	.single .entry-title,
-	.page .entry-title {
-		font-size: 2rem;
-		line-height: 1.35;
-		font-weight: 700;
-		letter-spacing: -0.02em;
+	.inside-header .search-form label {
+		flex: 1 1 auto;
+		margin: 0;
 	}
-	h2,
+	.inside-header .search-field {
+		width: 100%;
+		height: 44px;
+		padding: 0 44px 0 16px;
+		border: 1px solid var(--blog-line);
+		border-radius: 999px;
+		background: var(--base-2);
+		font-size: 0.9375rem;
+		color: var(--contrast);
+	}
+	.inside-header .search-field:focus {
+		background: var(--base-3);
+		border-color: var(--contrast-3);
+	}
+	.inside-header .search-submit {
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--contrast-2);
+		display: grid;
+		place-items: center;
+	}
+	.inside-header .search-submit:hover {
+		background: transparent;
+		color: var(--contrast);
+	}
+
+	/* Posts are rows divided by hairlines, not boxed cards. */
+	.separate-containers .site-main {
+		margin: 0 0 48px;
+	}
+	.separate-containers .site-main > * {
+		margin-bottom: 0;
+	}
+	.separate-containers .inside-article {
+		padding: 36px 24px;
+		background: transparent;
+		border-bottom: 1px solid var(--blog-line);
+	}
+	.separate-containers.single .inside-article {
+		padding-top: 48px;
+		border-bottom: 0;
+	}
+	.entry-header .entry-meta {
+		margin: 0 0 10px;
+		font-size: 0.875rem;
+		color: var(--contrast-2);
+	}
+	.entry-header {
+		display: flex;
+		flex-direction: column;
+	}
+	.entry-header .entry-meta {
+		order: -1;
+	}
+	.entry-meta .gp-icon {
+		display: none;
+	}
+	.entry-header .cat-links a {
+		color: var(--accent);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.entry-header .cat-links::after {
+		content: "\00B7";
+		margin: 0 0.45em;
+		color: var(--contrast-3);
+	}
+	.entry-meta a {
+		color: var(--contrast-2);
+		text-decoration: none;
+	}
+	.entry-meta a:hover {
+		color: var(--accent);
+		text-decoration: underline;
+	}
 	.entry-title {
-		font-size: 1.625rem;
-		line-height: 1.35;
+		font-size: 1.375rem;
+		line-height: 1.4;
 		font-weight: 700;
 		letter-spacing: -0.015em;
+	}
+	.entry-title a {
+		color: var(--contrast);
+		text-decoration: none;
+	}
+	.entry-title a:hover {
+		color: var(--accent);
+	}
+	.single .entry-title,
+	.page .entry-title,
+	h1 {
+		font-size: 2.125rem;
+		line-height: 1.3;
+		font-weight: 800;
+		letter-spacing: -0.025em;
+	}
+	.entry-summary,
+	.entry-summary:not(:first-child) {
+		margin-top: 10px;
+		color: var(--contrast-2);
+	}
+	.entry-summary p {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		margin-bottom: 0;
+	}
+
+	/* Article body. */
+	.single .entry-content {
+		margin-top: 32px;
+		font-size: 1.0625rem;
+		line-height: 1.85;
 	}
 	.entry-content h2 {
 		font-size: 1.5rem;
 		line-height: 1.35;
 		font-weight: 700;
-		margin-top: 2em;
-		margin-bottom: 0.75em;
+		margin-top: 2.2em;
+		margin-bottom: 0.7em;
 	}
-	h3,
 	.entry-content h3 {
-		font-size: 1.25rem;
-		line-height: 1.4;
-		font-weight: 600;
-		margin-top: 1.75em;
-		margin-bottom: 0.65em;
-	}
-	h4,
-	.entry-content h4 {
-		font-size: 1.125rem;
+		font-size: 1.1875rem;
 		line-height: 1.45;
-		font-weight: 600;
+		font-weight: 700;
+		margin-top: 1.8em;
+		margin-bottom: 0.6em;
+	}
+	.entry-content h4 {
+		font-size: 1.0625rem;
+		line-height: 1.5;
+		font-weight: 700;
 		margin-top: 1.5em;
 		margin-bottom: 0.5em;
 	}
-	@media (min-width: 769px) {
-		.is-right-sidebar {
-			align-self: flex-start;
-			position: sticky;
-			top: 20px;
-		}
+	.entry-content a {
+		text-decoration-color: rgba(30, 115, 190, 0.45);
 	}
-	.sidebar .widget h2,
-	.sidebar .widget .wp-block-heading,
-	.sidebar .widget .widget-title,
-	.sidebar .wp-block-search__label {
-		display: block;
-		font-size: 1.125rem;
-		line-height: 1.4;
-		font-weight: 700;
-		color: var(--contrast);
-		margin-top: 0;
-		margin-bottom: 12px;
+	.entry-content a:hover {
+		text-decoration-color: currentColor;
 	}
-	.sidebar .widget ul {
-		margin: 0;
-		padding-left: 0;
-		list-style: none;
-	}
-	.sidebar .widget ul li {
-		margin-bottom: 8px;
-		line-height: 1.55;
-	}
-	.sidebar .widget ul li:last-child {
-		margin-bottom: 0;
-	}
-	.wp-block-search .wp-block-search__inside-wrapper {
-		display: flex;
-		align-items: stretch;
-		gap: 8px;
-		width: 100%;
-		min-width: 0;
-	}
-	.wp-block-search .wp-block-search__input {
-		flex: 1 1 0%;
-		min-width: 0;
-		width: 100%;
-		margin: 0;
-		padding: 8px 12px;
-		font-size: 0.9375rem;
-	}
-	.wp-block-search .wp-block-search__button,
-	.widget .search-form button.search-submit {
-		flex: 0 1 auto;
-		min-width: 0;
-		max-width: 100%;
-		word-break: keep-all;
-		overflow-wrap: anywhere;
+	.entry-content blockquote {
 		margin-left: 0;
-		padding: 8px 16px;
-		font-size: 0.9375rem;
-		font-weight: 600;
-		line-height: 1.4;
+		padding: 16px 20px;
+		border-left: 0;
+		border-radius: 8px;
+		background: var(--base-2);
+		font-style: normal;
 	}
+	.entry-content :not(pre) > code {
+		padding: 0.1em 0.35em;
+		border-radius: 4px;
+		background: var(--base-2);
+		font-size: 0.9em;
+	}
+	.entry-content pre {
+		padding: 16px 20px;
+		border-radius: 8px;
+		background: var(--base-2);
+		font-size: 0.875rem;
+		line-height: 1.6;
+	}
+
+	/* End of a post: quiet tag chips, then previous/next links. */
+	.single footer.entry-meta {
+		margin-top: 48px;
+		padding-top: 24px;
+		border-top: 1px solid var(--blog-line);
+	}
+	.single .tags-links {
+		display: block;
+		font-size: 0;
+	}
+	.single .tags-links a {
+		display: inline-block;
+		margin: 0 6px 8px 0;
+		padding: 4px 12px;
+		border-radius: 999px;
+		background: var(--base-2);
+		font-size: 0.8125rem;
+		line-height: 1.6;
+		color: var(--contrast-2);
+	}
+	.single .tags-links a:hover {
+		color: var(--contrast);
+		text-decoration: none;
+	}
+	.post-navigation {
+		margin-top: 16px;
+		font-size: 0.9375rem;
+	}
+	.post-navigation .nav-previous,
+	.post-navigation .nav-next {
+		padding: 6px 0;
+	}
+	.post-navigation a {
+		color: var(--contrast);
+	}
+	.paging-navigation {
+		background: transparent;
+		padding: 0;
+	}
+	.site-info {
+		background: transparent;
+		border-top: 1px solid var(--blog-line);
+		font-size: 0.8125rem;
+		color: var(--contrast-2);
+	}
+
 	@media (max-width: 768px) {
 		.inside-header {
-			padding: 20px 24px;
+			flex-wrap: wrap;
+			padding: 20px;
+		}
+		.inside-header .search-form {
+			margin-left: 0;
+			width: 100%;
+		}
+		.separate-containers .inside-article {
+			padding: 28px 20px;
+		}
+		.separate-containers.single .inside-article {
+			padding-top: 32px;
 		}
 		.main-title {
-			font-size: 1.5rem;
+			font-size: 1.375rem;
+		}
+		.entry-title {
+			font-size: 1.25rem;
+		}
+		.single .entry-title,
+		.page .entry-title,
+		h1 {
+			font-size: 1.625rem;
 			line-height: 1.35;
 		}
-		.site-description {
-			font-size: 0.875rem;
-		}
-		.separate-containers .inside-article,
-		.separate-containers .comments-area,
-		.separate-containers .page-header,
-		.separate-containers .paging-navigation,
-		.widget-area .widget {
-			padding: 24px;
-		}
-		h1,
-		.single .entry-title,
-		.page .entry-title {
-			font-size: 1.625rem;
-			line-height: 1.38;
-		}
-		h2,
-		.entry-title {
-			font-size: 1.375rem;
-			line-height: 1.38;
+		.single .entry-content {
+			margin-top: 24px;
 		}
 		.entry-content h2 {
-			font-size: 1.25rem;
-			line-height: 1.4;
-			margin-top: 1.75em;
-			margin-bottom: 0.65em;
+			font-size: 1.3125rem;
+			margin-top: 1.9em;
 		}
-		h3,
 		.entry-content h3 {
 			font-size: 1.125rem;
-			line-height: 1.42;
 		}
 	}
 	</style>
 	<?php
 }, 99);
-
