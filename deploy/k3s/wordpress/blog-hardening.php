@@ -462,6 +462,24 @@ add_action('wp_head', function () {
 	}
 	.post-navigation a {
 		color: var(--contrast);
+		text-decoration: none;
+	}
+	.post-navigation a:hover {
+		color: var(--accent);
+	}
+	/* The meta icons are hidden above, so the direction is spelled out. */
+	.post-navigation .nav-previous a::before,
+	.post-navigation .nav-next a::before {
+		display: block;
+		margin-bottom: 2px;
+		font-size: 0.8125rem;
+		color: var(--contrast-2);
+	}
+	.post-navigation .nav-previous a::before {
+		content: "이전 글";
+	}
+	.post-navigation .nav-next a::before {
+		content: "다음 글";
 	}
 	.paging-navigation {
 		background: transparent;
