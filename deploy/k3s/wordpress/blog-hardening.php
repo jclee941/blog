@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog hardening and Korean polish (managed in deploy/k3s, read-only mount)
- * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; configures Korean typography, GeneratePress footer credit, and front-page meta description.
+ * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; configures Korean typography (Pretendard), post list/article styling, GeneratePress footer credit, and front-page meta description.
  */
 
 // xmlrpc.php defines XMLRPC_REQUEST before loading WordPress, so the endpoint is refused outright.
@@ -39,6 +39,34 @@ add_filter('generate_option_defaults', function ($defaults) {
 	return $defaults;
 });
 
+// Single-author blog: the byline repeats the same name on every post, so only the date is shown.
+add_filter('generate_post_author', '__return_false');
+
+// Without an assigned menu GeneratePress still renders an empty mobile menu toggle; flag that case
+// so the stylesheet below can hide it (assigning a menu in wp-admin brings the toggle back).
+add_filter('body_class', function ($classes) {
+	if (!has_nav_menu('primary')) {
+		$classes[] = 'blog-no-primary-menu';
+	}
+	return $classes;
+});
+
+// Pretendard (OFL) for Korean text; version pinned, dynamic subset so a page loads only its glyphs.
+add_action('wp_enqueue_scripts', function () {
+	wp_enqueue_style(
+		'blog-pretendard',
+		'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
+		[],
+		null
+	);
+});
+add_filter('wp_resource_hints', function ($urls, $relation) {
+	if ($relation === 'preconnect') {
+		$urls[] = ['href' => 'https://cdn.jsdelivr.net', 'crossorigin' => 'anonymous'];
+	}
+	return $urls;
+}, 10, 2);
+
 // Replace GeneratePress's default footer credit with the site copyright line.
 add_filter('generate_copyright', function () {
 	return '<span class="copyright">&copy; 2026 JCLEE 블로그</span>';
@@ -73,6 +101,107 @@ add_action('wp_head', function () {
 	<style id="blog-korean-polish-css">
 	:root {
 		--blog-selection-bg: rgba(30, 115, 190, 0.16);
+		--blog-font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+			"Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+		--blog-radius: 8px;
+	}
+	body,
+	button,
+	input,
+	select,
+	textarea {
+		font-family: var(--blog-font);
+	}
+	.blog-no-primary-menu .mobile-menu-control-wrapper,
+	.blog-no-primary-menu #site-navigation {
+		display: none;
+	}
+	.separate-containers .inside-article,
+	.separate-containers .comments-area,
+	.separate-containers .page-header,
+	.separate-containers .paging-navigation,
+	.widget-area .widget {
+		border-radius: var(--blog-radius);
+	}
+	.main-title {
+		font-weight: 800;
+		letter-spacing: -0.02em;
+	}
+	.main-title a {
+		color: var(--contrast);
+	}
+	/* Post list: title first, muted meta, taxonomy links quiet until hovered. */
+	.blog .entry-title a,
+	.archive .entry-title a,
+	.search .entry-title a {
+		color: var(--contrast);
+		text-decoration: none;
+	}
+	.blog .entry-title a:hover,
+	.archive .entry-title a:hover,
+	.search .entry-title a:hover {
+		color: var(--accent);
+	}
+	.entry-meta {
+		font-size: 0.875rem;
+		color: var(--contrast-2);
+	}
+	.entry-header .entry-meta {
+		margin-top: 0.5em;
+	}
+	.entry-summary {
+		color: var(--contrast-2);
+	}
+	.entry-summary p:last-child {
+		margin-bottom: 0;
+	}
+	footer.entry-meta {
+		margin-top: 1.25em;
+	}
+	.entry-meta a,
+	.sidebar .widget a {
+		color: var(--contrast-2);
+		text-decoration: none;
+	}
+	.sidebar .widget a {
+		color: var(--contrast);
+	}
+	.entry-meta a:hover,
+	.sidebar .widget a:hover {
+		color: var(--accent);
+		text-decoration: underline;
+	}
+	/* Article body: slightly larger reading size, links keep their underline. */
+	.single .entry-content {
+		font-size: 1.0625rem;
+		line-height: 1.8;
+	}
+	.entry-content a {
+		text-decoration-color: rgba(30, 115, 190, 0.45);
+	}
+	.entry-content a:hover {
+		text-decoration-color: currentColor;
+	}
+	.entry-content blockquote {
+		margin-left: 0;
+		padding: 16px 20px;
+		border-left: 0;
+		border-radius: var(--blog-radius);
+		background: var(--base-2);
+		font-style: normal;
+	}
+	.entry-content :not(pre) > code {
+		padding: 0.1em 0.35em;
+		border-radius: 4px;
+		background: var(--base-2);
+		font-size: 0.9em;
+	}
+	.entry-content pre {
+		padding: 16px 20px;
+		border-radius: var(--blog-radius);
+		background: var(--base-2);
+		font-size: 0.875rem;
+		line-height: 1.6;
 	}
 	::selection {
 		background-color: var(--blog-selection-bg);
