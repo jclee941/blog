@@ -24,7 +24,7 @@ secret=blog-wp-publisher
 publisher=publisher
 app_name=blog-automation
 setup_version=2
-tagline="개발 도구, 서버 운영, 작업 자동화 기술 블로그"
+tagline="오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다"
 
 log() { printf 'wp-setup: %s\n' "$*"; }
 
@@ -56,7 +56,7 @@ else
 	# --prompt reads the values from stdin in synopsis order: admin_user, admin_password, admin_email.
 	printf '%s\n%s\n%s\n' "$(cat "$admin/WP_ADMIN_USER")" "$(cat "$admin/WP_ADMIN_PASSWORD")" \
 		"$(cat "$admin/WP_ADMIN_EMAIL")" |
-		wp core install --url="$site_url" --title="JCLEE 블로그" --locale=ko_KR --skip-email \
+		wp core install --url="$site_url" --title="오늘의 키워드" --locale=ko_KR --skip-email \
 			--prompt=admin_user,admin_password,admin_email >/dev/null
 	# Remove the generated sample post and page so the new blog starts empty.
 	for id in 1 2; do

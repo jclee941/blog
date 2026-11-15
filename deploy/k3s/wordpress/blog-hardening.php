@@ -26,7 +26,7 @@ add_filter('wp_is_application_passwords_available', '__return_true');
 add_filter('option_blogdescription', function ($value) {
 	$trimmed = is_string($value) ? trim($value) : '';
 	if ($trimmed === '' || $trimmed === 'Just another WordPress site' || $trimmed === '또 다른 워드프레스 사이트') {
-		return '개발 도구, 서버 운영, 작업 자동화 기술 블로그';
+		return '오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다';
 	}
 	return $value;
 });
@@ -92,7 +92,7 @@ add_action('init', function () {
 
 // Replace GeneratePress's default footer credit with the site copyright line.
 add_filter('generate_copyright', function () {
-	return '<span class="copyright">&copy; 2026 JCLEE 블로그</span>';
+	return '<span class="copyright">&copy; 2026 ' . esc_html(get_bloginfo('name')) . '</span>';
 });
 
 // Output a clean meta description on the front page and singular posts without a heavy SEO plugin.
