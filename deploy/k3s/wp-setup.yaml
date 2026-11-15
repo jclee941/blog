@@ -45,7 +45,7 @@ spec:
           command: ["/bin/sh", "/scripts/core.sh"]
           resources:
             requests:
-              cpu: 2m
+              cpu: 1m
               memory: 32Mi
             limits:
               cpu: 500m
@@ -75,7 +75,7 @@ spec:
                   fieldPath: metadata.namespace
           resources:
             requests:
-              cpu: 2m
+              cpu: 1m
               memory: 64Mi
             limits:
               cpu: "1"

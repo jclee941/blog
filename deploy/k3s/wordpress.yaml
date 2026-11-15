@@ -113,7 +113,7 @@ spec:
           resources:
             # Node CPU requests are nearly full (see ops/README.md): tiny request, real limit.
             requests:
-              cpu: 3m
+              cpu: 1m
               memory: 256Mi
             limits:
               cpu: "1"

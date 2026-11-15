@@ -59,8 +59,10 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
 
 ## Known limits
 
-- The node's CPU requests are 5980m of 6000m. Every blog container requests 2-4m CPU (limits are real);
-  the worst concurrent request is about 16m. Memory is not constrained.
+- The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new
+  pod schedules only into requests a running pod gives back. Long-running blog pods (WordPress, MariaDB,
+  connector) request 1m each and wp-setup 1m; the 2m daily/backup Jobs fit into that slack. Limits are real.
+  Memory is not constrained.
 - WordPress and MariaDB run non-root under the namespace's `restricted` Pod Security level (Apache binds port 80
   through the allowed sysctl `net.ipv4.ip_unprivileged_port_start=0`). Backups: `/backup/wordpress/<stamp>` on
   `blog-backup`, newest 7 kept; restore steps are in `deploy/k3s/wordpress/backup.sh`.
