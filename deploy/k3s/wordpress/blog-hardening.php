@@ -67,6 +67,29 @@ add_filter('wp_resource_hints', function ($urls, $relation) {
 	return $urls;
 }, 10, 2);
 
+// AdSense publisher id. The loader tag is placed here, so Site Kit's AdSense module must not also
+// place its snippet (connect it with "place code" off, or leave it disconnected).
+const BLOG_ADSENSE_CLIENT = 'ca-pub-9262018159348215';
+add_action('wp_head', function () {
+	printf(
+		"<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=%s\" crossorigin=\"anonymous\"></script>\n",
+		esc_attr(BLOG_ADSENSE_CLIENT)
+	);
+}, 2);
+
+// /ads.txt authorizes the publisher id; there is no physical file, so Apache hands the request to
+// WordPress and it is answered before routing would turn it into a 404.
+add_action('init', function () {
+	$path = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+	if ($path !== '/ads.txt') {
+		return;
+	}
+	header('Content-Type: text/plain; charset=utf-8');
+	header('Cache-Control: public, max-age=86400');
+	printf("google.com, %s, DIRECT, f08c47fec0942fa0\n", substr(BLOG_ADSENSE_CLIENT, strlen('ca-')));
+	exit;
+}, 0);
+
 // Replace GeneratePress's default footer credit with the site copyright line.
 add_filter('generate_copyright', function () {
 	return '<span class="copyright">&copy; 2026 JCLEE 블로그</span>';
