@@ -67,15 +67,8 @@ add_filter('wp_resource_hints', function ($urls, $relation) {
 	return $urls;
 }, 10, 2);
 
-// AdSense publisher id. The loader tag is placed here, so Site Kit's AdSense module must not also
-// place its snippet (connect it with "place code" off, or leave it disconnected).
+// AdSense publisher id. Site Kit's AdSense module places the loader tag; only ads.txt lives here.
 const BLOG_ADSENSE_CLIENT = 'ca-pub-9262018159348215';
-add_action('wp_head', function () {
-	printf(
-		"<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=%s\" crossorigin=\"anonymous\"></script>\n",
-		esc_attr(BLOG_ADSENSE_CLIENT)
-	);
-}, 2);
 
 // /ads.txt authorizes the publisher id; there is no physical file, so Apache hands the request to
 // WordPress and it is answered before routing would turn it into a 404.
