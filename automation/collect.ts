@@ -5,6 +5,8 @@ import { request, WorkerError } from "./http";
 type SourceEntry = SourceConfig["sources"][number];
 // A news page whose paragraphs hold less than this is a teaser, paywall or index page.
 const MIN_NEWS_TEXT = 200;
+// Clock skew allowed between a news server's publication time and ours.
+const FUTURE_TOLERANCE_MS = 10 * 60_000;
 
 export async function collect(config: SourceConfig, env: Settings, signal: AbortSignal) {
   const sources = [];
@@ -50,11 +52,10 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
       for (const match of jsonLd.join("").matchAll(/"datePublished"\s*:\s*"([^"]+)"/g)) {
         if (match[1]) dates.push(match[1]);
       }
+      const now = Date.now();
       for (const value of dates) {
-        const date = new Date(value);
-        if (!Number.isFinite(date.getTime())) continue;
-        publishedAt = date.toISOString();
-        break;
+        publishedAt = publicationTime(value, now);
+        if (publishedAt) break;
       }
       // Article paragraphs when the page marks them up, else every paragraph on the page.
       const scoped = await textOf(body, "article p, main p", " ");
@@ -72,6 +73,22 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
     publishedAt,
     content,
   });
+}
+
+// Korean news pages often omit the UTC offset ("2026-11-17T19:30:00", "2026-11-17 19:30"); those
+// times are Korea time, not the worker's UTC. A time still ahead of the fetch is a page error and is
+// ignored, so the page counts as undated instead of failing the stale-source check later.
+function publicationTime(value: string, now: number): string | null {
+  const text = value.trim();
+  const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+    ? text
+    : /^\d{4}-\d{2}-\d{2}$/.test(text)
+      ? `${text}T00:00:00+09:00`
+      : `${text.replace(" ", "T")}+09:00`;
+  const time = new Date(zoned).getTime();
+  return Number.isFinite(time) && time <= now + FUTURE_TOLERANCE_MS
+    ? new Date(time).toISOString()
+    : null;
 }
 
 /** Visible text under `selector`; `separator` goes between text nodes (official html keeps ""). */
