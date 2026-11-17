@@ -3,7 +3,7 @@
 blog.jclee.me is a WordPress site (theme GeneratePress, plugin Site Kit by Google) running in the
 k3s namespace `blog` (`deploy/k3s`, see `ops/README.md`). This repository additionally ships the
 automated writer: a Bun 1.4.4 worker that collects allow-listed primary sources, asks the model for
-one grounded Korean article, validates it and publishes it through the WordPress REST API. Content
+one grounded Korean article per configured UTC period, validates it and publishes it through the WordPress REST API. Content
 state is runtime data on the `blog-data` volume, never a Git checkout. No production articles or
 synthetic source snapshots ship in the repository.
 
@@ -63,7 +63,8 @@ A successful idempotent replay returns the original job result without creating 
 | `HTTP_TIMEOUT_MS`      | `15000`; bounded source and REST requests                                 |
 | `SOURCE_MAX_BYTES`     | `500000`; bounded source response body                                    |
 | `SOURCE_MAX_AGE_HOURS` | `168`; publication freshness policy                                       |
-| `MAX_NEW_ARTICLES`     | `1`; daily creation limit (`0` blocks creation)                           |
+| `MAX_NEW_ARTICLES`     | `1`; creation limit per configured period (`0` blocks creation)           |
+| `PUBLISH_PERIOD`       | `day` by default; `day` or `hour`; deployment sets `hour`                 |
 | `LLM_BASE_URL`         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                     |
 | `LLM_MODEL`            | `gemini-app-4-argon`                                                      |
 | `LLM_API_KEY`          | Required for generation; Secret `blog-llm`                                |
@@ -119,9 +120,17 @@ prose is factually correct. The worker additionally owns parsed Markdown/link va
 freshness, bounded outbound link checks and the public-content check (no secrets, raw HTML, article
 ids, source hashes, model or prompt names in reader-visible text).
 
-Daily runs use job key `daily:YYYY-MM-DD` (UTC) and article id `daily-YYYY-MM-DD`; the WordPress
-slug comes from the model. A draft is persisted before approval and reused on retry. Updates keep
-the article id, slug and first publication date.
+The `daily` command uses the configured UTC period. Day mode preserves job key
+`daily:YYYY-MM-DD` and article id `daily-YYYY-MM-DD`; hour mode uses job key
+`daily:YYYY-MM-DDTHH` and article id `daily-YYYY-MM-DD-HH`. Existing day-mode
+state remains valid. The WordPress slug comes from the model. A draft is
+persisted before approval and reused on retry. Updates keep the article id,
+slug and first publication date.
+
+When no fresh eligible trend remains, the job is recorded as succeeded with
+result `{"status":"skipped","code":"no-eligible-trend"}` and the CLI exits zero.
+Repeated calls in that period replay the no-op; the next period checks again.
+Model, feed and storage failures retain their existing failure behavior.
 
 ## Publication to WordPress
 
@@ -200,7 +209,9 @@ unused `releases` table from the retired static site; existing databases keep it
 ## Container contract
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
-command `["bun","run","job:daily"]`; Kubernetes runs `job:daily` (CronJob `daily`) and the
+command `["bun","run","job:daily"]`; Kubernetes runs `job:daily` every hour at minute 10
+(`10 * * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
+active deadline 3000 seconds, below the 3600-second period) and the
 suspended one-off CronJob `migrate-existing`. The image contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production
 `node_modules`. `/app` stays read-only; workers need writable `/data` and `/tmp`.

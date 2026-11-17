@@ -13,7 +13,7 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: worker
 spec:
-  schedule: "10 6 * * *"
+  schedule: "10 * * * *"
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600

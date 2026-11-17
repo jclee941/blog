@@ -7,7 +7,7 @@ try {
   const command = CommandSchema.parse(args[2]);
   const articleId = args[3];
   // migrate-existing <article-id> <wordpress-slug>; other commands take an operator job key.
-  // daily <ignored> <key> [--force-new]: --force-new writes a new post although today's is used.
+  // daily <ignored> <key> [--force-new]: --force-new writes a post despite this period's limit.
   const extra = args[4];
   if (forceNew && (command !== "daily" || !extra)) {
     throw new TypeError("--force-new needs 'daily <ignored> <operator-key>'");

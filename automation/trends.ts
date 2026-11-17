@@ -113,7 +113,7 @@ export async function chooseTrend(context: TrendContext, id: ArticleId) {
     )
     .toSorted((a, b) => b.traffic - a.traffic)
     .slice(0, env.TRENDS_MAX_CANDIDATES);
-  if (!candidates.length) throw new WorkerError("no-eligible-trend", true);
+  if (!candidates.length) return null;
   const allowed = await classify(
     candidates.map((t) => ({ keyword: t.keyword, headlines: t.news.map((n) => n.title) })),
     env,
@@ -129,7 +129,7 @@ export async function chooseTrend(context: TrendContext, id: ArticleId) {
     });
     return { pick, sources };
   }
-  throw new WorkerError("no-eligible-trend", true);
+  return null;
 }
 
 /** Marks the trend covered and keeps its sources for a retry or refresh of this article. */
@@ -138,9 +138,9 @@ export function rememberTrend(context: TrendContext, pick: TrendPick, id: Articl
   record(context, pickKey(id), JSON.stringify(pick));
 }
 
-/** A trend whose article stayed too short is not tried again for this article. */
+/** A trend without fresh sources or enough article text is not tried again for this article. */
 export function rejectTrend(context: TrendContext, keyword: string, id: ArticleId): void {
-  record(context, rejectedKey(id, keyword), "article-too-short");
+  record(context, rejectedKey(id, keyword), "unusable-article");
 }
 
 function covered(store: BlogStore, approved: readonly Article[], trend: Trend): boolean {

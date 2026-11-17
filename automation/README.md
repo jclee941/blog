@@ -5,7 +5,7 @@ CPA (OpenAI-compatible) endpoint, validates it and publishes it to WordPress
 through the REST API. Run from the package root (`/app` in the container).
 
 ```sh
-bun run job:daily                                      # at most one new post per UTC day
+bun run job:daily                                      # scheduled post for the configured UTC period
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
 bun run job:migrate-existing [<article-id> <wp-slug>]  # publish approved, never-posted articles
@@ -21,6 +21,7 @@ bun test --timeout 30000 ./tests/automation
 | `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                  |
 | `LLM_MODEL`                                                                                         | `gemini-app-4-argon`                                                   |
 | `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                            |
+| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`         |
 | `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                              |
 | `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                      |
 | `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                              |
@@ -88,12 +89,31 @@ It also updates the prose, so review the source availability and resulting copy.
 Repeat for the desired legacy trend articles; do not use the same key for a
 different article. This is an operator procedure, never an automatic migration.
 
-Daily runs: the scheduled key `daily:<day>` allows one run a day and replays its result.
+Scheduled runs keep the `daily` command name. `PUBLISH_PERIOD=day` keeps the existing
+UTC key `daily:YYYY-MM-DD` and article id `daily-YYYY-MM-DD` byte-for-byte.
+`PUBLISH_PERIOD=hour` uses `daily:YYYY-MM-DDTHH` and article id
+`daily-YYYY-MM-DD-HH`, also in UTC. The public slug still comes from the model.
+A succeeded key replays its result without another post or image upload.
+`MAX_NEW_ARTICLES=1` limits operator runs within the selected period; `0` disables
+creation even with `--force-new`.
+
+The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
+`Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
+deadline stays below the 3600-second publishing period.
+
 `bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
 its own article (the public slug always comes from the model, never the date). If a post
-was already published today (UTC) it stops with `daily-limit-reached`; add
+was already published in the current UTC period it stops with `daily-limit-reached`; add
 `--force-new` to write a new post anyway. `--force-new` needs an operator key and does
 not override `MAX_NEW_ARTICLES=0`.
+
+If no fresh eligible trend remains, including when the remaining topics have
+insufficient news or already used source revisions, the job succeeds without a post.
+Its recorded result is `{"status":"skipped","code":"no-eligible-trend"}`; the CLI
+exits zero and includes that result in its normal `status: succeeded` output.
+The same period replays this no-op, and the next period checks the feed again.
+An operator key can deliberately retry sooner. Feed, model and storage failures
+still fail normally; exhaustion does not turn every hourly CronJob into a failed Job.
 
 `migrate-existing` publishes every approved article without a recorded post,
 once. Pass `<article-id> <wp-slug>` to give an older article (whose stored
