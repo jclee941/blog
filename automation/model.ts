@@ -162,7 +162,14 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     env,
     signal,
   );
-  const output = OutputSchema.parse(JSON.parse(content));
+  // Source records are machine data the model only echoes. Web-app models (gemini-app-*) rewrite
+  // every bare URL in their answer as a Markdown link, "[url](url)", so the records are restored
+  // from the template instead of trusting the echo.
+  const echoed = z.looseObject({ article: z.looseObject({}) }).parse(JSON.parse(content));
+  const output = OutputSchema.parse({
+    ...echoed,
+    article: { ...echoed.article, sources: template.sources },
+  });
   if (input.trend) TopicCategorySchema.parse(output.article.category);
   if (
     output.article.id !== template.id ||
