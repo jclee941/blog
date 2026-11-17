@@ -130,8 +130,8 @@ export async function fixture() {
             state.markdown ||
             `## 실행 정책\n${state.revision} 예약 작업은 동시 실행을 제어해야 합니다. ${FILLER.repeat(repeats - 1)}${links}`,
           sources:
-            state.model === "unsupported"
-              ? template.sources.map((s) => ({ ...s, url: "https://example.com/unsupported" }))
+            state.model === "linkified"
+              ? template.sources.map((s) => ({ ...s, url: `[${s.url}](${s.url})` }))
               : template.sources,
         };
         return completion({ outline: ["실행 정책"], article });

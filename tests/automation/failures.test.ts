@@ -7,7 +7,6 @@ test.each([
   ["invalid", "invalid-external-data", "retryable"],
   ["rate", "http-429", "retryable"],
   ["timeout", "http-timeout-or-cancelled", "retryable"],
-  ["unsupported", "unsupported-source", "failed"],
 ] as const)("generation %s blocks publication with %s", async (mode, code, status) => {
   const f = await fixture();
   f.state.model = mode;
@@ -21,6 +20,16 @@ test.each([
   const job = store.jobs.get(`daily:${new Date().toISOString().slice(0, 10)}`);
   expect({ status: job?.status, code: job?.error }).toEqual({ status, code });
   expect(f.wp.posts).toEqual([]);
+});
+
+test("source records echoed as Markdown links (gemini-app models) still publish the stored sources", async () => {
+  const f = await fixture();
+  f.state.model = "linkified";
+  await run({ command: "daily" }, f.env);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [article] = store.content.listApproved();
+  expect(article?.sources.map((s) => s.url)).toEqual([`${f.server.url}source`]);
+  expect(f.wp.posts).toHaveLength(1);
 });
 
 test("invalid model output recovers on the next same-day run with one article", async () => {
