@@ -32,6 +32,11 @@ const EnvSchema = z.object({
   TRENDS_RSS_URL: HttpUrlSchema.default("https://trends.google.com/trending/rss?geo=KR"),
   TRENDS_DENY_PATH: z.string().default(resolve("config/trends-deny.json")),
   TRENDS_MAX_CANDIDATES: positive.max(20).default(8),
+  GOOGLE_NEWS_FALLBACK: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  GOOGLE_NEWS_BASE_URL: HttpUrlSchema.default("https://news.google.com"),
   // News pages carry heavy markup around a short article; only the extracted text is stored.
   NEWS_MAX_BYTES: positive.max(5_000_000).default(3_000_000),
   NEWS_MAX_AGE_HOURS: positive.max(8760).default(72),

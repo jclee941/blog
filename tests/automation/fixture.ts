@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ArticleSchema } from "../../src/core";
 import { settings } from "../../automation/config";
 import { wordpressFixture } from "./wordpress-fixture";
+import { googleNewsFixture } from "./google-news-fixture";
 
 export async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "blog-worker-"));
@@ -41,12 +42,15 @@ export async function fixture() {
     unlinkedTrends: [] as string[],
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
+  const googleNews = googleNewsFixture();
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req): Promise<Response> {
       const path = new URL(req.url).pathname;
       if (path.startsWith("/wp-json/")) return wordpress.handle(req);
+      const googleResponse = await googleNews.handle(req);
+      if (googleResponse) return googleResponse;
       if (path === "/trends.xml") return new Response(state.feed, { headers: XML });
       if (path.startsWith("/news/")) {
         const page = state.news[path.slice("/news/".length)] ?? 404;
@@ -188,12 +192,22 @@ export async function fixture() {
     TOPIC_MODE: "sources",
     MIN_ARTICLE_CHARS: "1",
     TRENDS_RSS_URL: `${server.url}trends.xml`,
+    GOOGLE_NEWS_FALLBACK: "false",
+    GOOGLE_NEWS_BASE_URL: server.url.toString(),
   });
   onTestFinished(async () => {
     await server.stop(true);
     await rm(root, { recursive: true, force: true });
   });
-  return { root, env, state, server, wp: wordpress.state, writerId: wordpress.writerId };
+  return {
+    root,
+    env,
+    state,
+    server,
+    wp: wordpress.state,
+    writerId: wordpress.writerId,
+    google: googleNews.state,
+  };
 }
 
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";

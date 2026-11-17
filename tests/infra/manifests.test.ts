@@ -397,7 +397,11 @@ describe("blog runtime", () => {
     expect(wpEnv["WORDPRESS_CONFIG_EXTRA"]).toContain("FORCE_SSL_ADMIN");
     const env = configMap("blog-env").data;
     expect(JSON.stringify(env)).not.toMatch(/API_KEY|SECRET|TOKEN/);
-    expect(Object.keys(env).filter((key) => /ADSENSE|GOOGLE|PORT|SITE/.test(key))).toEqual([]);
+    expect(
+      Object.keys(env)
+        .filter((key) => /ADSENSE|GOOGLE|PORT|SITE/.test(key))
+        .toSorted(),
+    ).toEqual(["GOOGLE_NEWS_BASE_URL", "GOOGLE_NEWS_FALLBACK"]);
     expect(env["WP_BASE_URL"]).toBe("http://blog.blog.svc.cluster.local:8080");
   });
 

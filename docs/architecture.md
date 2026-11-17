@@ -64,6 +64,8 @@ A successful idempotent replay returns the original job result without creating 
 | `SOURCE_MAX_BYTES`     | `500000`; bounded source response body                                             |
 | `SOURCE_MAX_AGE_HOURS` | `168`; publication freshness policy                                                |
 | `NEWS_MAX_AGE_HOURS`   | `72`; maximum known news age during trend selection; undated pages remain eligible |
+| `GOOGLE_NEWS_FALLBACK` | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted  |
+| `GOOGLE_NEWS_BASE_URL` | `https://news.google.com`; Google News feed and decoding endpoint base             |
 | `MAX_NEW_ARTICLES`     | `1`; creation limit per configured period (`0` blocks creation)                    |
 | `PUBLISH_PERIOD`       | `day` by default; `day` or `hour`; deployment sets `hour`                          |
 | `LLM_BASE_URL`         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                              |
@@ -100,6 +102,26 @@ unknown dates. The later publication validation still applies
 only for undated sources. Model requests include the current Asia/Seoul date and
 time as `today`; `sourceData` includes each source's `publishedAt`. The trend prompt
 uses that clock to distinguish past events from upcoming ones.
+
+Daily trends selection yields candidates once per run, in traffic order from
+Trends, followed by at most six eligible Google News clusters when
+`GOOGLE_NEWS_FALLBACK=true`. The fallback fetches BUSINESS, SPORTS, ENTERTAINMENT,
+TECHNOLOGY, SCIENCE and HEALTH section feeds, rotating section priority and
+interleaving their items. Cluster descriptions provide separate outlet links.
+At least two distinct outlets are required before the shared deny, coverage,
+rejection and safety checks. Only then are up to five Google redirect links
+decoded using the article-page signature and typed batchexecute response.
+Individual decoding failures drop only that link.
+
+Decoded publisher pages pass the existing news text and freshness filters.
+The same article-generation and source-revision rules apply; a fallback topic
+uses the lead headline as its keyword and `null` traffic. Remembered picks and
+coverage use the existing durable job keys, and skipped results report article
+rejections from both providers. The six-cluster budget survives article rejection.
+Fallback discovery adds at most six feeds, 60 decode requests and 30 publisher
+fetches; its model budget is one safety call and up to 18 article calls. A daily
+trends run has one shared 2700-second cancellation budget so the added work
+cannot overrun the 3000-second Job deadline.
 
 `saveSource()` creates `Source` with `contentHash = sha256(content)` and
 `id = sha256(url + "\n" + contentHash)`. Identical URL/content returns the original immutable

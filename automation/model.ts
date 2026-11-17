@@ -29,7 +29,7 @@ const DecisionsSchema = z.strictObject({
 /** The search trend a post explains; absent for posts written from the official source list. */
 export type TrendTopic = {
   readonly keyword: string;
-  readonly traffic: number;
+  readonly traffic: number | null;
 };
 export type TopicSummary = {
   readonly keyword: string;
