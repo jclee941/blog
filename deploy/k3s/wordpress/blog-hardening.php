@@ -119,7 +119,8 @@ add_action('wp_head', function () {
 		'og:title' => $title,
 		'og:url' => $url,
 		'og:description' => $description,
-		'og:image' => $image,
+		// Pages and posts without a featured image still preview with the site icon (blog-magazine.php).
+		'og:image' => $image !== '' ? $image : home_url('/apple-touch-icon.png'),
 		'article:published_time' => $published,
 		'article:modified_time' => $modified,
 	];

@@ -8,6 +8,12 @@
 const BM_COVER_PALETTES = 6;
 const BM_COVER_ARTS = 3;
 
+// `sizes` for the cover image in each place it renders, matching the CSS grid (blog-magazine.css), so
+// the browser picks the 300/768/1024 px file that fits instead of the largest one.
+const BM_SIZES_CARD = '(max-width: 640px) calc(100vw - 32px), (max-width: 1024px) calc(50vw - 28px), 368px';
+const BM_SIZES_LEAD = '(max-width: 1024px) calc(100vw - 48px), 672px';
+const BM_SIZES_POST = '(max-width: 768px) calc(100vw - 32px), 720px';
+
 // Show the site tagline in GeneratePress's header and move the primary menu below the header bar.
 add_filter('generate_option_defaults', function ($defaults) {
 	if (is_array($defaults)) {
@@ -79,6 +85,32 @@ add_action('wp_head', function () {
 	echo '<style id="blog-magazine-css">', file_get_contents(__DIR__ . '/blog-magazine.css'), "</style>\n";
 }, 99);
 
+// --- Site icon ----------------------------------------------------------------------------------
+// The warm dot of the wordmark (accent and surface colors of blog-magazine.css). WordPress would
+// otherwise answer /favicon.ico with its own logo. There are no files: the same answer for the SVG
+// and for the 256 px PNG (apple-touch-icon, legacy /favicon.ico, Open Graph fallback in
+// blog-hardening.php).
+const BM_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#faf6ef"/><circle cx="32" cy="32" r="21" fill="none" stroke="#c4553d" stroke-opacity=".3" stroke-width="4"/><circle cx="32" cy="32" r="13" fill="#c4553d"/></svg>';
+const BM_ICON_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAQAElEQVR4nOydCYxkeV3H/++q9+rq6qP6PufomenZmV1BNii7kI3rEQRcERBiBA2JRglGQkREwHAjCAmIEgmKFyEgR0SBRA3JCnKsC+w1R29PT993d3XXXe9+/l41jJOZ6Z76v/q/q/7/TzqdyaQn0/Xe+77/7/6Jev0AMRi0wiMGg2KYABhUwwTAoBomAAbVMAEwqIYJgEE1TAAMqmECYFANEwCDapgAGFTDBMCgGiYABtUwATCohgmAQTVMAAyqYQJgUA0TAINqmAAYVMMEwKAaJgAG1TABMKiGCYBBNUwADKphAmBQDRMAg2qYABhUwwTAoBomAAbVMAEwqIYJgEE1TAAMqmECYFANEwCDapgAGFTDBMCgGhEx/MGxLVvTbF23Dd02DccwkG3blolsy7Gaf7As9zu8hAQRCQJ85wSeg++8gHiekyRelHgpwScSvCy7f8nwASYAMlj1mlGrOGrDgsddd79AAC3+26YYTBtpx/wMx/N8QgYxCFKCU5JiOium0ojRNhzbEukZq1E3axWzUjaqZcdq9XEnBZwYQiYrZrqkbJegJBHDE0wAeFhq3axWf/LQmygagOHkygDEkMkyMWDBBNASlq4Z+3va/p6tayjaCLIi9fTJvXkwmRDjbjABHAfY8fpBwYCvSgVxKE44SMxmE735RHcvc6CPgQngzpj1qra7YxQLjuOgOMNxnNTdJ/cPiKkMYtwGE8Ct6MUDbXfTrFVRZyGmM8rAiJTrRoybYAL4MY5t6wd72s62pTVQ5yLISXlwMNGdh7gqYjABAI5pqnvb2u52dKI6fgMpNrl/UM4PcgLt7gHVAoC3vrq7pW1tOI6N6AOcY2VoVOkfBEcB0Qq9AjCK+42NVSvyYU2/gWhpanRCyvUgKqFRAJDBra8tdZ6b2w5iOpsamxSSKUQZdAnAMY3G+pq2vxuzoH4wOEjJ98vDY+AhIGqgRQCUm/utA9EhZWiMHseACgGAzVNbmrc0FTFaQ1CS6anTNJQVdb4A4MXfWF9BYcBLCXiGhGSSlxU+obihd0jMwnfexf2z4Jaju+FXSDjb9uHX4Z9tQ7UaDVtVLbVhGzoKg9TYlJwfQB1NJwsAAvy1lQWjXERBIciKmOkSUilBTgmpJKkiHFCI1VAtrW436kalEmSqLpHrTU2c6OB0QccKAII8taVrtmEgX3GQmEqL6YyQyUqZLk4MosEIhG1Uy1a1YtQqVr3ut0MP5xiYQ/AZUSfSmQJobK6p2xvIN8COSXT3irluKdt1aMaEhWNZRqVkFA/00j7ys24vCSmzoVHUcXSaABzDqC5d8ynGD8+9BA99d6/U1R25Whrb1ksHkN0zyiWfIl1wCGSmpjmpo4KkHSUA8Ber87O2SdjscZ/7LnjuexKQLo18DZljW0appBcLrvND+kyAFEHm9LlOig51jgDMaqW68KwbRSGHa+r0DyoDw7wYv+kBtmmqO5v67jbZAwGOvixooFO6CzpEAGAH1xbmCDavwKMv9w8oAyNcDB/9m4HzENwhbW8HEb046ZPTUjaH4k8nCMAoFqpL1xEhIDov9w0oQ/Dod46x64AMtja0wg7Bd0Rm6pTU3YdiTuwFoO1t11eXSYUC4a2WGp/q1HZyW9fqK4sQQkVEcFB64kSirx/FmXgLoL6xqu1sIhJAtNutCu7uRZ2OflCA1DipUAHERpNxDo/GWAD1zTWNULBfGRiCG0nP9ATIHqiQKtnbRiSItQbiKgCtsFtfXURtIyRT6YmTFNbBo8MaweXrEDtGbZMaPyHH0xaKpQCMUrG2ONeuN+cgeXA4NTKOKAZ84gaYkbtbqD3ABUufOBPHkRPxE4Ab778+22Y0gxeE1OQpSG8hBrxQysXa0nybKRSInmVOnRMzWRQrYiYAOK8rc5fbvFWikoIwNpsceDO2psGharZnDrk5sjP3xCtPHCcBQBSvMnelzfBFors3NXGSTcW5Hce2IEiqF/dRG/CilD1zPkYvl9gIAJ776rUrltbWEAdleCw5OIIYRwNp48bmGmoDQZYz0+fj0lgcmxdhbfFaO0+/66VNnmJP/11RBkcgLNZOXhFuU31xHsWEeAigsbXeToUzGDzpk2cSPbHP2wdDojefPjHNtdEUb9QqvvZjECQGAoCwj7a1jrwCAZ/M6XMs4IOFlOuBkE47nhLYUVa9hiJP5KvbTbO2dM1zyJMXRbBH2WRwD0BAE0I67Zjy1cVrwW+OwiXqAqitXLdNjzNreUHMTp9nK4M8A5cuOz3juefTNvT6ygKKNpEWgLq7ZZRLyBNwfIPlw8sKYrQBXEBXA15tIb10oO7toAgT3W4Pq1FXN1aRJ9yn/9S5iFT46Af72vaGurkOfqG6tQ6Sdkf9qA1La5hV17MXMxlBTvJKEt64UldOabafN7+Go1CdCr9V5uRZz9l3dWMlyqv7IpoHgKRMZfaSt9HNbsTz1Nlw+5XUrY3y1afLs5cqs88YRe9XWOruyZ67mJu5NztzURkcRuHRTv2VICtdZy9Es506ogKory9rux6LdSHeH0rEk9RDfxSJnnz2/IXczH3Zcxfk/kEUOPr+Xs2rTa8MDCcjWXcYRQFYmgrPkLcDNzU6GfzD0dhc3//+o4Xv/re6025ZZSsoA0N9L3go/+DDIXxS15bzkieGrELXzL0RLJGIogDgqNVLXuYZyr39qYkTKEAqc5c3v/7l4pM/QGHQ/VPPG37JKyBYiQKktjTvrV4okeuB/BqKGJETgFEtV+dnET4i+Gpn7gmsyq345OObX/9SZe4qCpvsmZnhl76q+77noUBoxz1zM5KZLhQloiUAMHsqz17y0KPEcTxYxkIgQc/q9WeXP/vp2sIcihLpk2cmf/N3MqfOIv+BEFbZU1G6m1g4e4GL0uaBaAnAHfGwtozwyUydDiBiCJGQlS98pvCdR1FU6XvgoYlXvz6AziytsFNfXUL4JEcnlTA8+KOIkAAcyyxdecpD8jwA0x9+q63/+OrGv/0LZCdQtIHsx8gjrx76xV/xe6Y5ZHm1/T2ECfxWufP3hTtR+GYiJIDG2pKHrGEApr9W2J3/xJ/XFq+h+ADu5uk/+BN/G9VtGwwhD/aq3DeQGp9C0SAquQnb0D08/WBLpqZO+/r0F5/+4aV3/mG8nn7UbJ+AXxt+eeQfPA8pF4QfrAbzyfe9DS0TFQGongYTyPlB/3LsjmmsffEf5z76biueC1Xh14Zffu2L/4Rsv0oywdyS814OmfbnUJAiEgKAyJqO//rnRVEZHkP+YGna3Mfev/G1L6OYs/G1L8EH8W9BYHJkgsc36CHa4diRqJSOhADAyPYQU0uOTfrk5xnl0tUPvK30zI9QR1B86gezH3y7X0tDBEEZxa5xgNutFbAdaD+IhgDwy34gn5LwZzSxvr935b1vqS/Fpqu1FcAlAEnDiwb5AEThPGwQi4gVFL4AjOK+jZlWhExKatyXuGd9beXye96i7UTFQiVIY2356vve6lOrLtwO3PQW3PQ2R7AQIXwBqLvY450TvXleJl9WZVTL1z/5IeOggDoUONyuffwDxMaj3wSEIhI9eYRJFA6BkAVg1qtmDbt1OjlE3ve1dX3uI+9qrHtswYkLjfWVuY+8Gz4sIo27UgThAW5J6InFkAWg7WIHf8DiJL6oEBK9838Fqa6OsvuPAvyB+U9+mHi7Op+QPXhlnrs+SBGqABzHKOFZgZw7uYl8Y9Tq5z8DoRJEDcUn/hc+MiKNMjyKmxfTiwWyew1xCVMAeukA98NLuV7ife4HP3ps6z//HVEGfOT9H34PEQVuTaK7B+ufwANgVjzOPSBCmAIw8IMAYGgiosARvPDpjyEqWfzbv9RJt27K+Oezvh9m1CE0ATT3OeO1fUldObKDHmzTnP/rD8VigJkfwAdf+NRHyVogYiqD2/JilIshZoVDE4D7sTEXOMt9hOvId775dUoc36MoX3l6+78Im3+J/ADWz8NjYHjqgCVCaALAPfgg5S52kZx0AmnRta98DlEPXASyGeJErge3PjfEjFg4AoAYHK7rk+juJdtKt/qFf7BJ7IeLO3AR4FIggnAcbjzUDM8KCkcATfsHL2DmIdF4DOWrT+8/9m3EaAKXonT5KUQO3PZUeBg8z8Bsk3AEYNUqWD8vSAmC29fgcq98jnwUPNasfuHv29w7eDMQrsAdK21W8R4JUoR0AmB+WrGHZMN78UePRX9qccDUlxfgsiBy4B4CYXUdhSAAxzJxG0llcpXP8J5b/9fPI8ZtrH/18wQPAbkX75ZZjVooywRCEIBRwatG5EVRSKURIdjr/yjIHgJCKoPVKeaEZAWFIAAL1/5JE5slxl7/x7PxtS8hcoiYGTGzRr5O+66EcQJgesBilpgAatefZa//Y6gtzHmbS3lHhAxemxgdJ4Bt25gl4B7a7Y6ChT7vCsFLhHvjrHoIbkDQAtDLJSw/i+MFUvU/tmnufe9biHEse9//luelbLcgpjJYKWGn2SKDgiVoAYCzj/XzYobY67/01A/CrbyNBWa5VL5CLCkmpvGyN7iPR/sELQAbc9u7SG6adoHZP61B0AoSMK0g3MejfQIXgIE3oYnU4DfHtkuXnkCMFig+8TipGmkxiRe/trSgq7MCF4CKJ3FSI/8bq0sxnXAYPGat0vA0+vx2eDmB9fOdfgJACMjCcLA4+CK0Vao8+wxitAypyyXISawuYds0Am4RDlQApooXAIWnn1QJdOXqJcRoGWKXi+OEBN4hYAVbox6oAHAPOFL2j9OcZI8YLVOZu0LqTYw7wszRA7WCAhUA7oxiHvPlcRR6YZc5AFiAG6ATahPjE3hvMauDBYBMvLUIvEwmBNTwtNqWckhdNA77BCA/te4YAhWAY+GdqpxEZpOUygSAD6mLJmCO8cN9SNok0F1luH2fPE9m/L+H7RsMYheNw3vJOk6g5UDBCgCz1IkjJIDG5jpiYOJhbOsdwV1iEnB3fKRPAERo+x3uBFIGcsfGkBlby/F4z1jABaHRPgEEMgJwIrOTMEaQumi4NzHgRFiw+4oxPxvuy+MoTFqHH7YDsR0CmMd4R58ANu4JQMYHsI1AI2udgW2SOgEwfQBmAt2AmAB0ZgJh42Fzzx3BDeUF7AQHmwdAmJCb0sEIDdxqrmBveqAC4EM6DfkE4ZVKNCCmyYyiwb2JvD+7n4/871CQYJ+GhOqxJDI1RVSBO9vwKOyQYt+t/m8oQDhsAZDqziY2V4seSFUiItzIBx+oXxrof4Y7Np7YCZBkAsCG1EXDru3p4BMA8Zj+kE3GH0rk8Da3MRDBi4b5FuOFQJ/JYE+AkJxguR9vaQ8DUEbIbCO3Q4p9t0iwAuDCMYGUYfKb5TueJKGLhl/d2cknAN5/Z5tkMrhMAB7A3XV3FI6BF8no5BMAiZgCUPFaKI9CzjMTCJvk8CgigY076kcKNGkT6HEjYHbH2ToZAST6+nFn9FGO3NePu+LlKGzMHl9RITMJoUUCGCLXHAAADd9JREFUFgDemFuL0JgkCL9mz5xHjJbJzlxEhLBU3EkIHSwABXtCBqmlPdmZC4jRMl3nyAjAcbdg4zlyIqFh4C0SbCZYlHDnZdsaGSuI1B2lhOw5Mu8L3NvnblXq5EQY/qQTUsMik+NTzA1oEXAA5P5BRALcMW+8QmYSJsb/iIJFxBz2ZhIaGA8nT/dz7keMFiDqAOAJQEiQmQTVOkELgMP08QlOdMs/+DBitADBC2VW8fbe4U7Rap/ATwBMF8esEVucBnat2JVDjGMRszlSDoCbBMbsxhYDL1sMWgC4K0Mc27bqZA4BjuPyP/MixDiW/M++iNREbrNWwypmgf9VIrcRtEUCd4JFScD0g40qMSuo9/kvRIxjIWn/YJ7evJIMOASEQtkTjL09k5wVlD51NjV1GjGOIDV5MjlxAhECd/G1lAkhTBeGALJ4n5Pg/mQ43Ede/KuIcQSjj7yGlP2D3BuHd3QLaUoEgPk5bcs0yVlBPfc/oAyOIMZtyIPD3c99PiIEvLZwB5wQ3AjaOiEIgE/IPGbFn1EsIEJwgjDyslchxm2MvuzXCb7+9YM9rJ/npQQvhTC8IwQBAFIaT+t6cd8hNy6m7wUPkSp17BikXA9cFkQIuFlwy7D+iRTG6x+FJQAB092xTYPgknc4BMZf+VrEuInxV72OYCeKWS7htrMKGbzQCClCOgHwE1L6AckR5/kXPtx1/l7EaAKZL7ggiBz6AabJ6qBELpwzORwBgBsgYQZD3Rn/RIfmTb7293CXl3QknChO/fYbEEFs2ygfYP0LCAxyYrDNiT8htCdA6slj/TzkFI0S3mU9nuTI2NAvvARRz9AvPZIk2jOtlw5wpxkkevpQSIQmgERPL27EQSsQXvU1+srXJUfHEcUoI+Mjj7wGEUXbw1stA6EnGfNtSJDQBMAJIm5pmlEpm3WS634FWT71hrcSmwEYN+CDT7/xrQLRAkyrXjMxC3ilru7gKyBuEKYRLOEffNr2JiJKamxi6nW/j6gEPnhydAIRRd3G3kcYov2DwhVAIteDOypLLx6QapK8AQRA8g/+HKIM+MhkIz+A1ajrxSLWP+F4QQp1cGWYAvDy4TnU2NpApJn6rTcQK4KPA/Bh4SMj0qhwPmM6dgnISJJLP3sg5DigMjiMMIEcO/GdX2ANn3nTOyhxiNMnTsOHJe752LrmoWJFHhhCoRKyAIRkykMRrLZN/hCA3+TsW95Dqhk8soDIz/zRuwQfRo/ATcFN04iZrKAE3QR8C+FnguR+7ENAK+ySmhZxM+CNnf3j93ZwmRDIG0TuR9WNpTbUwi7CRBkIvyw3fAFIuW4Bc1SE4zj11UXkA8rA0Pk/+4vk2CTqOODdP/OnH/Qp5FJfWUCYwE2XItCiHYlaAA+GoFEt6+RqpG9G7uuHByV9Yhp1ENmz98y848OJXl/yTdr+rodV5DK+++cH0RBAb7+HlWyNtWWfliqL6cy5t72/+77noY4gd/G5YPn4tCjNMU11fRVhwktSiNnfm4lGNRjHJfC9Txsu/Sb2pW8ROKDPvOntIy99BYo5wy95xdk3v9O/XhO4BbaFvcswkR8KN/p5A06vk6ww8wy8y0uXnnAczJUwDuqauehrJKH49A+v/81HCc7nCgyxK3fqd9+cu/gc5BtWvVZ+9jJu7J/j+dw9zwl4EcZRRKUeGC6HF6OQQ7WleURok9Id6b73py+89+NgQ6NYkZmeufi+T/j69Du25V58/Pe4MjgSkacfRecEQM2C5/LVp2zDQJjIvfnUxEnkK7a9/c1vrH35s5DtR9EGYvyjv/YbQz//Ur8rzODpx+17RM3e366Zezk+Mm/e6AgANTuJasvXET6p8Sm5z/c9SEZxf/lzf7f/2LdRVMm/8OHxV742gFSGVtipry4hfNJTpxNRyrRESwBAZe6Kh5pneKN0nbmHDyStWL7y9NI/f0rd8Mv/9oYyMn7i9W/MTs8g/4FjsDJ32cOYAgivZaejtaoncgKAi1ueveTBshQScvbcBY4PxLi0rf3Hv7vxja/Ul7ycV2RJTZ0a+eWX997/AAros9vl2WcsHTsTz7lFeBdDr324hcgJALlpxUXIrSB84GxNBzv5sHz1ma1vfAUiRSgMwEEfevHLA+7ury7MGWW8mudDIMOYGic2d5EUURSAY5mly09625KtDI8lAx/8pu1u7/3PNwvffVTd2UL+owwM9b3gofyDDwdfutfYWle3sFtekLv7SOiauS+szvdjiKIAAHiSGhsryBPpiZM+5fzvSvXa1b3vPFp88nHcuWitkOjJd//U/fkHHsoEYujfjl7YrXktwUqNTcr5KFbaRlQAyKs3jJq2ZvrkGbfTNDzU7c3K1WdKV5+uzD5jFL1fYam7B+zmrnMXIHSoDIVZO2mUDmqL17zNpRFTmciuqY2uAGxdA2fLmyHkLgY+fU5IhTNs7BYgeKpubapN4wG+jHLJUhu22rC0xuHQXzGTEeQkhLDAQZS6csrQKKSKlOFReXAk0ROJiKFZq1bnr3qbTgnGD2gYwv8okkRXAKg5EtTNNXoCrntm+nzUYg5xxA16XrvieE23Z8I+jY8n0qPRIKoj9/YjT9iWVZ2ftXXyfTNUYWlqZX7W89MPkZ8oP/0o4gJATecJt13mBrZpgCOBu6mTcQN494Nb7+AXex4Cx29qNOqtRZEfjsnz6RPTnufWNzVwmeCOGXoAux8sH7iAyBPghmVOTKPI1PwcRQymw8KLpJ35TXB8V6/Pkp0r2vFAqsv1etsos1VGJnivR3eQxGM8MoSQ2zElIXwBITx9n3xsviNxSxIX5trZSJLo6lbyvtcmEiE288HTk6faCenAzaytLDR8mKfSYUCgtrZ8vZ059K7pP3kKxYTYCICDsOapc2229qmbaxBXxV3eRglg8MDFaXiqdLgBxPvhNkWn3+WuRDoPcDsQ0qmCZ9ZeL7wIr6ip0yxFcDNwYcHssdqLGrs5r7MX+ATJcdN+EzMBILcPFaITV9vcmcdxfGriRLhziaOD292yttzmAp5IZd9bJ34CQG5dSrG2ONf+viTIsiXHJqPTnhc8YA3WVxY9dDbeQhTqr7wRSwGg5nREIsPhhIQMR4EY0o7OcDGq5cbKokUiWR5iBW6bxFUAQGNzTSUU1Ul09yXHJjwM54opjmnUV5f1EpnFm8rgCNktY0ESYwGgNvozbgccOGVkPIDO+tBRd7fVzVWH0CwZZWg0OTSKYku8BYCaXRpgC5HanyqmMmARdWqAyIZQz8oiqT1rYPe7gQSv1YoRIfYCQIe9GhDdJ7RFmGv2XsmDw50kA0uta1ub2kEBEZpHyHFc+sR0HL3eW+gEAQBmtVJdeNYhOCLOcRe5wvkedxlYjbq6teHGeciN4gRzMX3yrJiOWcTzjnSIANBhjuz6rIfBcsfhuOsLlKERMW7hbdRMmDSaDWiIKLwoZk7PdMzx2DkCQM0uyur8rOVDE4yYSoOxC4mz6Cf5HdPUiwWtsGc1sGf23xVBVjKnz0W2v9EDHSUA1JwyXVu+7m1wTStIuR7wEBK57ohM9/5/HEcvHRgHBd23wm+w+DNTp6Nf4o9FpwngEDfSt7FCyi2+HV4Q4TSA1I/gz9YJLCCqY+wX9IOC7bV1666Ay5scnZRjUuGMRWcKADWdv9rSNUvztycYcmdCOiOkMuARSiCGYN6Otm3Wa0ataterJnw3ibo9tyHIcnpq2o/FklGgYwWADgtdlhdJ5TtbQUym4UwQUilBTgmpJKlBpY5lWg3V0upWHb5qpg/G/VGAvZcanwxo4moYdLIADvE8yLt9wFkUFMUd+JNM8pLiVt2BMQHfeRf3z4I7KtDtOgdzzbYPvw7/bBuq1WiOD1JV4ovBW6FZMDuViMYmL//ofAGgw2L3RTCHVMRoDYhyZk6eiVdlvzeoEABqtjtpu1uQEsJeQ0YZ8OKXh0aSA8ORC3P5Ay0COARsicb6qk6uIqCjcNxlU8nRcY6aqlhEmwAOAT+ytrLABmbdDGT6UmNTUYjqBgyNAjhE299prK85vsXO4wJEct1BvBTUgd8RegWAmuGXxta6truNaEUZGFKGRjs4ynlXqBbAIbauq7ubemHXsWnxjyEUm8gPKPlBGuI8x8ME8GMga6YVdrWdrVCC7oEhJORE/6Dc10/zW/9mmABuBWJE2t6WWQsu2xoMYjqt9A9LUdrRGwWYAO6MVa9qu7t6sRD3vAHE9RPdfXJ/f+wm9gQDE8CxOI5RLur7BfgeLyW4z32uR+rpdbsW6UhpeYMJoDVsWy8d6MV901WCX1XWBOC4RFeP1N0j5XpoHvjVOkwAeICvbFarZq1iVkvR8ROkdEbIdInprJTJdljDit8wAXinKYaKUa1YtbJVqwV8LoBTK6S7pCw89xkW0vEMEwAhHMfSVMtdfqraqmrrbhmzY5GZw84JgqAogpziZFmQFUFJunvTmGVPAiYAH7FNw2qKwdYNxzDAkYAzw91OYLl/QJZ12MTICyIShOZ3Hr67r3Oe5ySJlyS3sSaZjNG4/djBBMCgGuYwMaiGCYBBNUwADKphAmBQDRMAg2qYABhUwwTAoBomAAbVMAEwqIYJgEE1TAAMqmECYFANEwCDapgAGFTDBMCgGiYABtUwATCohgmAQTVMAAyqYQJgUA0TAINqmAAYVMMEwKAaJgAG1TABMKiGCYBBNUwADKphAmBQDRMAg2qYABhUwwTAoBomAAbVMAEwqIYJgEE1TAAMqvk/AAAA//8uvlppAAAABklEQVQDAHjZ30mTEc1GAAAAAElFTkSuQmCC';
+
+add_action('init', function () {
+	$path = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+	$png = ['image/png', base64_decode(BM_ICON_PNG)];
+	$icons = ['/favicon.svg' => ['image/svg+xml', BM_ICON_SVG], '/favicon.ico' => $png, '/apple-touch-icon.png' => $png];
+	if (!isset($icons[$path])) {
+		return;
+	}
+	header('Content-Type: ' . $icons[$path][0]);
+	header('Cache-Control: public, max-age=604800');
+	echo $icons[$path][1];
+	exit;
+}, 0);
+add_action('wp_head', function () {
+	echo '<link rel="icon" href="', esc_url(home_url('/favicon.svg')), "\" type=\"image/svg+xml\">\n",
+		'<link rel="apple-touch-icon" href="', esc_url(home_url('/apple-touch-icon.png')), "\">\n",
+		"<meta name=\"theme-color\" content=\"#faf6ef\">\n";
+}, 2);
+
 // --- Cover art -----------------------------------------------------------------------------------
 // Posts have no featured image. Copying photos from news sources is a copyright problem, so a cover
 // is generated from the post itself: a palette and artwork chosen deterministically from the slug,
@@ -102,11 +134,24 @@ function bm_cover_art(int $variant): string {
 		. $art[$variant % count($art)] . '</svg>';
 }
 
-function bm_cover(WP_Post $post, bool $linked): string {
+// The lead story is the first post on the first page of the home list, and the only result of an
+// archive or search (a lone card in a three-column grid looks like a hole).
+function bm_is_lead(): bool {
+	global $wp_query;
+	return $wp_query->current_post === 0 && (($wp_query->is_home() && !is_paged()) || $wp_query->found_posts === 1);
+}
+add_filter('post_class', function ($classes) {
+	if (!is_singular() && in_the_loop() && bm_is_lead()) {
+		$classes[] = 'bm-lead';
+	}
+	return $classes;
+});
+
+function bm_cover(WP_Post $post, bool $linked, string $sizes): string {
 	$hash = crc32($post->post_name !== '' ? $post->post_name : (string) $post->ID);
 	$palette = $hash % BM_COVER_PALETTES;
 	if (has_post_thumbnail($post)) {
-		$inner = get_the_post_thumbnail($post, 'large', ['alt' => '', 'decoding' => 'async']);
+		$inner = get_the_post_thumbnail($post, 'large', ['alt' => '', 'decoding' => 'async', 'sizes' => $sizes]);
 		$class = 'bm-cover bm-cover--photo';
 	} else {
 		$categories = get_the_category($post->ID);
@@ -130,14 +175,14 @@ add_action('wp', function () {
 add_action('generate_before_content', function () {
 	$post = get_post();
 	if ($post instanceof WP_Post && $post->post_type === 'post' && !is_singular()) {
-		echo bm_cover($post, true); // phpcs:ignore -- escaped in bm_cover()
+		echo bm_cover($post, true, bm_is_lead() ? BM_SIZES_LEAD : BM_SIZES_CARD); // phpcs:ignore -- escaped in bm_cover()
 	}
 });
 // A post: the cover sits between the headline block and the text.
 add_action('generate_after_entry_header', function () {
 	$post = get_post();
 	if ($post instanceof WP_Post && is_singular('post')) {
-		echo bm_cover($post, false); // phpcs:ignore -- escaped in bm_cover()
+		echo bm_cover($post, false, BM_SIZES_POST); // phpcs:ignore -- escaped in bm_cover()
 	}
 });
 
@@ -160,6 +205,20 @@ add_filter('the_content', function ($content) {
 		return $content;
 	}
 	return str_replace("<h2>참고 자료</h2>\n<ul>", "<h2 class=\"bm-sources__title\">참고 자료</h2>\n<ul class=\"bm-sources\">", $content);
+});
+
+// Illustrations inside the text come from the worker as bare <img> tags without dimensions, so the
+// page reflows when they load. The size is read from the file in the uploads folder.
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query()) {
+		return $content;
+	}
+	$uploads = wp_get_upload_dir();
+	return (string) preg_replace_callback('/<img\b(?![^>]*\bwidth=)([^>]*?)\bsrc="([^"]+)"/', function ($match) use ($uploads) {
+		$file = str_replace($uploads['baseurl'], $uploads['basedir'], $match[2]);
+		$size = $file !== $match[2] ? wp_getimagesize($file) : false;
+		return $size ? sprintf('<img width="%d" height="%d"%ssrc="%s"', $size[0], $size[1], $match[1], $match[2]) : $match[0];
+	}, $content);
 });
 
 // Reading progress: a bar driven by the page scroll in CSS alone (browsers without scroll-driven
@@ -286,7 +345,7 @@ add_action('generate_after_main_content', function () {
 		$categories = get_the_category($id);
 		printf(
 			'<article class="bm-card">%s<div class="bm-card__meta">%s<time datetime="%s">%s</time></div><h3 class="bm-card__title"><a href="%s">%s</a></h3></article>',
-			bm_cover($post, true), // phpcs:ignore -- escaped in bm_cover()
+			bm_cover($post, true, BM_SIZES_CARD), // phpcs:ignore -- escaped in bm_cover()
 			$categories ? '<span class="bm-card__cat">' . esc_html($categories[0]->name) . '</span>' : '',
 			esc_attr(get_the_date('c', $post)),
 			esc_html(get_the_date('', $post)),
