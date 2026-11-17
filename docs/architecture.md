@@ -65,7 +65,7 @@ A successful idempotent replay returns the original job result without creating 
 | `SOURCE_MAX_AGE_HOURS` | `168`; publication freshness policy                                       |
 | `MAX_NEW_ARTICLES`     | `1`; daily creation limit (`0` blocks creation)                           |
 | `LLM_BASE_URL`         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                     |
-| `LLM_MODEL`            | `gemini-4-argon-high`                                                     |
+| `LLM_MODEL`            | `gemini-app-4-carbon`                                                     |
 | `LLM_API_KEY`          | Required for generation; Secret `blog-llm`                                |
 | `LLM_TIMEOUT_MS`       | `120000`; bounded model request                                           |
 | `WP_BASE_URL`          | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect |
