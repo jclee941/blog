@@ -175,6 +175,10 @@ add_action('wp_head', function () {
 add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 	return $name === 'users' ? false : $provider;
 }, 10, 2);
+// The sitemaps are served as plain XML. Core's XSL stylesheet only prettifies them for people, and
+// browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
+add_filter('wp_sitemaps_stylesheet_url', '__return_false');
+add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
 add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
 	unset($taxonomies['post_tag']);
 	return $taxonomies;
