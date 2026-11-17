@@ -210,6 +210,10 @@ add_action('transition_post_status', function ($new_status, $old_status, $post) 
 	if ($new_status !== 'publish' || !$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
 		return;
 	}
+	// Only the public host owns the key; a local or staging copy must not announce its URLs.
+	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
+		return;
+	}
 	$response = wp_remote_post('https://api.indexnow.org/indexnow', [
 		'timeout' => 5,
 		'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
