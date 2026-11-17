@@ -206,6 +206,22 @@ add_action('generate_after_entry_content', function () {
 	);
 }, 5);
 
+// Coupang Partners dynamic banner (carousel, tracking code AF4097691) under each post, with the
+// disclosure the Fair Trade Commission requires next to affiliate links. Width 100% so the widget
+// fits phones; Coupang's script builds the iframe.
+add_action('generate_after_entry_content', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	?>
+<aside class="bm-partners" aria-label="쿠팡 추천 상품">
+	<script src="https://ads-partners.coupang.com/g.js"></script>
+	<script>new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":""});</script>
+	<p class="bm-partners__note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
+</aside>
+	<?php
+}, 6);
+
 // Related posts: same category first, topped up with the latest posts, never the current one.
 add_action('generate_after_main_content', function () {
 	if (!is_singular('post')) {
