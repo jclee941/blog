@@ -70,6 +70,12 @@ add_action('wp_head', function () {
 	echo "<meta name=\"naver-site-verification\" content=\"fd93d847ff405bc0d1a09077cb7306b3c87d799a\">\n";
 }, 1);
 
+// Rendered WordPress text carries HTML entities (&#x27;, &#8217;); metadata wants the characters,
+// escaped again only by the printer (esc_attr, wp_json_encode).
+function blog_plain_text(string $html): string {
+	return html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+}
+
 function blog_meta_description(): string {
 	if (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
@@ -82,7 +88,7 @@ function blog_meta_description(): string {
 			? $post->post_excerpt
 			: wp_trim_words(wp_strip_all_tags((string) $post->post_content), 36, '…');
 	}
-	return trim((string) preg_replace('/\s+/u', ' ', wp_strip_all_tags($raw)));
+	return trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($raw)));
 }
 
 // Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
@@ -98,7 +104,7 @@ add_action('wp_head', function () {
 	$description = blog_meta_description();
 	$article = $post !== null && $post->post_type === 'post';
 	$url = $post !== null ? (string) get_permalink($post) : home_url('/');
-	$title = $post !== null ? wp_strip_all_tags(get_the_title($post)) : $site;
+	$title = $post !== null ? blog_plain_text(get_the_title($post)) : $site;
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
 	$published = $article ? (string) get_post_time('c', true, $post) : '';
 	$modified = $article ? (string) get_post_modified_time('c', true, $post) : '';
@@ -169,6 +175,10 @@ add_action('wp_head', function () {
 add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 	return $name === 'users' ? false : $provider;
 }, 10, 2);
+// The sitemaps are served as plain XML. Core's XSL stylesheet only prettifies them for people, and
+// browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
+add_filter('wp_sitemaps_stylesheet_url', '__return_false');
+add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
 add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
 	unset($taxonomies['post_tag']);
 	return $taxonomies;

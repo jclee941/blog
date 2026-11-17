@@ -194,7 +194,13 @@ blog_menu_item($main, [
 	'menu-item-title' => '홈',
 	'menu-item-url' => home_url('/'),
 ]);
-$terms = get_terms(['taxonomy' => 'category', 'hide_empty' => true, 'exclude' => [(int) get_option('default_category')], 'orderby' => 'count', 'order' => 'DESC']);
+$hidden = blog_nav_hidden_category_ids();
+foreach (wp_get_nav_menu_items($main) ?: [] as $existing) {
+	if ($existing->object === 'category' && in_array((int) $existing->object_id, $hidden, true)) {
+		wp_delete_post((int) $existing->ID, true);
+	}
+}
+$terms = get_terms(['taxonomy' => 'category', 'hide_empty' => true, 'exclude' => $hidden, 'orderby' => 'count', 'order' => 'DESC']);
 foreach (is_array($terms) ? $terms : [] as $term) {
 	blog_menu_item($main, [
 		'object' => 'category',

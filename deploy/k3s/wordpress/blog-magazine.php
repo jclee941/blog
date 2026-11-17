@@ -131,6 +131,52 @@ add_action('generate_after_entry_header', function () {
 
 // --- End of a post -------------------------------------------------------------------------------
 
+// Share bar: the device share sheet where the browser has one (KakaoTalk and other apps on phones),
+// plain share links otherwise, and link copy. No third-party SDK or tracking script.
+add_action('generate_after_entry_content', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	$url = (string) get_permalink();
+	$title = blog_plain_text(get_the_title());
+	$links = [
+		'X' => 'https://x.com/intent/post?' . http_build_query(['url' => $url, 'text' => $title]),
+		'페이스북' => 'https://www.facebook.com/sharer/sharer.php?' . http_build_query(['u' => $url]),
+		'네이버' => 'https://share.naver.com/web/shareView?' . http_build_query(['url' => $url, 'title' => $title]),
+		'밴드' => 'https://band.us/plugin/share?' . http_build_query(['body' => $title . "\n" . $url, 'route' => $url]),
+	];
+	echo '<div class="bm-share" data-url="', esc_attr($url), '" data-title="', esc_attr($title), '"><p class="bm-share__label">이 글 공유하기</p><div class="bm-share__buttons">',
+		'<button type="button" class="bm-share__btn bm-share__native" hidden>공유</button>';
+	foreach ($links as $label => $href) {
+		printf('<a class="bm-share__btn" href="%s" target="_blank" rel="noopener noreferrer">%s</a>', esc_url($href), esc_html($label));
+	}
+	echo '<button type="button" class="bm-share__btn bm-share__copy">링크 복사</button></div></div>';
+	?>
+<script>
+(function () {
+	var bar = document.currentScript.previousElementSibling;
+	var data = { title: bar.dataset.title, url: bar.dataset.url };
+	var native = bar.querySelector('.bm-share__native');
+	if (navigator.share) {
+		native.hidden = false;
+		native.addEventListener('click', function () {
+			// Rejects with AbortError when the reader closes the sheet; nothing to report then.
+			navigator.share(data).catch(function () {});
+		});
+	}
+	var copy = bar.querySelector('.bm-share__copy');
+	copy.addEventListener('click', function () {
+		navigator.clipboard.writeText(data.url).then(function () {
+			copy.textContent = '복사했습니다';
+		}, function () {
+			window.prompt('이 주소를 복사하세요', data.url);
+		});
+	});
+})();
+</script>
+	<?php
+}, 4);
+
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
 		return;
@@ -188,6 +234,17 @@ add_action('generate_after_main_content', function () {
 
 // --- Footer --------------------------------------------------------------------------------------
 
+// Categories left out of the header menu (wp-setup.sh) and the footer list: the default category and
+// the leftover "작업 자동화" from the blog's earlier technical posts. Their posts stay published.
+function blog_nav_hidden_category_ids(): array {
+	$ids = [(int) get_option('default_category')];
+	$automation = get_category_by_slug('automation');
+	if ($automation instanceof WP_Term) {
+		$ids[] = (int) $automation->term_id;
+	}
+	return $ids;
+}
+
 add_action('generate_before_copyright', function () {
 	echo '<div class="bm-footer"><div class="bm-footer__brand"><p class="bm-footer__name">', esc_html(get_bloginfo('name')), '</p><p>',
 		esc_html((string) get_bloginfo('description')), '</p></div>';
@@ -197,7 +254,7 @@ add_action('generate_before_copyright', function () {
 		'orderby' => 'count',
 		'order' => 'DESC',
 		'hide_empty' => true,
-		'exclude' => [(int) get_option('default_category')],
+		'exclude' => blog_nav_hidden_category_ids(),
 	]);
 	if (is_string($categories) && trim($categories) !== '' && strpos($categories, 'cat-item-none') === false) {
 		echo '<nav class="bm-footer__col" aria-label="카테고리"><p class="bm-footer__head">카테고리</p><ul>', $categories, '</ul></nav>'; // phpcs:ignore -- core markup

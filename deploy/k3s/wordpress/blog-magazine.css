@@ -609,6 +609,50 @@ body .grid-container {
 .entry-content ol {
   margin-bottom: 1.6em;
 }
+.bm-share {
+  margin: var(--bm-s6) 0 0;
+  padding-top: var(--bm-s5);
+  border-top: 1px solid var(--bm-line);
+}
+.bm-share__label {
+  margin: 0 0 var(--bm-s3);
+  font-size: var(--bm-fs-sm);
+  font-weight: 700;
+}
+.bm-share__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bm-s2);
+}
+.bm-share__btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--bm-s4);
+  border: 1px solid var(--bm-line);
+  border-radius: 999px;
+  background: var(--bm-surface);
+  color: var(--bm-ink);
+  font-size: var(--bm-fs-sm);
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+.bm-share__btn:hover,
+.bm-share__btn:focus-visible {
+  border-color: var(--bm-ink);
+  background: var(--bm-surface-2);
+  color: var(--bm-ink);
+}
+.bm-share__native {
+  border-color: var(--bm-accent);
+  background: var(--bm-accent);
+  color: #fff;
+}
+.bm-share__native[hidden] {
+  display: none;
+}
 .bm-disclosure {
   margin: var(--bm-s6) 0 0;
   padding: var(--bm-s4) var(--bm-s5);
