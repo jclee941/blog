@@ -39,7 +39,7 @@ function detail(job: Job, code: string): string {
     "",
     "How to reproduce:",
     "```sh",
-    `kubectl -n blog logs job/${job.name} -c ${job.kind} --tail=1`,
+    `kubectl -n blog logs job/${job.name} -c ${job.kind} --tail=20`,
     "```",
   ].join("\n");
 }

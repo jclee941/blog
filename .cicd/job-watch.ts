@@ -81,7 +81,7 @@ async function runs(): Promise<readonly Job[]> {
       continue;
     }
     result.push(
-      readRun(job, await kubectl(["logs", pod.metadata.name, "-c", "daily", "--tail=1"])),
+      readRun(job, await kubectl(["logs", pod.metadata.name, "-c", "daily", "--tail=20"])),
     );
   }
   return result;
