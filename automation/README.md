@@ -14,19 +14,21 @@ bun test --timeout 30000 ./tests/automation
 
 ## Configuration
 
-| Variable                                                                                            | Default / use                                                                               |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles                               |
-| `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                                       |
-| `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                       |
-| `LLM_MODEL`                                                                                         | `gemini-app-4-argon`                                                                        |
-| `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                                                 |
-| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`                              |
-| `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                                                   |
-| `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                                           |
-| `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                                                   |
-| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                      |
-| `NEWS_MAX_AGE_HOURS`                                                                                | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible |
+| Variable                                                                                            | Default / use                                                                                 |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles                                 |
+| `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                                         |
+| `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                         |
+| `LLM_MODEL`                                                                                         | `gemini-app-4-argon`                                                                          |
+| `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                                                   |
+| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`                                |
+| `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                                                     |
+| `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                                             |
+| `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                                                     |
+| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                        |
+| `NEWS_MAX_AGE_HOURS`                                                                                | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible   |
+| `GOOGLE_NEWS_FALLBACK`                                                                              | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false` |
+| `GOOGLE_NEWS_BASE_URL`                                                                              | `https://news.google.com`; Google News feed and publisher-decoding endpoint base              |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
 source or model call when the WordPress credentials are absent.
@@ -115,10 +117,32 @@ was already published in the current UTC period it stops with `daily-limit-reach
 `--force-new` to write a new post anyway. `--force-new` needs an operator key and does
 not override `MAX_NEW_ARTICLES=0`.
 
-If no fresh eligible trend remains, including when the remaining topics have
-insufficient news or already used source revisions, the job succeeds without a post.
-Its recorded result is `{"status":"skipped","code":"no-eligible-trend"}`; the CLI
+When Trends has no eligible topic, `GOOGLE_NEWS_FALLBACK=true` tries Google News
+clusters from BUSINESS, SPORTS, ENTERTAINMENT, TECHNOLOGY, SCIENCE and HEALTH.
+Section priority rotates randomly per run and their items are interleaved.
+The same deny list, safety classifier, coverage and rejection checks run before
+any publisher decoding. Each cluster needs two distinct outlets; at most six
+eligible clusters are classified per run and at most five links per cluster
+are decoded through Google's article-page and batchexecute handshake. A failed
+decode drops that link. Publisher pages use the same article-text and
+`NEWS_MAX_AGE_HOURS` checks as Trends, with two fresh-or-undated pages required.
+Fallback articles use the same prompt, publication and remembered-source paths,
+with the lead headline as their keyword and unknown (`null`) search traffic.
+
+Discovery fetches Trends once, then at most six Google News section feeds.
+At most six fallback clusters add 60 decoding requests, 30 publisher fetches,
+one safety-model call and 18 article-model calls (including expansion and repair).
+Successful publication may also check five source links and request two images.
+The daily trends run shares a 2700-second cancellation budget across discovery,
+generation and publication, below the Job's 3000-second deadline.
+Set `GOOGLE_NEWS_FALLBACK=false` to retain Trends-only selection.
+
+If neither source has an eligible topic, including when the remaining topics
+have insufficient news or already used source revisions, the job succeeds without a post.
+Its recorded result includes `{"status":"skipped","code":"no-eligible-trend","rejected":[]}`; the CLI
 exits zero and includes that result in its normal `status: succeeded` output.
+The `rejected` list includes unusable articles from both Trends and Google News,
+with each candidate's keyword and rejection code.
 The same period replays this no-op, and the next period checks the feed again.
 An operator key can deliberately retry sooner. Feed, model and storage failures
 still fail normally; exhaustion does not turn every hourly CronJob into a failed Job.

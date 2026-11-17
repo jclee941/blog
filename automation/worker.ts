@@ -6,7 +6,7 @@ import { collect } from "./collect";
 import { generateLongEnough } from "./model";
 import { checkPublicContent, validateArticle } from "./validate";
 import { connect, publishPost, publishedPost } from "./wordpress";
-import { chooseTrend, rejectTrend, rememberTrend, trendPick } from "./trends";
+import { chooseTopics, rejectTrend, rememberTrend, trendPick } from "./trends";
 import { WorkerError } from "./http";
 
 export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
@@ -47,6 +47,11 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
   const lease = store.acquire(key);
   const cancellation = new AbortController();
+  // Leave five minutes for the Job to shut down before its 3000-second deadline.
+  const signal =
+    input.command === "daily" && env.TOPIC_MODE === "trends"
+      ? AbortSignal.any([cancellation.signal, AbortSignal.timeout(2700000)])
+      : cancellation.signal;
   let leaseFailure: unknown;
   const timer = setInterval(() => {
     try {
@@ -70,9 +75,9 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     const wordpress = {
       store,
       lease,
-      call: connect(env, cancellation.signal),
+      call: connect(env, signal),
       env,
-      signal: cancellation.signal,
+      signal,
     };
     let result: string;
     switch (input.command) {
@@ -124,17 +129,15 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
             return generateLongEnough(
               { id, sources: eligible, previous, trend: topic },
               env,
-              cancellation.signal,
+              signal,
             );
           };
           if (input.command === "daily" && !trend && env.TOPIC_MODE === "trends") {
-            const context = { store, lease, env, signal: cancellation.signal };
+            const context = { store, lease, env, signal };
             // A trend whose article stays short or unlinked is rejected; try the next trend.
             // The rejections are reported, so a skipped hour says why it published nothing.
             const rejected: { keyword: string; code: string }[] = [];
-            while (!article) {
-              const chosen = await chooseTrend(context, id);
-              if (!chosen) break;
+            for await (const chosen of chooseTopics(context, id)) {
               try {
                 article = await write(chosen.sources, chosen.pick);
               } catch (error) {
@@ -154,18 +157,19 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
               trend = chosen.pick;
               config = chosen.pick.config;
               rememberTrend(context, chosen.pick, id);
+              break;
             }
             if (!article) {
               result = JSON.stringify({ status: "skipped", code: "no-eligible-trend", rejected });
               break;
             }
           } else {
-            article = await write(await collect(config, env, cancellation.signal), trend);
+            article = await write(await collect(config, env, signal), trend);
           }
           // A rejected draft is not persisted, so its retry makes a fresh model call.
           // A transient link-check failure says nothing about the draft: keep it.
           try {
-            await validateArticle(article, { store, config, env }, cancellation.signal);
+            await validateArticle(article, { store, config, env }, signal);
             validated = true;
           } catch (error) {
             if (error instanceof WorkerError && error.transient) {
@@ -177,7 +181,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
         }
         if (!article) throw new WorkerError("draft-not-found");
         if (input.command === "refresh") store.content.saveDraft(lease, article);
-        if (!validated) await validateArticle(article, { store, config, env }, cancellation.signal);
+        if (!validated) await validateArticle(article, { store, config, env }, signal);
         if (leaseFailure) throw leaseFailure;
         store.content.approve(lease, article);
         result = String(await publishPost(article, wordpress));

@@ -43,6 +43,8 @@ configMapGenerator:
       - SOURCE_MAX_BYTES=500000
       - SOURCE_MAX_AGE_HOURS=168
       - NEWS_MAX_AGE_HOURS=72
+      - GOOGLE_NEWS_FALLBACK=true
+      - GOOGLE_NEWS_BASE_URL=https://news.google.com
       - MAX_NEW_ARTICLES=1
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=2000
