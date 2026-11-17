@@ -33,6 +33,8 @@ export async function fixture() {
     expansions: 0,
     // Trends whose answers stay short even when expansion is requested.
     shortTrends: [] as string[],
+    // Trailing sources the model leaves out as an unrelated story.
+    dropSources: 0,
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const server = Bun.serve({
@@ -118,7 +120,8 @@ export async function fixture() {
         const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");
         const repeats =
           expanding && !stayShort ? (state.expandedRepeats ?? state.repeats) : state.repeats;
-        const links = template.sources.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
+        const used = template.sources.slice(0, template.sources.length - state.dropSources);
+        const links = used.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
         const article = {
           ...template,
           category: request.trend ? state.trendCategory : template.category,
@@ -131,8 +134,8 @@ export async function fixture() {
             `## 실행 정책\n${state.revision} 예약 작업은 동시 실행을 제어해야 합니다. ${FILLER.repeat(repeats - 1)}${links}`,
           sources:
             state.model === "linkified"
-              ? template.sources.map((s) => ({ ...s, url: `[${s.url}](${s.url})` }))
-              : template.sources,
+              ? used.map((s) => ({ ...s, url: `[${s.url}](${s.url})` }))
+              : used,
           evidence:
             state.model === "linkified"
               ? template.evidence.map((e) => ({ ...e, quote: `“${e.quote}”` }))

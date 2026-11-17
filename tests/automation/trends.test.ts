@@ -52,6 +52,17 @@ test("trends daily posts the top safe, sourced trend in its classified category 
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
 });
 
+test("a source the model leaves out as an unrelated story is not cited or referenced", async () => {
+  const f = await trendsFixture();
+  f.state.dropSources = 1;
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([[f.url("a1")]]);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [stored] = store.content.listApproved();
+  expect(stored?.sources.map((s) => s.url)).toEqual([f.url("a1")]);
+  expect(stored?.evidence.map((e) => e.sourceId)).toEqual(stored?.sources.map((s) => s.sourceId));
+});
+
 test("refresh reclassifies an existing trend post into the generated topic category", async () => {
   const f = await trendsFixture();
   await run({ command: "daily" }, f.env);
