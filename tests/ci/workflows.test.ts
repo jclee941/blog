@@ -17,6 +17,9 @@ const Workflow = z
   .object({
     on: z.record(z.string(), z.unknown()),
     permissions: z.record(z.string(), z.string()).optional(),
+    concurrency: z
+      .object({ group: z.string(), "cancel-in-progress": z.union([z.boolean(), z.string()]) })
+      .optional(),
     jobs: z.record(z.string(), Job),
   })
   .loose();
@@ -109,4 +112,20 @@ test("release runs only after a successful push run of ci on main", () => {
   ]) {
     expect(condition).toContain(clause);
   }
+});
+
+test("draft fixes follow trusted main job-watch completion with no dispatch privilege", () => {
+  const wf = byName.get("job-fix-pr.yml");
+  expect(wf?.on).toEqual({
+    workflow_run: { workflows: ["job-watch"], types: ["completed"], branches: ["main"] },
+    workflow_dispatch: null,
+  });
+  expect(wf?.permissions).toEqual({ contents: "write", "pull-requests": "write", issues: "write" });
+  expect(wf?.concurrency).toEqual({ group: "blog-job-fix-pr", "cancel-in-progress": false });
+  for (const clause of [
+    "github.ref == 'refs/heads/main'",
+    "github.event.workflow_run.conclusion == 'success'",
+    "github.event.workflow_run.head_repository.full_name == github.repository",
+  ])
+    expect(wf?.jobs["fix"]?.if).toContain(clause);
 });
