@@ -34,7 +34,7 @@ class KubectlError extends Error {
 }
 
 async function kubectl(args: readonly string[]): Promise<string> {
-  const process = Bun.spawn(["kubectl", "--request-timeout=30s", "-n", "blog", ...args], {
+  const process = Bun.spawn(["kubectl", "-n", "blog", ...args, "--request-timeout=30s"], {
     env: globalThis.process.env,
     stdin: "ignore",
     stdout: "pipe",
