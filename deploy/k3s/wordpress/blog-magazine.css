@@ -717,6 +717,18 @@ body .grid-container {
 .bm-share__native[hidden] {
   display: none;
 }
+.bm-partners {
+  margin: var(--bm-s5) 0 0;
+}
+.bm-partners iframe {
+  display: block;
+  max-width: 100%;
+}
+.bm-partners__note {
+  margin: var(--bm-s2) 0 0;
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink-3);
+}
 .bm-disclosure {
   margin: var(--bm-s6) 0 0;
   padding: var(--bm-s4) var(--bm-s5);
