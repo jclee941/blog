@@ -43,11 +43,23 @@ export async function* googleNews(env: Settings, signal: AbortSignal) {
   const start = Math.floor(Math.random() * SECTIONS.length);
   const feeds: z.infer<typeof ItemSchema>[][] = [];
   for (const section of [...SECTIONS.slice(start), ...SECTIONS.slice(0, start)]) {
-    const body = await request(
-      `${env.GOOGLE_NEWS_BASE_URL.replace(/\/$/, "")}/rss/headlines/section/topic/${section}?hl=ko&gl=KR&ceid=KR:ko`,
-      { timeout: env.HTTP_TIMEOUT_MS, maxBytes: env.NEWS_MAX_BYTES, signal },
-    );
-    feeds.push(FeedSchema.parse(Bun.XML.parse(body)).rss.channel.item);
+    // Section URLs now redirect within news.google.com to /rss/topics/<id>. A section that still
+    // fails is skipped: the fallback works from whatever sections answer.
+    try {
+      const body = await request(
+        `${env.GOOGLE_NEWS_BASE_URL.replace(/\/$/, "")}/rss/headlines/section/topic/${section}?hl=ko&gl=KR&ceid=KR:ko`,
+        {
+          timeout: env.HTTP_TIMEOUT_MS,
+          maxBytes: env.NEWS_MAX_BYTES,
+          signal,
+          redirects: "same-domain",
+        },
+      );
+      feeds.push(FeedSchema.parse(Bun.XML.parse(body)).rss.channel.item);
+    } catch (error) {
+      if (error instanceof WorkerError || error instanceof z.ZodError) continue;
+      throw error;
+    }
   }
   for (let index = 0; index < Math.max(...feeds.map((feed) => feed.length)); index++) {
     for (const feed of feeds) {
@@ -108,9 +120,16 @@ export async function decodePublisher(url: string, env: Settings, signal: AbortS
   const id = link.pathname.slice("/rss/articles/".length);
   if (!id || id.includes("/")) throw new WorkerError("google-news-invalid-link");
   const policy = { timeout: env.HTTP_TIMEOUT_MS, maxBytes: env.NEWS_MAX_BYTES, signal };
-  const html = await request(new URL(`/rss/articles/${id}`, base).href, policy, {
-    headers: { "User-Agent": "Mozilla/5.0" },
-  });
+  // Without locale parameters the article page now redirects (same host) to add them.
+  const page = new URL(`/rss/articles/${id}`, base);
+  page.search = "hl=ko&gl=KR&ceid=KR:ko";
+  const html = await request(
+    page.href,
+    { ...policy, redirects: "same-domain" },
+    {
+      headers: { "User-Agent": "Mozilla/5.0" },
+    },
+  );
   let signature: string | null = null;
   let timestamp: string | null = null;
   await new HTMLRewriter()

@@ -81,11 +81,15 @@ export async function requestBytes(url: string, policy: RequestPolicy, init: Req
 
 function redirectTarget(original: URL, current: URL, location: string | null): URL {
   const target = location ? URL.parse(location, current) : null;
+  // A redirect that keeps the original host never reaches a new destination; anything else must
+  // stay on the original registrable domain and name a host, not an IP literal.
+  const sameHost = target?.hostname === original.hostname;
   if (
     !target ||
     !HttpUrlSchema.safeParse(target.href).success ||
-    isIP(target.hostname.startsWith("[") ? target.hostname.slice(1, -1) : target.hostname) ||
-    registrableDomain(target.hostname) !== registrableDomain(original.hostname)
+    (!sameHost &&
+      (isIP(target.hostname.startsWith("[") ? target.hostname.slice(1, -1) : target.hostname) ||
+        registrableDomain(target.hostname) !== registrableDomain(original.hostname)))
   )
     throw new WorkerError("http-redirect-refused");
   return target;
