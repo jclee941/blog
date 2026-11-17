@@ -19,7 +19,7 @@ bun test --timeout 30000 ./tests/automation
 | `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles          |
 | `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                  |
 | `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                  |
-| `LLM_MODEL`                                                                                         | `gemini-app-4-carbon`                                                  |
+| `LLM_MODEL`                                                                                         | `claude-sonnet-5-5`                                                    |
 | `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                            |
 | `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                              |
 | `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                      |

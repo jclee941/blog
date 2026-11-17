@@ -6,6 +6,8 @@ name: release
 # successful *push* run of ci on main in this repository, so pull request code never gets here.
 # main is protected by a ruleset (pull request + green ci, squash only); the only bypass actor is the
 # write deploy key in secrets.RELEASE_DEPLOY_KEY, which this job alone uses to push the pin commit.
+# The runner's egress allows only 443, so that push goes over GitHub's SSH-on-443 endpoint with its
+# published host key pinned; checkout and fetches stay on HTTPS with the workflow token.
 # No loop: the pin commit carries [skip ci], so ci (and therefore this workflow) never runs for it,
 # and it changes no image input, so a rebuild would produce the same tag (build.sh identity).
 # Rolling back is reverting a pin commit.
@@ -38,7 +40,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - name: Build, smoke-test and publish
         id: image
         env:
@@ -47,4 +48,14 @@ jobs:
       - name: Pin the published reference for Argo CD
         env:
           IMAGE: ${{ steps.image.outputs.image }}
-        run: .cicd/release.sh --commit "$IMAGE"
+          RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          GITHUB_SSH_HOST_KEY: "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+        run: |
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/release-ssh.XXXXXX")"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$RELEASE_DEPLOY_KEY" >"$ssh_dir/key"
+          chmod 600 "$ssh_dir/key"
+          printf '%s\n' "$GITHUB_SSH_HOST_KEY" >"$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
+          git remote set-url --push origin "ssh://git@ssh.github.com:443/${GITHUB_REPOSITORY}.git"
+          .cicd/release.sh --commit "$IMAGE"
