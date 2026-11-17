@@ -113,6 +113,14 @@ case "$current_tagline" in
 	;;
 esac
 
+# WordPress's English default date format ("November 17, 2026") reads wrong in Korean; only that
+# default is replaced, so a format chosen in wp-admin stays.
+[ "$(wp option get date_format)" != "F j, Y" ] || wp option update date_format "Y년 n월 j일" >/dev/null
+
+# The Contact page takes inquiries as comments; every comment waits for approval so an inquiry is
+# never published on its own.
+wp option update comment_moderation 1 >/dev/null
+
 ensure_category() {
 	if ! wp term get category "$1" --by=slug --field=term_id >/dev/null 2>&1; then
 		wp term create category "$2" --slug="$1" --porcelain >/dev/null
@@ -123,6 +131,94 @@ ensure_category developer-tools "개발 도구"
 ensure_category server-operation "서버 운영"
 ensure_category automation "작업 자동화"
 ensure_category trends "트렌드"
+
+# Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
+# this script. A page is created when missing; one this script manages (meta _blog_managed) or the
+# draft that WordPress itself creates for the privacy policy is rewritten from the file on every run,
+# so edits belong in the repository. A page of the same slug created by hand is left alone.
+ensure_page() {
+	slug=$1
+	title=$2
+	comments=${3:-closed}
+	file=/scripts/page-$slug.html
+	# Drafts are invisible to an anonymous query, so the lookup runs as the admin account.
+	id=$(wp --user="$(cat "$admin/WP_ADMIN_USER")" post list --post_type=page --name="$slug" \
+		--post_status=any --field=ID | head -n 1)
+	if [ -z "$id" ]; then
+		id=$(wp post create "$file" --post_type=page --post_status=publish --post_title="$title" \
+			--post_name="$slug" --comment_status="$comments" --porcelain)
+		wp post meta update "$id" _blog_managed 1 >/dev/null
+		log "created page $slug"
+	elif [ "$(wp post meta get "$id" _blog_managed 2>/dev/null || true)" = 1 ] ||
+		[ "$(wp post get "$id" --field=post_status)" = draft ]; then
+		wp post update "$id" "$file" --post_status=publish --post_title="$title" \
+			--comment_status="$comments" >/dev/null
+		wp post meta update "$id" _blog_managed 1 >/dev/null
+	fi
+}
+ensure_page about "소개"
+ensure_page contact "문의" open
+ensure_page privacy-policy "개인정보처리방침"
+wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --name=privacy-policy --field=ID | head -n 1)" >/dev/null
+
+# Menus: the header menu (home + categories that have posts) and the footer menu (review pages).
+# Created when missing and assigned to a location only while that location is empty; items that are
+# missing are added, nothing an admin changed is removed.
+cat >"$work/menus.php" <<'PHP'
+<?php
+function blog_menu(string $name, string $location): int {
+	$menu = wp_get_nav_menu_object($name);
+	$id = $menu ? (int) $menu->term_id : (int) wp_create_nav_menu($name);
+	$locations = get_nav_menu_locations();
+	if (empty($locations[$location])) {
+		$locations[$location] = $id;
+		set_theme_mod('nav_menu_locations', $locations);
+	}
+	return $id;
+}
+function blog_menu_item(int $menu, array $item): void {
+	foreach (wp_get_nav_menu_items($menu) ?: [] as $existing) {
+		$sameObject = $existing->object === $item['object'] && (int) $existing->object_id === $item['object_id'];
+		$sameLink = $item['object'] === 'custom' && $existing->url === $item['menu-item-url'];
+		if ($sameObject || $sameLink) {
+			return;
+		}
+	}
+	wp_update_nav_menu_item($menu, 0, $item + ['menu-item-status' => 'publish']);
+}
+$main = blog_menu('메인', 'primary');
+blog_menu_item($main, [
+	'object' => 'custom',
+	'object_id' => 0,
+	'menu-item-type' => 'custom',
+	'menu-item-title' => '홈',
+	'menu-item-url' => home_url('/'),
+]);
+$terms = get_terms(['taxonomy' => 'category', 'hide_empty' => true, 'exclude' => [(int) get_option('default_category')], 'orderby' => 'count', 'order' => 'DESC']);
+foreach (is_array($terms) ? $terms : [] as $term) {
+	blog_menu_item($main, [
+		'object' => 'category',
+		'object_id' => (int) $term->term_id,
+		'menu-item-type' => 'taxonomy',
+		'menu-item-object' => 'category',
+		'menu-item-object-id' => (int) $term->term_id,
+	]);
+}
+$footer = blog_menu('푸터', 'bm_footer');
+foreach (['about', 'contact', 'privacy-policy'] as $slug) {
+	$page = get_page_by_path($slug);
+	if ($page instanceof WP_Post) {
+		blog_menu_item($footer, [
+			'object' => 'page',
+			'object_id' => (int) $page->ID,
+			'menu-item-type' => 'post_type',
+			'menu-item-object' => 'page',
+			'menu-item-object-id' => (int) $page->ID,
+		]);
+	}
+}
+PHP
+wp eval-file "$work/menus.php"
 
 if ! wp user get "$publisher" --field=ID >/dev/null 2>&1; then
 	# No --user_pass: WordPress generates a random login password that is never shown (--porcelain

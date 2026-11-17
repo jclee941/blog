@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog hardening and Korean polish (managed in deploy/k3s, read-only mount)
- * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; configures Korean typography (Pretendard), post list/article styling, GeneratePress footer credit, and front-page meta description.
+ * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt and the IndexNow key; sets the Korean tagline fallback; search engine metadata (description, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
  */
 
 // xmlrpc.php defines XMLRPC_REQUEST before loading WordPress, so the endpoint is refused outright.
@@ -31,68 +31,25 @@ add_filter('option_blogdescription', function ($value) {
 	return $value;
 });
 
-// Show the site tagline in GeneratePress's header branding block.
-add_filter('generate_option_defaults', function ($defaults) {
-	if (is_array($defaults)) {
-		$defaults['hide_tagline'] = false;
-	}
-	return $defaults;
-});
-
-// Single-author blog: the byline repeats the same name on every post, so only the date is shown.
-add_filter('generate_post_author', '__return_false');
-
-// One reading column: no sidebar. Search moves into the header; the list shows category and date
-// above the title and nothing below the excerpt; a post ends with its tags and prev/next links.
-add_filter('generate_sidebar_layout', function () {
-	return 'no-sidebar';
-});
-add_filter('generate_header_entry_meta_items', function () {
-	return ['categories', 'date'];
-});
-add_filter('generate_footer_entry_meta_items', function () {
-	return is_singular() ? ['tags', 'post-navigation'] : [];
-});
-add_action('generate_after_header_content', function () {
-	get_search_form();
-});
-
-// Without an assigned menu GeneratePress still renders an empty mobile menu toggle; flag that case
-// so the stylesheet below can hide it (assigning a menu in wp-admin brings the toggle back).
-add_filter('body_class', function ($classes) {
-	if (!has_nav_menu('primary')) {
-		$classes[] = 'blog-no-primary-menu';
-	}
-	return $classes;
-});
-
-// Pretendard (OFL) for Korean text; version pinned, dynamic subset so a page loads only its glyphs.
-add_action('wp_enqueue_scripts', function () {
-	wp_enqueue_style(
-		'blog-pretendard',
-		'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
-		[],
-		null
-	);
-});
-add_filter('wp_resource_hints', function ($urls, $relation) {
-	if ($relation === 'preconnect') {
-		$urls[] = ['href' => 'https://cdn.jsdelivr.net', 'crossorigin' => 'anonymous'];
-	}
-	return $urls;
-}, 10, 2);
-
 // AdSense publisher id. Site Kit's AdSense module places the loader tag; only ads.txt lives here.
 const BLOG_ADSENSE_CLIENT = 'ca-pub-9262018159348215';
 
-// /ads.txt authorizes the publisher id; there is no physical file, so Apache hands the request to
-// WordPress and it is answered before routing would turn it into a 404. The zone apex is routed
-// here too (infra/cloudflare) because AdSense verifies jclee.me: it gets ads.txt, every other apex
-// request is sent permanently to the same path on the blog host.
+// IndexNow (Bing, Naver, Yandex, Seznam). The key is public by design: search engines fetch
+// /<key>.txt to confirm that whoever announces URLs for this host controls it.
+const BLOG_INDEXNOW_KEY = '6f87051abf76bb4467826beced697995';
+
+// /ads.txt authorizes the publisher id and /<key>.txt proves the IndexNow key; there are no physical
+// files, so Apache hands the request to WordPress and it is answered before routing would turn it
+// into a 404. The zone apex is routed here too (infra/cloudflare) because AdSense verifies jclee.me:
+// it gets these files, every other apex request is sent permanently to the same path on the blog host.
 add_action('init', function () {
 	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 	$path = parse_url($uri, PHP_URL_PATH);
-	if ($path !== '/ads.txt') {
+	$files = [
+		'/ads.txt' => sprintf("google.com, %s, DIRECT, f08c47fec0942fa0\n", substr(BLOG_ADSENSE_CLIENT, strlen('ca-'))),
+		'/' . BLOG_INDEXNOW_KEY . '.txt' => BLOG_INDEXNOW_KEY,
+	];
+	if (!isset($files[$path])) {
 		if (strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')) === 'jclee.me') {
 			header('Location: https://blog.jclee.me' . (str_starts_with($uri, '/') ? $uri : '/'), true, 301);
 			exit;
@@ -101,435 +58,159 @@ add_action('init', function () {
 	}
 	header('Content-Type: text/plain; charset=utf-8');
 	header('Cache-Control: public, max-age=86400');
-	printf("google.com, %s, DIRECT, f08c47fec0942fa0\n", substr(BLOG_ADSENSE_CLIENT, strlen('ca-')));
+	echo $files[$path];
 	exit;
 }, 0);
 
-// Replace GeneratePress's default footer credit with the site copyright line.
-add_filter('generate_copyright', function () {
-	return '<span class="copyright">&copy; 2026 ' . esc_html(get_bloginfo('name')) . '</span>';
-});
+// --- Search engines ------------------------------------------------------------------------------
+// No SEO plugin: the description, Open Graph tags and JSON-LD below are all a news blog needs.
 
-// Output a clean meta description on the front page and singular posts without a heavy SEO plugin.
+// Naver Search Advisor site ownership. Google is verified through Site Kit.
 add_action('wp_head', function () {
-	if (is_front_page() || is_home()) {
-		$description = trim(wp_strip_all_tags((string) get_bloginfo('description', 'display')));
-		if ($description !== '') {
-			printf("<meta name=\"description\" content=\"%s\">\n", esc_attr($description));
-		}
-		return;
-	}
-	if (is_singular()) {
-		$post = get_queried_object();
-		if ($post instanceof WP_Post) {
-			$raw = has_excerpt($post)
-				? $post->post_excerpt
-				: wp_trim_words(wp_strip_all_tags((string) $post->post_content), 36, '…');
-			$description = trim((string) preg_replace('/\s+/u', ' ', wp_strip_all_tags((string) $raw)));
-			if ($description !== '') {
-				printf("<meta name=\"description\" content=\"%s\">\n", esc_attr($description));
-			}
-		}
-	}
+	echo "<meta name=\"naver-site-verification\" content=\"fd93d847ff405bc0d1a09077cb7306b3c87d799a\">\n";
 }, 1);
 
-// Typography and layout for the single reading column (see the hooks above).
+function blog_meta_description(): string {
+	if (is_front_page() || is_home()) {
+		$raw = (string) get_bloginfo('description', 'display');
+	} else {
+		$post = is_singular() ? get_queried_object() : null;
+		if (!$post instanceof WP_Post) {
+			return '';
+		}
+		$raw = has_excerpt($post)
+			? $post->post_excerpt
+			: wp_trim_words(wp_strip_all_tags((string) $post->post_content), 36, '…');
+	}
+	return trim((string) preg_replace('/\s+/u', ' ', wp_strip_all_tags($raw)));
+}
+
+// Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
+// BlogPosting on posts (Google article rich results), WebSite with a search action on the front page.
 add_action('wp_head', function () {
-	?>
-	<style id="blog-korean-polish-css">
-	:root {
-		--blog-selection-bg: rgba(30, 115, 190, 0.16);
-		--blog-font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
-			"Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-		--blog-line: rgba(0, 0, 0, 0.08);
-		--blog-column: 720px;
+	$front = is_front_page() || is_home();
+	$queried = is_singular() ? get_queried_object() : null;
+	$post = $queried instanceof WP_Post ? $queried : null;
+	if (!$front && $post === null) {
+		return;
 	}
-	body,
-	button,
-	input,
-	select,
-	textarea {
-		font-family: var(--blog-font);
-	}
-	body {
-		background: var(--base-3);
-		line-height: 1.7;
-	}
-	::selection {
-		background-color: var(--blog-selection-bg);
-		color: var(--contrast);
-	}
-	input,
-	textarea,
-	[contenteditable="true"] {
-		caret-color: var(--accent);
-	}
-	input::placeholder,
-	textarea::placeholder {
-		color: var(--contrast-2);
-		opacity: 1;
-	}
-	a {
-		text-underline-offset: 0.2em;
-		text-decoration-thickness: 1px;
-	}
-	:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-	body,
-	h1, h2, h3, h4, h5, h6,
-	p, li, dt, dd, blockquote, figcaption, th, td,
-	.main-title, .site-description,
-	.entry-title, .entry-content, .entry-summary, .entry-meta {
-		word-break: keep-all;
-		overflow-wrap: anywhere;
-	}
-	h1, h2, h3, h4,
-	.entry-title {
-		text-wrap: balance;
-	}
-	pre, code, kbd, samp {
-		word-break: normal;
-	}
-	pre {
-		overflow-x: auto;
-		overflow-wrap: normal;
-	}
-	:not(pre) > code {
-		overflow-wrap: anywhere;
-	}
-	.blog-no-primary-menu .mobile-menu-control-wrapper,
-	.blog-no-primary-menu #site-navigation {
-		display: none;
-	}
+	$site = (string) get_bloginfo('name');
+	$description = blog_meta_description();
+	$article = $post !== null && $post->post_type === 'post';
+	$url = $post !== null ? (string) get_permalink($post) : home_url('/');
+	$title = $post !== null ? wp_strip_all_tags(get_the_title($post)) : $site;
+	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
+	$published = $article ? (string) get_post_time('c', true, $post) : '';
+	$modified = $article ? (string) get_post_modified_time('c', true, $post) : '';
 
-	/* One column for header, content and footer. */
-	body .grid-container {
-		max-width: calc(var(--blog-column) + 48px);
+	if ($description !== '') {
+		printf("<meta name=\"description\" content=\"%s\">\n", esc_attr($description));
 	}
-	.site-content,
-	.content-area,
-	.site-main,
-	.inside-article,
-	.entry-header,
-	.entry-content,
-	.entry-summary {
-		min-width: 0;
-		max-width: 100%;
+	$properties = [
+		'og:locale' => 'ko_KR',
+		'og:site_name' => $site,
+		'og:type' => $article ? 'article' : 'website',
+		'og:title' => $title,
+		'og:url' => $url,
+		'og:description' => $description,
+		'og:image' => $image,
+		'article:published_time' => $published,
+		'article:modified_time' => $modified,
+	];
+	foreach ($properties as $property => $content) {
+		if ($content !== '') {
+			printf("<meta property=\"%s\" content=\"%s\">\n", esc_attr($property), esc_attr($content));
+		}
 	}
-	.site-content .content-area {
-		width: 100%;
-	}
-	.site-header {
-		border-bottom: 1px solid var(--blog-line);
-	}
-	.inside-header {
-		gap: 16px 24px;
-		padding: 28px 24px;
-	}
-	.site-branding {
-		min-width: 0;
-	}
-	.main-title {
-		font-size: 1.5rem;
-		line-height: 1.35;
-		font-weight: 800;
-		letter-spacing: -0.02em;
-	}
-	.main-title a {
-		color: var(--contrast);
-		text-decoration: none;
-	}
-	.site-description {
-		margin-top: 4px;
-		font-size: 0.875rem;
-		line-height: 1.5;
-		color: var(--contrast-2);
-	}
-	.inside-header .search-form {
-		position: relative;
-		display: flex;
-		margin-left: auto;
-		width: 220px;
-	}
-	.inside-header .search-form label {
-		flex: 1 1 auto;
-		margin: 0;
-	}
-	.inside-header .search-field {
-		width: 100%;
-		height: 44px;
-		padding: 0 44px 0 16px;
-		border: 1px solid var(--blog-line);
-		border-radius: 999px;
-		background: var(--base-2);
-		font-size: 0.9375rem;
-		color: var(--contrast);
-	}
-	.inside-header .search-field:focus {
-		background: var(--base-3);
-		border-color: var(--contrast-3);
-	}
-	.inside-header .search-submit {
-		position: absolute;
-		top: 0;
-		right: 0;
-		width: 44px;
-		height: 44px;
-		padding: 0;
-		border: 0;
-		border-radius: 999px;
-		background: transparent;
-		color: var(--contrast-2);
-		display: grid;
-		place-items: center;
-	}
-	.inside-header .search-submit:hover {
-		background: transparent;
-		color: var(--contrast);
-	}
+	printf("<meta name=\"twitter:card\" content=\"%s\">\n", $image !== '' ? 'summary_large_image' : 'summary');
 
-	/* Posts are rows divided by hairlines, not boxed cards. */
-	.separate-containers .site-main {
-		margin: 0 0 48px;
+	$owner = ['@type' => 'Organization', 'name' => $site, 'url' => home_url('/')];
+	if ($article) {
+		$data = [
+			'@context' => 'https://schema.org',
+			'@type' => 'BlogPosting',
+			'headline' => $title,
+			'description' => $description,
+			'url' => $url,
+			'mainEntityOfPage' => $url,
+			'datePublished' => $published,
+			'dateModified' => $modified,
+			'inLanguage' => 'ko-KR',
+			'author' => $owner,
+			'publisher' => $owner,
+			'articleSection' => wp_list_pluck(get_the_category($post->ID), 'name'),
+		] + ($image !== '' ? ['image' => [$image]] : []);
+	} elseif ($front) {
+		$data = [
+			'@context' => 'https://schema.org',
+			'@type' => 'WebSite',
+			'name' => $site,
+			'description' => $description,
+			'url' => home_url('/'),
+			'inLanguage' => 'ko-KR',
+			'publisher' => $owner,
+			'potentialAction' => [
+				'@type' => 'SearchAction',
+				'target' => home_url('/?s={search_term_string}'),
+				'query-input' => 'required name=search_term_string',
+			],
+		];
+	} else {
+		return;
 	}
-	.separate-containers .site-main > * {
-		margin-bottom: 0;
-	}
-	.separate-containers .inside-article {
-		padding: 36px 24px;
-		background: transparent;
-		border-bottom: 1px solid var(--blog-line);
-	}
-	.separate-containers.single .inside-article {
-		padding-top: 48px;
-		border-bottom: 0;
-	}
-	.entry-header .entry-meta {
-		margin: 0 0 10px;
-		font-size: 0.875rem;
-		color: var(--contrast-2);
-	}
-	.entry-header {
-		display: flex;
-		flex-direction: column;
-	}
-	.entry-header .entry-meta {
-		order: -1;
-	}
-	.entry-meta .gp-icon {
-		display: none;
-	}
-	.entry-header .cat-links a {
-		color: var(--accent);
-		font-weight: 600;
-		text-decoration: none;
-	}
-	.entry-header .cat-links::after {
-		content: "\00B7";
-		margin: 0 0.45em;
-		color: var(--contrast-3);
-	}
-	.entry-meta a {
-		color: var(--contrast-2);
-		text-decoration: none;
-	}
-	.entry-meta a:hover {
-		color: var(--accent);
-		text-decoration: underline;
-	}
-	.entry-title {
-		font-size: 1.375rem;
-		line-height: 1.4;
-		font-weight: 700;
-		letter-spacing: -0.015em;
-	}
-	.entry-title a {
-		color: var(--contrast);
-		text-decoration: none;
-	}
-	.entry-title a:hover {
-		color: var(--accent);
-	}
-	.single .entry-title,
-	.page .entry-title,
-	h1 {
-		font-size: 2.125rem;
-		line-height: 1.3;
-		font-weight: 800;
-		letter-spacing: -0.025em;
-	}
-	.entry-summary,
-	.entry-summary:not(:first-child) {
-		margin-top: 10px;
-		color: var(--contrast-2);
-	}
-	.entry-summary p {
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		overflow: hidden;
-		margin-bottom: 0;
-	}
+	printf(
+		"<script type=\"application/ld+json\">%s</script>\n",
+		wp_json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG)
+	);
+}, 1);
 
-	/* Article body. */
-	.single .entry-content {
-		margin-top: 32px;
-		font-size: 1.0625rem;
-		line-height: 1.85;
-	}
-	.entry-content h2 {
-		font-size: 1.5rem;
-		line-height: 1.35;
-		font-weight: 700;
-		margin-top: 2.2em;
-		margin-bottom: 0.7em;
-	}
-	.entry-content h3 {
-		font-size: 1.1875rem;
-		line-height: 1.45;
-		font-weight: 700;
-		margin-top: 1.8em;
-		margin-bottom: 0.6em;
-	}
-	.entry-content h4 {
-		font-size: 1.0625rem;
-		line-height: 1.5;
-		font-weight: 700;
-		margin-top: 1.5em;
-		margin-bottom: 0.5em;
-	}
-	.entry-content a {
-		text-decoration-color: rgba(30, 115, 190, 0.45);
-	}
-	.entry-content a:hover {
-		text-decoration-color: currentColor;
-	}
-	.entry-content blockquote {
-		margin-left: 0;
-		padding: 16px 20px;
-		border-left: 0;
-		border-radius: 8px;
-		background: var(--base-2);
-		font-style: normal;
-	}
-	.entry-content :not(pre) > code {
-		padding: 0.1em 0.35em;
-		border-radius: 4px;
-		background: var(--base-2);
-		font-size: 0.9em;
-	}
-	.entry-content pre {
-		padding: 16px 20px;
-		border-radius: 8px;
-		background: var(--base-2);
-		font-size: 0.875rem;
-		line-height: 1.6;
-	}
+// Sitemap: posts, pages and categories. The users sitemap would publish the author slug (the admin
+// login) and tag archives are thin copies of the posts they list.
+add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
+	return $name === 'users' ? false : $provider;
+}, 10, 2);
+add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
+	unset($taxonomies['post_tag']);
+	return $taxonomies;
+});
 
-	/* End of a post: quiet tag chips, then previous/next links. */
-	.single footer.entry-meta {
-		margin-top: 48px;
-		padding-top: 24px;
-		border-top: 1px solid var(--blog-line);
+// On a single-author blog the author archive repeats the front page and exposes the login slug
+// (also reachable as /?author=1), so it is sent home.
+add_action('template_redirect', function () {
+	if (is_author()) {
+		wp_safe_redirect(home_url('/'), 301);
+		exit;
 	}
-	.single .tags-links {
-		display: block;
-		font-size: 0;
-	}
-	.single .tags-links a {
-		display: inline-block;
-		margin: 0 6px 8px 0;
-		padding: 4px 12px;
-		border-radius: 999px;
-		background: var(--base-2);
-		font-size: 0.8125rem;
-		line-height: 1.6;
-		color: var(--contrast-2);
-	}
-	.single .tags-links a:hover {
-		color: var(--contrast);
-		text-decoration: none;
-	}
-	.post-navigation {
-		margin-top: 16px;
-		font-size: 0.9375rem;
-	}
-	.post-navigation .nav-previous,
-	.post-navigation .nav-next {
-		padding: 6px 0;
-	}
-	.post-navigation a {
-		color: var(--contrast);
-		text-decoration: none;
-	}
-	.post-navigation a:hover {
-		color: var(--accent);
-	}
-	/* The meta icons are hidden above, so the direction is spelled out. */
-	.post-navigation .nav-previous a::before,
-	.post-navigation .nav-next a::before {
-		display: block;
-		margin-bottom: 2px;
-		font-size: 0.8125rem;
-		color: var(--contrast-2);
-	}
-	.post-navigation .nav-previous a::before {
-		content: "이전 글";
-	}
-	.post-navigation .nav-next a::before {
-		content: "다음 글";
-	}
-	.paging-navigation {
-		background: transparent;
-		padding: 0;
-	}
-	.site-info {
-		background: transparent;
-		border-top: 1px solid var(--blog-line);
-		font-size: 0.8125rem;
-		color: var(--contrast-2);
-	}
+});
 
-	@media (max-width: 768px) {
-		.inside-header {
-			flex-wrap: wrap;
-			padding: 20px;
-		}
-		.inside-header .search-form {
-			margin-left: 0;
-			width: 100%;
-		}
-		.separate-containers .inside-article {
-			padding: 28px 20px;
-		}
-		.separate-containers.single .inside-article {
-			padding-top: 32px;
-		}
-		.main-title {
-			font-size: 1.375rem;
-		}
-		.entry-title {
-			font-size: 1.25rem;
-		}
-		.single .entry-title,
-		.page .entry-title,
-		h1 {
-			font-size: 1.625rem;
-			line-height: 1.35;
-		}
-		.single .entry-content {
-			margin-top: 24px;
-		}
-		.entry-content h2 {
-			font-size: 1.3125rem;
-			margin-top: 1.9em;
-		}
-		.entry-content h3 {
-			font-size: 1.125rem;
-		}
+// Thin listings stay out of the index; their links are still followed.
+add_filter('wp_robots', function ($robots) {
+	if (is_tag() || is_search() || is_404()) {
+		$robots['noindex'] = true;
+		$robots['follow'] = true;
 	}
-	</style>
-	<?php
-}, 99);
+	return $robots;
+});
+
+// A post that becomes or stays published (the writer publishes and refreshes through REST) is
+// announced to IndexNow at once instead of waiting for the next crawl. A failed ping only delays
+// discovery, so it is logged and the save goes on.
+add_action('transition_post_status', function ($new_status, $old_status, $post) {
+	if ($new_status !== 'publish' || !$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
+		return;
+	}
+	$response = wp_remote_post('https://api.indexnow.org/indexnow', [
+		'timeout' => 5,
+		'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
+		'body' => wp_json_encode([
+			'host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
+			'key' => BLOG_INDEXNOW_KEY,
+			'keyLocation' => home_url('/' . BLOG_INDEXNOW_KEY . '.txt'),
+			'urlList' => [(string) get_permalink($post)],
+		]),
+	]);
+	$code = is_wp_error($response) ? $response->get_error_message() : wp_remote_retrieve_response_code($response);
+	if (!in_array($code, [200, 202], true)) {
+		error_log(sprintf('blog: IndexNow ping for post %d failed: %s', $post->ID, (string) $code));
+	}
+}, 10, 3);
