@@ -20,6 +20,7 @@ export const Jobs = z.object({
         name: JobName,
         creationTimestamp: z.iso.datetime(),
         ownerReferences: z.array(z.object({ kind: z.string(), name: z.string() })).default([]),
+        annotations: z.record(z.string(), z.string()).default({}),
       }),
       status: z.object({
         completionTime: z.iso.datetime().optional(),
@@ -62,7 +63,10 @@ export function terminalJobs(input: unknown): readonly TerminalJob[] {
     const condition = job.status.conditions.find(
       (c) => c.status === "True" && (c.type === "Complete" || c.type === "Failed"),
     );
-    if (!kind.success || !condition) return [];
+    // Operator runs (kubectl create job --from=cronjob/...) keep the CronJob owner but are marked
+    // manual; their failures are experiments, not the schedule failing.
+    const manual = job.metadata.annotations["cronjob.kubernetes.io/instantiate"] === "manual";
+    if (!kind.success || !condition || manual) return [];
     return [
       {
         name: job.metadata.name,
@@ -84,7 +88,13 @@ export function readRun(job: TerminalJob, logs: string): Job {
   if (job.kind === "backup") {
     return { ...job, codes: job.succeeded ? [] : [job.reason], rejected: [] };
   }
-  const line = logs.trim().split("\n").at(-1) ?? "";
+  // The worker's JSON line is followed by the package runner's own "exited with code" line on
+  // failure, so the outcome is the last line that is a JSON object.
+  const line =
+    logs
+      .trim()
+      .split("\n")
+      .findLast((l) => l.trimStart().startsWith("{")) ?? "";
   let raw: unknown;
   try {
     raw = JSON.parse(line);

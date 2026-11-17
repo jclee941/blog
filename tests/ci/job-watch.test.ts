@@ -92,6 +92,27 @@ test("only terminal Jobs owned by the two CronJobs are monitored", () => {
   ]);
 });
 
+test("the worker's JSON outcome is read past the package runner's trailing exit line", () => {
+  const job = readRun(
+    failed,
+    '{"status":"failed","code":"stale-source"}\nerror: script "job:daily" exited with code 1',
+  );
+  expect(job.codes).toEqual(["stale-source"]);
+});
+
+test("operator-created runs of a CronJob are not monitored", () => {
+  const manual = {
+    metadata: {
+      name: "daily-debug",
+      creationTimestamp: failed.at,
+      ownerReferences: [{ kind: "CronJob", name: "daily" }],
+      annotations: { "cronjob.kubernetes.io/instantiate": "manual" },
+    },
+    status: { conditions: [{ type: "Failed", status: "True", lastTransitionTime: failed.at }] },
+  };
+  expect(terminalJobs({ items: [manual] })).toEqual([]);
+});
+
 describe("issue lifecycle", () => {
   test("one fingerprint produces one issue even when the same failure is read twice", () => {
     const result = plans({ jobs: [failure, failure], issues: [], now });
