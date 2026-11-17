@@ -139,6 +139,14 @@ add_action('generate_after_entry_header', function () {
 	}
 });
 
+// The review pages are hand-written HTML (page-*.html, kept wrapped by the formatter). wpautop would
+// turn every wrapped line into a <br>, so it is skipped for the pages wp-setup.sh manages.
+add_action('wp', function () {
+	if (is_page() && get_post_meta((int) get_queried_object_id(), '_blog_managed', true) === '1') {
+		remove_filter('the_content', 'wpautop');
+	}
+});
+
 // --- End of a post -------------------------------------------------------------------------------
 
 // Share bar: the device share sheet where the browser has one (KakaoTalk and other apps on phones),
