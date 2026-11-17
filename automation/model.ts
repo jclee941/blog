@@ -49,7 +49,9 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v3" } as const;
+// ArticleSchema's limit for one evidence quote.
+const MAX_QUOTE_CHARS = 2000;
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v4" } as const;
 
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
@@ -169,24 +171,35 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     .looseObject({
       article: z.looseObject({
         sources: z.array(z.looseObject({ sourceId: z.string() })).optional(),
+        evidence: z.array(z.looseObject({ sourceId: z.string(), quote: z.string() })).optional(),
       }),
     })
     .parse(JSON.parse(content));
   const used = new Set(echoed.article.sources?.map((s) => s.sourceId));
   const kept = template.sources.filter((s) => used.has(s.sourceId));
   const sources = kept.length > 0 ? kept : template.sources;
-  const cited = new Set(sources.map((s) => s.sourceId));
-  const output = OutputSchema.parse({ ...echoed, article: { ...echoed.article, sources } });
-  // The same models also restyle quotes (curly quotes, links), and core refuses a quote that is
-  // not verbatim. Quotes still found in their snapshot are kept; a source left without one gets
-  // the template's quote, which is the snapshot's own opening text.
-  const contents = new Map(input.sources.map((s) => [s.id, s.content]));
-  const evidence = output.article.evidence
-    .map((e) => ({ ...e, quote: e.quote.replace(/\[([^\]]+)\]\(\1\)/g, "$1") }))
-    .filter((e) => cited.has(e.sourceId) && contents.get(e.sourceId)?.includes(e.quote));
+  const cited = new Set<string>(sources.map((s) => s.sourceId));
+  // The same models also restyle quotes (curly quotes, links) or paste a whole article as one
+  // "quote", and core refuses a quote that is not a verbatim excerpt. Quotes still found in their
+  // snapshot (and short enough to be excerpts) are kept; a source left without one gets the
+  // template's quote, which is the snapshot's own opening text.
+  const contents = new Map<string, string>(input.sources.map((s) => [s.id, s.content]));
+  const evidence = (echoed.article.evidence ?? [])
+    .map((e) => ({ sourceId: e.sourceId, quote: e.quote.replace(/\[([^\]]+)\]\(\1\)/g, "$1") }))
+    .filter(
+      (e) =>
+        cited.has(e.sourceId) &&
+        e.quote.trim().length > 0 &&
+        e.quote.length <= MAX_QUOTE_CHARS &&
+        contents.get(e.sourceId)?.includes(e.quote),
+    );
   for (const fallback of template.evidence.filter((e) => cited.has(e.sourceId))) {
     if (!evidence.some((e) => e.sourceId === fallback.sourceId)) evidence.push(fallback);
   }
+  const output = OutputSchema.parse({
+    ...echoed,
+    article: { ...echoed.article, sources, evidence },
+  });
   if (input.trend) TopicCategorySchema.parse(output.article.category);
   if (
     output.article.id !== template.id ||
@@ -202,7 +215,6 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     throw new WorkerError("model-invalid-slug");
   return ArticleSchema.parse({
     ...output.article,
-    evidence,
     updatedAt: timestamp,
     generation: template.generation,
   });

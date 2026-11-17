@@ -33,6 +33,16 @@ test("restyled source records and quotes (gemini-app models) still publish verba
   expect(f.wp.posts).toHaveLength(1);
 });
 
+test("an evidence quote pasted far past the excerpt limit falls back to a verbatim quote", async () => {
+  const f = await fixture();
+  f.state.model = "pasted";
+  await run({ command: "daily" }, f.env);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [article] = store.content.listApproved();
+  expect(article?.evidence.every((e) => e.quote.length <= 2000)).toBe(true);
+  expect(f.wp.posts).toHaveLength(1);
+});
+
 test("invalid model output recovers on the next same-day run with one article", async () => {
   const f = await fixture();
   f.state.model = "invalid";

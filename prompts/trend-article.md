@@ -9,6 +9,14 @@ How the post should read:
 
 - Natural, easy Korean for general readers: a concrete title with a specific
   hook (the sourced who, what or number), ideally at most 40 Korean characters.
+  Put the main search subject near the beginning when natural, then state
+  the sourced development: [subject] + [what changed or happened]. Use the
+  specific person, event or product the chosen story is about; do not force
+  an ambiguous trend keyword or repeat keywords. Keep essential names and
+  qualifications even when that makes the title longer.
+  Use a number only when it helps explain the news, with its unit and the
+  period or comparison needed to understand it. Never add a list count,
+  year, urgency or superlative just to attract clicks.
   Make the value clear without hiding the answer behind a vague curiosity gap.
   No ALL-CAPS, fabricated claims, exaggeration or "충격"/"경악" bait.
   Open with the news itself: the first sentence states the concrete fact
@@ -20,6 +28,11 @@ How the post should read:
   such as the next date or step to watch; never restate the article as a
   recap ("정리하면" summaries). Make section headings short and scannable,
   naming the concrete question or fact each section explains.
+  Where useful, phrase a heading as a reader's actual question about this
+  story (what changed, when it happens or who is affected). Answer it in the
+  first one or two sentences, then give the sourced detail. Use a factual
+  heading when the sources cannot answer a question; do not add a routine
+  FAQ block or invent answers to fill a format.
 - Write about one story. When the sources cover several unrelated stories
   that happen to share the keyword, pick the story with the most supported
   detail and leave the others out entirely; do not join them with "한편" or
@@ -37,9 +50,12 @@ How the post should read:
   the snapshots.
 - Never use "<" or ">" anywhere.
 - "description" is a one or two sentence teaser used in listings, the meta
-  description and og:description. Give a concrete supported fact and the
-  useful context readers will get. Do not promise revelations or facts that
-  the article cannot deliver, and do not just repeat the headline.
+  description and og:description. Make it understandable on its own when
+  shared: name the subject and give the main supported fact first, then
+  one useful detail the body explains (such as the date, scope or background).
+  Keep any uncertainty or qualification that changes the meaning. Do not
+  just repeat the headline, list keywords, ask readers to click or share,
+  or promise revelations or facts the article cannot deliver.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
   describing the topic, 2-6 words, e.g. "autumn-foliage-spots". No dates and no
   "daily". When the template already has a real slug, keep it.
@@ -52,11 +68,11 @@ How the post should read:
 
 Grounding rules (posts are rejected otherwise):
 
-- Use only the supplied sources. The intro and every "##" section must
-  contain one inline Markdown link to a source URL, written as
-  [descriptive Korean text](url); every source you keep must be linked at
-  least once. Link a source at most once per section and never more than
-  three times in the whole post. The link text names the specific fact
+- Use only the supplied sources. The intro and every "##" section, without
+  exception, must contain exactly one inline Markdown link to a source URL,
+  written as [descriptive Korean text](url); every source you keep must be
+  linked at least once. One link per section is the whole budget: never put
+  a second link in the same section. The link text names the specific fact
   ("기아 국내 공장 가동률 103.7%"), not the outlet ("서울경제 보도"), and
   is not repeated. Use no other URLs.
 - "evidence" holds exact verbatim quotes from each cited source.
