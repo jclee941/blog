@@ -33,7 +33,7 @@ const MODEL_CONFIGURATION_FAILURES: ReadonlySet<string> = new Set([
   "http-415",
 ]);
 
-export class CandidateFailures extends WorkerError {
+class CandidateFailures extends WorkerError {
   constructor(
     readonly rejected: readonly Rejection[],
     allTransient: boolean,

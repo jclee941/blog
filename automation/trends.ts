@@ -80,8 +80,8 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 }
 
 /**
- * Try Trends once, then at most six Google News clusters. Yield sourced, safe candidates so
- * article rejections share the same budgets instead of restarting discovery.
+ * Try Trends once, then at most six Google News clusters. Yield safety-approved candidates with
+ * lazy source collection so article rejections share budgets instead of restarting discovery.
  */
 export async function* chooseTopics(context: TrendContext, id: ArticleId) {
   const { store, env, signal } = context;
@@ -171,7 +171,7 @@ export function rememberTrend(context: TrendContext, pick: TrendPick, id: Articl
   record(context, pickKey(id), JSON.stringify(pick));
 }
 
-/** A trend without fresh sources or enough article text is not tried again for this article. */
+/** A permanently rejected candidate is not tried again for this article. */
 export function rejectTrend(context: TrendContext, keyword: string, id: ArticleId): void {
   record(context, rejectedKey(id, keyword), "unusable-article");
 }

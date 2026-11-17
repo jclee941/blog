@@ -4,8 +4,8 @@ import type { Lease } from "./schema";
 import { StorageError } from "./errors";
 import type { State } from "./state";
 
-export const JobKindSchema = z.enum(["daily", "publish", "reports", "backup", "recover"]);
-export const JobSchema = z
+const JobKindSchema = z.enum(["daily", "publish", "reports", "backup", "recover"]);
+const JobSchema = z
   .object({
     key: z.string(),
     kind: JobKindSchema,

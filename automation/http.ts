@@ -11,7 +11,7 @@ export class WorkerError extends Error {
     this.name = "WorkerError";
   }
 }
-export type RequestPolicy = {
+type RequestPolicy = {
   readonly timeout: number;
   readonly maxBytes: number;
   readonly signal: AbortSignal;

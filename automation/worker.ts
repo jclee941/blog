@@ -37,8 +37,8 @@ const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "unsupported-evidence",
   "section-without-evidence-link",
 ]);
-export type Command = z.infer<typeof CommandSchema>;
-export type RunInput = {
+type Command = z.infer<typeof CommandSchema>;
+type RunInput = {
   readonly command: Command;
   readonly articleId?: string;
   readonly key?: string;
