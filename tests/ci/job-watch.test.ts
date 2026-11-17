@@ -195,3 +195,18 @@ test("old failures are not newly reported or reopened", () => {
     [],
   );
 });
+
+test("a retained backup recurrence outside the reporting window still prevents premature recovery", () => {
+  const snapshot = {
+    ...issue(),
+    body: '<!-- fingerprint: backup:job-failed -->\n<!-- occurrence: {"job":"backup-first","at":"2026-11-16T10:15:00Z"} -->\nOccurrences: 1',
+  };
+  const recurrence: Job = {
+    ...failure,
+    name: "backup-next",
+    kind: "backup",
+    codes: ["job-failed"],
+    at: "2026-11-17T08:15:00Z",
+  };
+  expect(plans({ jobs: [recurrence], issues: [snapshot], now })).toEqual([]);
+});

@@ -90,7 +90,12 @@ export function plans(
     const comments = fresh
       .filter(({ job }) => job.name !== initial.job)
       .map(({ job, code }) => `${marker({ job: job.name, at: job.at })}\n${detail(job, code)}`);
-    const last = Date.parse(latest.at);
+    const last = Math.max(
+      Date.parse(latest.at),
+      ...input.jobs
+        .filter((job) => job.codes.some((code) => fingerprint(job, code) === fp))
+        .map((job) => Date.parse(job.at)),
+    );
     const healthy = input.jobs.filter(
       (j) =>
         j.kind === "daily" &&
