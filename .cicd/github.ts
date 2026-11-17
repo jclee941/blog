@@ -1,6 +1,11 @@
 import ky from "ky";
 import { z } from "zod";
 
+export const GithubEnvironment = z.object({
+  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+});
+
 export function github(repository: string, token: string) {
   const endpoint = (path: string) => `https://api.github.com/repos/${repository}/${path}`;
   const api = ky.create({
