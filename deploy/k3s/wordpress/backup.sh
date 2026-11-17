@@ -21,6 +21,17 @@ mkdir "$partial"
 printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword="%s"\n' "$DB_HOST" "$DB_PORT" "$DB_USER" \
 	"$(cat "$DB_PASSWORD_FILE")" >/tmp/client.cnf
 
+# kube-router adds a new pod's IP to the NetworkPolicy sets only after the container has started;
+# until then every connection to MariaDB fails (error 2002). Wait, bounded, for the server to answer.
+for attempt in $(seq 1 60); do
+	mariadb-admin --defaults-extra-file=/tmp/client.cnf --connect-timeout=3 ping >/dev/null 2>&1 && break
+	if [ "$attempt" = 60 ]; then
+		echo "backup: MariaDB at $DB_HOST:$DB_PORT unreachable after 60 attempts" >&2
+		exit 1
+	fi
+	sleep 1
+done
+
 mariadb-dump --defaults-extra-file=/tmp/client.cnf --single-transaction --quick --routines \
 	--triggers --events --databases "$DB_NAME" | gzip -6 >"$partial/db.sql.gz"
 rm -f /tmp/client.cnf
