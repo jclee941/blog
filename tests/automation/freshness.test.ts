@@ -60,6 +60,9 @@ test.each([
     `<meta name="pubdate" content="invalid"><script type="application/ld+json">{"datePublished":"${FRESH}"}</script>`,
     NORMALIZED,
   ],
+  ['<meta property="article:published_time" content="2026-11-16T10:00:00">', NORMALIZED],
+  ['<meta name="pubdate" content="2026-11-16 10:00">', NORMALIZED],
+  ['<meta property="article:published_time" content="2026-11-17T23:00:00+09:00">', null],
   ["", null],
   ['<meta property="article:published_time" content="invalid">', null],
 ] as const)(
