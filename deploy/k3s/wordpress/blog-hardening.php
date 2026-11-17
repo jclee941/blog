@@ -119,7 +119,8 @@ add_action('wp_head', function () {
 		'og:title' => $title,
 		'og:url' => $url,
 		'og:description' => $description,
-		'og:image' => $image,
+		// Pages and posts without a featured image still preview with the site icon (blog-magazine.php).
+		'og:image' => $image !== '' ? $image : home_url('/apple-touch-icon.png'),
 		'article:published_time' => $published,
 		'article:modified_time' => $modified,
 	];
@@ -207,6 +208,10 @@ add_filter('wp_robots', function ($robots) {
 // discovery, so it is logged and the save goes on.
 add_action('transition_post_status', function ($new_status, $old_status, $post) {
 	if ($new_status !== 'publish' || !$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
+		return;
+	}
+	// Only the public host owns the key; a local or staging copy must not announce its URLs.
+	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
 		return;
 	}
 	$response = wp_remote_post('https://api.indexnow.org/indexnow', [
