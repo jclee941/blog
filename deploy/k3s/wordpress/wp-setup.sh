@@ -24,7 +24,10 @@ secret=blog-wp-publisher
 publisher=publisher
 app_name=blog-automation
 setup_version=2
-tagline="오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다"
+site_name="오늘의 온도"
+tagline="지금 가장 뜨거운 이야기를 차분하게 정리합니다"
+old_site_name="오늘의 키워드"
+old_tagline="오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다"
 
 log() { printf 'wp-setup: %s\n' "$*"; }
 
@@ -56,7 +59,7 @@ else
 	# --prompt reads the values from stdin in synopsis order: admin_user, admin_password, admin_email.
 	printf '%s\n%s\n%s\n' "$(cat "$admin/WP_ADMIN_USER")" "$(cat "$admin/WP_ADMIN_PASSWORD")" \
 		"$(cat "$admin/WP_ADMIN_EMAIL")" |
-		wp core install --url="$site_url" --title="오늘의 키워드" --locale=ko_KR --skip-email \
+		wp core install --url="$site_url" --title="$site_name" --locale=ko_KR --skip-email \
 			--prompt=admin_user,admin_password,admin_email >/dev/null
 	# Remove the generated sample post and page so the new blog starts empty.
 	for id in 1 2; do
@@ -107,11 +110,14 @@ fi
 
 current_tagline=$(wp option get blogdescription 2>/dev/null || true)
 case "$current_tagline" in
-"" | "Just another WordPress site" | "또 다른 워드프레스 사이트")
+"" | "Just another WordPress site" | "또 다른 워드프레스 사이트" | "$old_tagline")
 	wp option update blogdescription "$tagline"
 	log "updated blogdescription"
 	;;
 esac
+
+# The site was renamed from "오늘의 키워드"; only the old name is replaced, so a title set in wp-admin stays.
+[ "$(wp option get blogname)" != "$old_site_name" ] || wp option update blogname "$site_name" >/dev/null
 
 # WordPress's English default date format ("November 17, 2026") reads wrong in Korean; only that
 # default is replaced, so a format chosen in wp-admin stays.
