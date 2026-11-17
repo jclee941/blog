@@ -124,6 +124,8 @@ function bm_cover(WP_Post $post, bool $linked): string {
 // List cards: the cover leads the article. GeneratePress's own thumbnail output is replaced.
 add_action('wp', function () {
 	remove_action('generate_after_entry_header', 'generate_post_image');
+	// A post shows its featured image once, as bm_cover() below the headline, not also above it.
+	remove_action('generate_before_content', 'generate_featured_page_header_inside_single', 10);
 });
 add_action('generate_before_content', function () {
 	$post = get_post();
@@ -136,6 +138,35 @@ add_action('generate_after_entry_header', function () {
 	$post = get_post();
 	if ($post instanceof WP_Post && is_singular('post')) {
 		echo bm_cover($post, false); // phpcs:ignore -- escaped in bm_cover()
+	}
+});
+
+// --- Reading -------------------------------------------------------------------------------------
+
+// Reading time under the headline: Korean text is read at roughly 500 characters a minute; the
+// source list at the end does not count.
+add_action('generate_after_entry_title', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	$text = wp_strip_all_tags(explode('<h2>참고 자료</h2>', (string) get_post_field('post_content'))[0]);
+	$characters = mb_strlen((string) preg_replace('/\s+/u', '', $text), 'UTF-8');
+	printf('<p class="bm-readtime">읽는 시간 약 %d분</p>', max(1, (int) ceil($characters / 500)));
+});
+
+// The source list gets its own classes so the stylesheet can mute it.
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query()) {
+		return $content;
+	}
+	return str_replace("<h2>참고 자료</h2>\n<ul>", "<h2 class=\"bm-sources__title\">참고 자료</h2>\n<ul class=\"bm-sources\">", $content);
+});
+
+// Reading progress: a bar driven by the page scroll in CSS alone (browsers without scroll-driven
+// animations do not show it).
+add_action('wp_footer', function () {
+	if (is_singular('post')) {
+		echo '<div class="bm-progress" aria-hidden="true"></div>';
 	}
 });
 
