@@ -53,7 +53,7 @@ type Chat = {
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
 // ArticleSchema's limit for one evidence quote.
 const MAX_QUOTE_CHARS = 2000;
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v4" } as const;
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v5" } as const;
 
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
@@ -168,6 +168,11 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   // The length target travels in the request so both prompts apply it.
   const user = {
     template,
+    today: `${new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Seoul",
+      dateStyle: "short",
+      timeStyle: "short",
+    }).format(new Date(timestamp))} KST`,
     ...(input.trend && {
       trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
     }),

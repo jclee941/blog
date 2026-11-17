@@ -19,6 +19,7 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
     signal,
   });
   let content: string;
+  let publishedAt: string | null = null;
   switch (source.format) {
     case "text":
       content = body;
@@ -27,6 +28,34 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
       content = await textOf(body, "main, article", "");
       break;
     case "news": {
+      const dates: string[] = [];
+      const jsonLd: string[] = [];
+      await new HTMLRewriter()
+        .on(
+          'meta[property="article:published_time"], meta[name="pubdate"], meta[itemprop="datePublished"]',
+          {
+            element(element) {
+              const date = element.getAttribute("content");
+              if (date) dates.push(date);
+            },
+          },
+        )
+        .on('script[type="application/ld+json"]', {
+          text(chunk) {
+            jsonLd.push(chunk.text);
+          },
+        })
+        .transform(new Response(body))
+        .text();
+      for (const match of jsonLd.join("").matchAll(/"datePublished"\s*:\s*"([^"]+)"/g)) {
+        if (match[1]) dates.push(match[1]);
+      }
+      for (const value of dates) {
+        const date = new Date(value);
+        if (!Number.isFinite(date.getTime())) continue;
+        publishedAt = date.toISOString();
+        break;
+      }
       // Article paragraphs when the page marks them up, else every paragraph on the page.
       const scoped = await textOf(body, "article p, main p", " ");
       content = scoped.length >= MIN_NEWS_TEXT ? scoped : await textOf(body, "p", " ");
@@ -40,7 +69,7 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
     url: source.url,
     title: source.title,
     fetchedAt: new Date().toISOString(),
-    publishedAt: null,
+    publishedAt,
     content,
   });
 }

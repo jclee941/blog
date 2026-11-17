@@ -13,6 +13,7 @@ export async function fixture() {
     model: "valid",
     source: "valid",
     generationCount: 0,
+    today: "",
     imageCount: 0,
     image: "valid",
     imageBase64:
@@ -113,12 +114,14 @@ export async function fixture() {
         const request = z
           .object({
             template: ArticleSchema,
+            today: z.string().optional(),
             trend: z.object({ keyword: z.string() }).optional(),
             expandFrom: z.string().optional(),
             repairFrom: ArticleSchema.optional(),
           })
           .parse(JSON.parse(content));
         const template = request.template;
+        state.today = request.today ?? "";
         const expanding = request.expandFrom !== undefined;
         if (expanding) state.expansions++;
         const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");

@@ -160,7 +160,13 @@ async function fetchNews(trend: Trend, env: Settings, signal: AbortSignal) {
   for (const news of urls.slice(0, MAX_NEWS_PER_TREND)) {
     signal.throwIfAborted();
     try {
-      sources.push(await fetchSource({ ...news, format: "news" }, env, signal));
+      const source = await fetchSource({ ...news, format: "news" }, env, signal);
+      if (
+        source.publishedAt !== null &&
+        Date.now() - Date.parse(source.publishedAt) > env.NEWS_MAX_AGE_HOURS * 3600000
+      )
+        continue;
+      sources.push(source);
     } catch (error) {
       if (error instanceof WorkerError || error instanceof z.ZodError) continue;
       throw error;

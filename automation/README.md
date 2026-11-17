@@ -14,18 +14,19 @@ bun test --timeout 30000 ./tests/automation
 
 ## Configuration
 
-| Variable                                                                                            | Default / use                                                          |
-| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles          |
-| `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                  |
-| `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                  |
-| `LLM_MODEL`                                                                                         | `gemini-app-4-argon`                                                   |
-| `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                            |
-| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`         |
-| `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                              |
-| `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                      |
-| `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                              |
-| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts |
+| Variable                                                                                            | Default / use                                                                               |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles                               |
+| `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                                       |
+| `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                       |
+| `LLM_MODEL`                                                                                         | `gemini-app-4-argon`                                                                        |
+| `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                                                 |
+| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`                              |
+| `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                                                   |
+| `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                                           |
+| `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                                                   |
+| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                      |
+| `NEWS_MAX_AGE_HOURS`                                                                                | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
 source or model call when the WordPress credentials are absent.
@@ -38,6 +39,13 @@ unsafe link schemes, no configured secrets. It also rejects reader-visible
 internal details (article/source ids, hashes, model or prompt names). The
 Markdown is rendered to HTML with raw HTML disabled, and a short `참고 자료`
 list of the cited sources is appended.
+
+News publication dates are read from `article:published_time`, `pubdate`,
+`datePublished` meta tags or JSON-LD and stored as UTC timestamps. Missing or
+unparsable dates stay `null`. A trend needs at least two fetchable pages that
+are no older than `NEWS_MAX_AGE_HOURS` or have no known publication date.
+Generation receives the current Asia/Seoul date and time and each source's
+publication date so past events are described in the appropriate tense.
 
 The post is created with `status: publish`, the model's ASCII slug, the
 description as excerpt, the category matched by slug or Korean name
