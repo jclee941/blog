@@ -164,7 +164,11 @@ test("without two fetchable news pages the job succeeds with a replayable no-op"
   f.state.news["a2"] = 500;
   f.state.news["b1"] = 429;
   const result = await run({ command: "daily" }, f.env);
-  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
   expect(await run({ command: "daily" }, f.env)).toBe(result);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect({
@@ -186,7 +190,11 @@ test("hourly runs skip covered topics and succeed without a post when eligible t
   setSystemTime(new Date("2026-11-17T07:10:00Z"));
   const result = await run({ command: "daily" }, env);
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
   expect(store.jobs.get("daily:2026-11-17T07")).toMatchObject({
     status: "succeeded",
     result,
@@ -204,7 +212,11 @@ test("a new trend that reuses already published source revisions is skipped clea
   f.state.feed = f.state.feed.replaceAll("가을 단풍 명소", "가을 여행 안내");
   f.state.news["b1"] = 404;
   const result = await run({ command: "daily", key: "shared-news", forceNew: true }, f.env);
-  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [{ keyword: "가을 여행 안내", code: "no-new-source-revisions" }],
+  });
   expect({ posts: f.wp.posts.length, generations: f.state.generationCount }).toEqual({
     posts: 1,
     generations: 1,
