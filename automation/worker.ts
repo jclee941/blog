@@ -12,6 +12,7 @@ import { WorkerError } from "./http";
 export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
+const PERIOD_LENGTH = { day: 10, hour: 13 } as const;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
   "invalid-external-data",
@@ -31,18 +32,18 @@ export type RunInput = {
   readonly command: Command;
   readonly articleId?: string;
   readonly key?: string;
-  /** daily only, with an operator key: write a new post even when today's limit is already used. */
+  /** daily only, with an operator key: write a new post even when this period's limit is used. */
   readonly forceNew?: boolean;
   /** migrate-existing only: WordPress slug for an article whose stored slug is not reader-friendly. */
   readonly slug?: string;
 };
 export async function run(input: RunInput, env: Settings): Promise<string> {
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  const day = new Date().toISOString().slice(0, 10);
+  const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
   const key =
     input.key ??
     (input.command === "daily"
-      ? `daily:${day}`
+      ? `daily:${period}`
       : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
   const lease = store.acquire(key);
   const cancellation = new AbortController();
@@ -79,7 +80,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       case "refresh":
       case "publish": {
         const id = ArticleIdSchema.parse(
-          input.command === "daily" ? dailyId(day, input.key) : input.articleId,
+          input.command === "daily" ? dailyId(period, input.key) : input.articleId,
         );
         // A trend article keeps the news sources chosen for it, on retry and on refresh.
         let trend = trendPick(store, id);
@@ -99,14 +100,14 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           if (!previous && env.MAX_NEW_ARTICLES === 0) {
             throw new WorkerError("new-articles-disabled");
           }
-          // The scheduled key already allows one run a day; an operator key must not add a
+          // The scheduled key already allows one run per period; an operator key must not add a
           // second post unless the operator says so.
           if (
             !previous &&
             input.command === "daily" &&
             input.key !== undefined &&
             !input.forceNew &&
-            publishedOn(store, day) >= env.MAX_NEW_ARTICLES
+            publishedInPeriod(store, period) >= env.MAX_NEW_ARTICLES
           ) {
             throw new WorkerError("daily-limit-reached");
           }
@@ -131,10 +132,14 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
             // A trend whose article stays too short is rejected; the next trend is tried.
             while (!article) {
               const chosen = await chooseTrend(context, id);
+              if (!chosen) break;
               try {
                 article = await write(chosen.sources, chosen.pick);
               } catch (error) {
-                if (!(error instanceof WorkerError && error.code === "article-too-short"))
+                if (
+                  !(error instanceof WorkerError) ||
+                  !["article-too-short", "no-new-source-revisions"].includes(error.code)
+                )
                   throw error;
                 rejectTrend(context, chosen.pick.keyword, id);
                 continue;
@@ -142,6 +147,10 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
               trend = chosen.pick;
               config = chosen.pick.config;
               rememberTrend(context, chosen.pick, id);
+            }
+            if (!article) {
+              result = JSON.stringify({ status: "skipped", code: "no-eligible-trend" });
+              break;
             }
           } else {
             article = await write(await collect(config, env, cancellation.signal), trend);
@@ -202,14 +211,15 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
   }
 }
 // An operator key asks for a deliberate new run, so it gets its own article instead of
-// resuming the day's scheduled article.
-function dailyId(day: string, operatorKey: string | undefined): string {
+// resuming the period's scheduled article. Hyphens keep hourly ids inside ArticleIdSchema.
+function dailyId(period: string, operatorKey: string | undefined): string {
+  const timestamp = period.replace("T", "-");
   return operatorKey === undefined
-    ? `daily-${day}`
-    : `daily-${day}-${digest(operatorKey).slice(0, 12)}`;
+    ? `daily-${timestamp}`
+    : `daily-${timestamp}-${digest(operatorKey).slice(0, 12)}`;
 }
-function publishedOn(store: BlogStore, day: string): number {
-  return store.content.listApproved().filter((a) => a.publishedAt.startsWith(day)).length;
+function publishedInPeriod(store: BlogStore, period: string): number {
+  return store.content.listApproved().filter((a) => a.publishedAt.startsWith(period)).length;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

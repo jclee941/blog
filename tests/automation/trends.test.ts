@@ -123,17 +123,56 @@ test("the next day's trends daily skips the trend already covered", async () => 
   ]);
 });
 
-test("without a trend that has two fetchable news pages nothing is generated or posted", async () => {
+test("without two fetchable news pages the job succeeds with a replayable no-op", async () => {
   const f = await trendsFixture();
   f.state.news["a2"] = 500;
   f.state.news["b1"] = 429;
-  await run({ command: "daily" }, f.env).catch(swallow);
+  const result = await run({ command: "daily" }, f.env);
+  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(await run({ command: "daily" }, f.env)).toBe(result);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect({
-    job: store.jobs.get(dailyKey())?.error,
+    job: store.jobs.get(dailyKey())?.status,
     generations: f.state.generationCount,
     posts: f.wp.posts.length,
-  }).toEqual({ job: "no-eligible-trend", generations: 0, posts: 0 });
+  }).toEqual({ job: "succeeded", generations: 0, posts: 0 });
+});
+
+test("hourly runs skip covered topics and succeed without a post when eligible trends run out", async () => {
+  const f = await trendsFixture();
+  const env = { ...f.env, PUBLISH_PERIOD: "hour" as const };
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date("2026-11-17T05:10:00Z"));
+  await run({ command: "daily" }, env);
+  setSystemTime(new Date("2026-11-17T06:10:00Z"));
+  f.state.slug = "pro-basketball-hourly";
+  await run({ command: "daily" }, env);
+  setSystemTime(new Date("2026-11-17T07:10:00Z"));
+  const result = await run({ command: "daily" }, env);
+  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
+  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(store.jobs.get("daily:2026-11-17T07")).toMatchObject({
+    status: "succeeded",
+    result,
+    error: null,
+  });
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([
+    [f.url("a1"), f.url("a2")],
+    [f.url("b1"), f.url("b2")],
+  ]);
+});
+
+test("a new trend that reuses already published source revisions is skipped cleanly", async () => {
+  const f = await trendsFixture();
+  await run({ command: "daily" }, f.env);
+  f.state.feed = f.state.feed.replaceAll("가을 단풍 명소", "가을 여행 안내");
+  f.state.news["b1"] = 404;
+  const result = await run({ command: "daily", key: "shared-news", forceNew: true }, f.env);
+  expect(JSON.parse(result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect({ posts: f.wp.posts.length, generations: f.state.generationCount }).toEqual({
+    posts: 1,
+    generations: 1,
+  });
 });
 
 test("an operator key with --force-new writes a new trend post after today's post exists", async () => {

@@ -419,6 +419,9 @@ describe("blog runtime", () => {
     ]);
     expect(only(cronPod("daily").containers, "daily").command).toEqual(["bun", "run", "job:daily"]);
     expect(named(cronJobs, "daily").spec.suspend).toBeUndefined();
+    expect(named(cronJobs, "daily").spec["schedule"]).toBe("10 * * * *");
+    expect(named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
+    expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
     // The migration is an operator one-off (kubectl create job --from), never scheduled.
     expect(named(cronJobs, "migrate-existing").spec.suspend).toBe(true);
     expect(only(cronPod("migrate-existing").containers, "migrate").command).toEqual([
