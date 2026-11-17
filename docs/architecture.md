@@ -56,22 +56,23 @@ A successful idempotent replay returns the original job result without creating 
 
 ## Environment contract (worker)
 
-| Variable               | Default / meaning                                                         |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`        | `/data`; local persistent storage root                                    |
-| `SOURCE_CONFIG_PATH`   | `/app/config/sources.json`; source allow-list                             |
-| `HTTP_TIMEOUT_MS`      | `15000`; bounded source and REST requests                                 |
-| `SOURCE_MAX_BYTES`     | `500000`; bounded source response body                                    |
-| `SOURCE_MAX_AGE_HOURS` | `168`; publication freshness policy                                       |
-| `MAX_NEW_ARTICLES`     | `1`; creation limit per configured period (`0` blocks creation)           |
-| `PUBLISH_PERIOD`       | `day` by default; `day` or `hour`; deployment sets `hour`                 |
-| `LLM_BASE_URL`         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                     |
-| `LLM_MODEL`            | `gemini-app-4-argon`                                                      |
-| `LLM_API_KEY`          | Required for generation; Secret `blog-llm`                                |
-| `LLM_TIMEOUT_MS`       | `120000`; bounded model request                                           |
-| `WP_BASE_URL`          | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect |
-| `WP_USER`              | WordPress user of the application password; Secret `blog-wp-publisher`    |
-| `WP_APP_PASSWORD`      | Application password; Secret `blog-wp-publisher` (written by wp-setup)    |
+| Variable               | Default / meaning                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`        | `/data`; local persistent storage root                                             |
+| `SOURCE_CONFIG_PATH`   | `/app/config/sources.json`; source allow-list                                      |
+| `HTTP_TIMEOUT_MS`      | `15000`; bounded source and REST requests                                          |
+| `SOURCE_MAX_BYTES`     | `500000`; bounded source response body                                             |
+| `SOURCE_MAX_AGE_HOURS` | `168`; publication freshness policy                                                |
+| `NEWS_MAX_AGE_HOURS`   | `72`; maximum known news age during trend selection; undated pages remain eligible |
+| `MAX_NEW_ARTICLES`     | `1`; creation limit per configured period (`0` blocks creation)                    |
+| `PUBLISH_PERIOD`       | `day` by default; `day` or `hour`; deployment sets `hour`                          |
+| `LLM_BASE_URL`         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                              |
+| `LLM_MODEL`            | `gemini-app-4-argon`                                                               |
+| `LLM_API_KEY`          | Required for generation; Secret `blog-llm`                                         |
+| `LLM_TIMEOUT_MS`       | `120000`; bounded model request                                                    |
+| `WP_BASE_URL`          | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect          |
+| `WP_USER`              | WordPress user of the application password; Secret `blog-wp-publisher`             |
+| `WP_APP_PASSWORD`      | Application password; Secret `blog-wp-publisher` (written by wp-setup)             |
 
 `automation/config.ts` parses these at the boundary and rejects invalid values; configuration
 objects containing secrets are never printed.
@@ -89,6 +90,16 @@ JSON envelopes with a Markdown `markdown` field.
 - `fetchedAt`: actual retrieval timestamp, ISO UTC.
 - `publishedAt`: primary source publication timestamp, ISO UTC or `null`.
 - `content`: retrieved source text, 1 to 500,000 characters.
+
+News collection extracts publication timestamps from `article:published_time`,
+`pubdate` or `datePublished` meta tags and JSON-LD, normalizing valid dates to UTC.
+Absent or unparsable dates remain `null`. Trend selection requires at least two
+news pages with publication times within `NEWS_MAX_AGE_HOURS` (default 72), or
+unknown dates. The later publication validation still applies
+`SOURCE_MAX_AGE_HOURS` to the stored publication time, falling back to fetch time
+only for undated sources. Model requests include the current Asia/Seoul date and
+time as `today`; `sourceData` includes each source's `publishedAt`. The trend prompt
+uses that clock to distinguish past events from upcoming ones.
 
 `saveSource()` creates `Source` with `contentHash = sha256(content)` and
 `id = sha256(url + "\n" + contentHash)`. Identical URL/content returns the original immutable

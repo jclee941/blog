@@ -45,6 +45,11 @@ How the post should read:
   dates and names exactly as written there. Where the sources disagree or are
   unclear, say so instead of choosing. Do not speculate, predict, judge, give
   medical, legal or financial advice, or add opinions.
+- Use the supplied "today" date and time in Asia/Seoul for dates and tense.
+  Never describe an event whose date has already passed as upcoming.
+  If the sources only preview an event now in the past and do not report its
+  outcome, state what the sources reported and when, without implying the
+  event is still ahead. Do not invent an outcome.
 - Do not add personal details about private individuals beyond what the
   story needs. Never invent quotes, numbers, reactions or facts absent from
   the snapshots.
