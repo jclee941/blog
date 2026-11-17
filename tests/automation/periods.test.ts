@@ -124,6 +124,10 @@ test("an empty trend feed exits the daily CLI successfully with a clear skipped 
       result: z.string(),
     })
     .parse(JSON.parse(output));
-  expect(JSON.parse(status.result)).toEqual({ status: "skipped", code: "no-eligible-trend" });
+  expect(JSON.parse(status.result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
   expect(f.wp.posts).toEqual([]);
 });

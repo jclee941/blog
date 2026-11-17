@@ -129,7 +129,9 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           };
           if (input.command === "daily" && !trend && env.TOPIC_MODE === "trends") {
             const context = { store, lease, env, signal: cancellation.signal };
-            // A trend whose article stays too short is rejected; the next trend is tried.
+            // A trend whose article stays short or unlinked is rejected; try the next trend.
+            // The rejections are reported, so a skipped hour says why it published nothing.
+            const rejected: { keyword: string; code: string }[] = [];
             while (!article) {
               const chosen = await chooseTrend(context, id);
               if (!chosen) break;
@@ -138,10 +140,15 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
               } catch (error) {
                 if (
                   !(error instanceof WorkerError) ||
-                  !["article-too-short", "no-new-source-revisions"].includes(error.code)
+                  ![
+                    "article-too-short",
+                    "section-without-evidence-link",
+                    "no-new-source-revisions",
+                  ].includes(error.code)
                 )
                   throw error;
                 rejectTrend(context, chosen.pick.keyword, id);
+                rejected.push({ keyword: chosen.pick.keyword, code: error.code });
                 continue;
               }
               trend = chosen.pick;
@@ -149,7 +156,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
               rememberTrend(context, chosen.pick, id);
             }
             if (!article) {
-              result = JSON.stringify({ status: "skipped", code: "no-eligible-trend" });
+              result = JSON.stringify({ status: "skipped", code: "no-eligible-trend", rejected });
               break;
             }
           } else {

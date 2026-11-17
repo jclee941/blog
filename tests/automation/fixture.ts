@@ -35,6 +35,9 @@ export async function fixture() {
     shortTrends: [] as string[],
     // Trailing sources the model leaves out as an unrelated story.
     dropSources: 0,
+    // Leave the intro and a section unlinked; selected trends also resist repair.
+    missingSectionLinks: false,
+    unlinkedTrends: [] as string[],
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const server = Bun.serve({
@@ -112,6 +115,7 @@ export async function fixture() {
             template: ArticleSchema,
             trend: z.object({ keyword: z.string() }).optional(),
             expandFrom: z.string().optional(),
+            repairFrom: ArticleSchema.optional(),
           })
           .parse(JSON.parse(content));
         const template = request.template;
@@ -120,7 +124,9 @@ export async function fixture() {
         const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");
         const repeats =
           expanding && !stayShort ? (state.expandedRepeats ?? state.repeats) : state.repeats;
-        const used = template.sources.slice(0, template.sources.length - state.dropSources);
+        const used = request.repairFrom
+          ? request.repairFrom.sources
+          : template.sources.slice(0, template.sources.length - state.dropSources);
         const links = used.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
         const article = {
           ...template,
@@ -130,7 +136,20 @@ export async function fixture() {
           description: "실제 출처를 바탕으로 예약 작업을 설명합니다.",
           tags: ["kubernetes", "크론"],
           markdown:
-            state.markdown ||
+            (state.missingSectionLinks &&
+            (!request.repairFrom || state.unlinkedTrends.includes(request.trend?.keyword ?? ""))
+              ? `예약 작업은 동시 실행을 제어해야 합니다.\n\n## 실행 정책\n${links}\n\n## 실행 배경\n예약 작업의 동시 실행을 제어해야 합니다.`
+              : request.repairFrom
+                ? request.repairFrom.markdown
+                    .replace(
+                      "예약 작업은 동시 실행을 제어해야 합니다.",
+                      `예약 작업은 동시 실행을 제어해야 합니다. ${links}`,
+                    )
+                    .replace(
+                      "예약 작업의 동시 실행을 제어해야 합니다.",
+                      `예약 작업의 동시 실행을 제어해야 합니다. ${links}`,
+                    )
+                : state.markdown) ||
             `## 실행 정책\n${state.revision} 예약 작업은 동시 실행을 제어해야 합니다. ${FILLER.repeat(repeats - 1)}${links}`,
           sources:
             state.model === "linkified"

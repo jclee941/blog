@@ -4,6 +4,7 @@ import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { bodyLength } from "./length";
+import { checkPublicContent, citationLinks, unlinkedSections } from "./validate";
 
 const CompletionSchema = z.object({
   choices: z
@@ -41,6 +42,7 @@ export type Generation = {
   readonly trend: TrendTopic | null;
   /** A draft body that was too short: ask for a fuller version from the same sources. */
   readonly expand?: string;
+  readonly repair?: Article;
 };
 type Chat = {
   readonly prompt: "article.md" | "trend-article.md" | "trend-safety.md";
@@ -105,13 +107,34 @@ export async function classify(
   );
 }
 
-/** One generation, then at most one expansion request; still short is a rejected topic. */
+/** At most one length expansion and one section-link repair; unusable output rejects the topic. */
 export async function generateLongEnough(input: Generation, env: Settings, signal: AbortSignal) {
   const first = await generate(input, env, signal);
-  if (bodyLength(first.markdown) >= env.MIN_ARTICLE_CHARS) return first;
-  const expanded = await generate({ ...input, expand: first.markdown }, env, signal);
-  if (bodyLength(expanded.markdown) >= env.MIN_ARTICLE_CHARS) return expanded;
-  throw new WorkerError("article-too-short");
+  const article =
+    bodyLength(first.markdown) >= env.MIN_ARTICLE_CHARS
+      ? first
+      : await generate({ ...input, expand: first.markdown }, env, signal);
+  if (bodyLength(article.markdown) < env.MIN_ARTICLE_CHARS)
+    throw new WorkerError("article-too-short");
+  checkPublicContent(article, env);
+  if (!unlinkedSections(article).length) return article;
+  const repaired = await generate(
+    {
+      ...input,
+      sources: input.sources.filter((s) => article.sources.some((kept) => kept.sourceId === s.id)),
+      repair: article,
+    },
+    env,
+    signal,
+  );
+  if (unlinkedSections(repaired).length) {
+    checkPublicContent(repaired, env);
+    citationLinks(repaired);
+    throw new WorkerError("section-without-evidence-link");
+  }
+  if (bodyLength(repaired.markdown) < env.MIN_ARTICLE_CHARS)
+    throw new WorkerError("article-too-short");
+  return repaired;
 }
 
 async function generate(input: Generation, env: Settings, signal: AbortSignal) {
@@ -157,6 +180,12 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       expandFrom: input.expand,
       instruction:
         "expandFrom is too short. Write a fuller article that meets minBodyChars using only the same sources. Add depth the sources support; never pad or invent facts.",
+    }),
+    ...(input.repair && {
+      repairFrom: input.repair,
+      unlinkedSections: unlinkedSections(input.repair),
+      instruction:
+        "Add exactly one inline Markdown link from repairFrom.sources to each listed unlinked section, attached to a claim that source supports. Change nothing else. Use only supported text, invent nothing, and add no new URLs. Return the same outline/article JSON format.",
     }),
   };
   const content = await chat(
