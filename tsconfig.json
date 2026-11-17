@@ -16,6 +16,12 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*", "automation/**/*.ts", "tests/**/*.ts", "oxlint-plugin.ts"],
+  "include": [
+    "src/**/*",
+    "automation/**/*.ts",
+    ".cicd/**/*.ts",
+    "tests/**/*.ts",
+    "oxlint-plugin.ts"
+  ],
   "exclude": ["node_modules", ".data"]
 }

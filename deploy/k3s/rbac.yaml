@@ -1,6 +1,6 @@
 # The domain workspace (infra/cloudflare) runs in blog-ci as ServiceAccount "runner" and writes exactly
-# one Secret here, the tunnel connector token. This is the only access that account has in this
-# namespace: no read of other Secrets, no list/watch, no workloads.
+# one Secret here, the tunnel connector token. Job monitoring separately grants read-only
+# Jobs, pods and pod logs below; no other Secret access is granted.
 # NOTE: this goes beyond "Secret/Lease access only in blog-infra"; it is required by the domain
 # lane's kubernetes_secret_v1.connector_token. Delete this file (and its entry in kustomization.yaml)
 # if the token is delivered another way.
@@ -63,3 +63,34 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: wp-setup
+---
+# job-watch.yml reads terminal jobs and their final daily-container result, never Secret data.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: job-watch
+  namespace: blog
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: job-watch
+  namespace: blog
+subjects:
+  - kind: ServiceAccount
+    name: runner
+    namespace: blog-ci
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: job-watch

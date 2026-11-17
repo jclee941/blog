@@ -13,7 +13,7 @@
 # for Pod Security because hostPath is required. Only repository workflows from jclee941/blog can reach it.
 #
 # The ServiceAccount token is mounted on purpose: infra/cloudflare authenticates to Kubernetes in-cluster
-# as blog-ci/runner. Its only grants are in blog-infra (Terraform state, locks) and one Secret in blog.
+# as blog-ci/runner. Grants: blog-infra state/locks, one blog Secret, and read-only blog Jobs/pod logs.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
