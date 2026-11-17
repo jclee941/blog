@@ -103,6 +103,31 @@ test("a trend whose article stays short after expansion is rejected and the next
   }).toEqual({ references: [[f.url("b1"), f.url("b2")]], generations: 4, expansions: 2 });
 });
 
+test("missing intro and section links are repaired before the trend post publishes", async () => {
+  const f = await trendsFixture();
+  f.state.missingSectionLinks = true;
+  f.state.dropSources = 1;
+  f.state.model = "linkified";
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([[f.url("a1")]]);
+  const body = f.wp.posts[0]?.content?.split("<h2>참고 자료</h2>")[0] ?? "";
+  expect([...body.matchAll(/href="([^"]+)"/g)].map((m) => m[1])).toEqual([
+    f.url("a1"),
+    f.url("a1"),
+    f.url("a1"),
+  ]);
+  expect(f.state.generationCount).toBe(2);
+});
+
+test("a trend still missing links after repair is rejected and the next trend publishes", async () => {
+  const f = await trendsFixture();
+  f.state.missingSectionLinks = true;
+  f.state.unlinkedTrends = ["가을 단풍 명소"];
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([[f.url("b1"), f.url("b2")]]);
+  expect(f.state.generationCount).toBe(4);
+});
+
 test("a retried trends daily reuses its chosen trend and posts once", async () => {
   const f = await trendsFixture();
   f.wp.loseNextCreateResponse = true;

@@ -6,6 +6,14 @@ import { request, WorkerError } from "./http";
 const INTERNAL_TERMS =
   /\b[a-f0-9]{32,}\b|문서 식별자|프롬프트|provenance|sha-?256|content ?hash|source ?id|evidence/i;
 
+/** Section headings missing a kept source URL, including the introductory prose chunk. */
+export function unlinkedSections(article: Article): readonly string[] {
+  return article.markdown.split(/^##? /m).flatMap((section, index) => {
+    if (!section.trim() || article.sources.some((s) => section.includes(s.url))) return [];
+    return [index === 0 ? "(도입)" : (section.split("\n")[0]?.trim() ?? "")];
+  });
+}
+
 /** Offline checks on everything that becomes public; also the gate for already-approved articles. */
 export function checkPublicContent(article: Article, env: Settings): void {
   const document = JSON.stringify(article);
@@ -36,25 +44,9 @@ export function checkPublicContent(article: Article, env: Settings): void {
   }
 }
 
-export async function validateArticle(
-  article: Article,
-  context: { readonly store: BlogStore; readonly config: SourceConfig; readonly env: Settings },
-  signal: AbortSignal,
-) {
-  checkPublicContent(article, context.env);
-  const formats = new Map(context.config.sources.map((s) => [s.url, s.format]));
+/** Check Markdown citations before probing their source URLs. */
+export function citationLinks(article: Article): ReadonlySet<string> {
   const cited = new Set(article.sources.map((s) => s.url));
-  for (const citation of article.sources) {
-    if (!formats.has(citation.url)) throw new WorkerError("unsupported-source");
-    const source = context.store.content.getSource(citation.sourceId);
-    if (!source) throw new WorkerError("missing-source");
-    const age = Date.now() - Date.parse(source.publishedAt ?? source.fetchedAt);
-    if (age < 0 || age > context.env.SOURCE_MAX_AGE_HOURS * 3600000) {
-      throw new WorkerError("stale-source");
-    }
-    if (!article.evidence.some((e) => e.sourceId === source.id && source.content.includes(e.quote)))
-      throw new WorkerError("unsupported-evidence");
-  }
   const links = new Set<string>();
   const rendered = Bun.markdown.render(article.markdown, {
     link(children, meta) {
@@ -67,7 +59,28 @@ export async function validateArticle(
     },
   });
   if (!rendered || links.size !== cited.size) throw new WorkerError("missing-citation-link");
-  for (const url of links) {
+  return links;
+}
+
+export async function validateArticle(
+  article: Article,
+  context: { readonly store: BlogStore; readonly config: SourceConfig; readonly env: Settings },
+  signal: AbortSignal,
+) {
+  checkPublicContent(article, context.env);
+  const formats = new Map(context.config.sources.map((s) => [s.url, s.format]));
+  for (const citation of article.sources) {
+    if (!formats.has(citation.url)) throw new WorkerError("unsupported-source");
+    const source = context.store.content.getSource(citation.sourceId);
+    if (!source) throw new WorkerError("missing-source");
+    const age = Date.now() - Date.parse(source.publishedAt ?? source.fetchedAt);
+    if (age < 0 || age > context.env.SOURCE_MAX_AGE_HOURS * 3600000) {
+      throw new WorkerError("stale-source");
+    }
+    if (!article.evidence.some((e) => e.sourceId === source.id && source.content.includes(e.quote)))
+      throw new WorkerError("unsupported-evidence");
+  }
+  for (const url of citationLinks(article)) {
     await request(url, {
       timeout: context.env.HTTP_TIMEOUT_MS,
       maxBytes:
@@ -76,10 +89,6 @@ export async function validateArticle(
     });
   }
   // Every prose section has a citation; quote membership is checked here and by core.
-  for (const section of article.markdown.split(/^##? /m).filter((s) => s.trim())) {
-    if (!article.sources.some((s) => section.includes(s.url))) {
-      throw new WorkerError("section-without-evidence-link");
-    }
-  }
+  if (unlinkedSections(article).length) throw new WorkerError("section-without-evidence-link");
   return article;
 }
