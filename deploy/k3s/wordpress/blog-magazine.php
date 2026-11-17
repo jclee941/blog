@@ -58,6 +58,16 @@ add_action('wp_enqueue_scripts', function () {
 		null
 	);
 });
+// Noto Serif KR (OFL) for headings and the site title; fontsource build pinned to an exact version,
+// split by unicode-range so a page downloads only the slices it uses.
+add_action('wp_enqueue_scripts', function () {
+	wp_enqueue_style(
+		'blog-noto-serif-kr',
+		'https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-kr@5.3.1/700.css',
+		[],
+		null
+	);
+});
 add_filter('wp_resource_hints', function ($urls, $relation) {
 	if ($relation === 'preconnect') {
 		$urls[] = ['href' => 'https://cdn.jsdelivr.net', 'crossorigin' => 'anonymous'];

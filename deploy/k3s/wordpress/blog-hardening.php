@@ -26,7 +26,7 @@ add_filter('wp_is_application_passwords_available', '__return_true');
 add_filter('option_blogdescription', function ($value) {
 	$trimmed = is_string($value) ? trim($value) : '';
 	if ($trimmed === '' || $trimmed === 'Just another WordPress site' || $trimmed === '또 다른 워드프레스 사이트') {
-		return '오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다';
+		return '지금 가장 뜨거운 이야기를 차분하게 정리합니다';
 	}
 	return $value;
 });
