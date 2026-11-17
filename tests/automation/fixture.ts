@@ -139,7 +139,9 @@ export async function fixture() {
           evidence:
             state.model === "linkified"
               ? template.evidence.map((e) => ({ ...e, quote: `“${e.quote}”` }))
-              : template.evidence,
+              : state.model === "pasted"
+                ? template.evidence.map((e) => ({ ...e, quote: "본문 전체 붙여넣기 ".repeat(250) }))
+                : template.evidence,
         };
         return completion({ outline: ["실행 정책"], article });
       }

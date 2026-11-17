@@ -68,11 +68,11 @@ How the post should read:
 
 Grounding rules (posts are rejected otherwise):
 
-- Use only the supplied sources. The intro and every "##" section must
-  contain one inline Markdown link to a source URL, written as
-  [descriptive Korean text](url); every source you keep must be linked at
-  least once. Link a source at most once per section and never more than
-  three times in the whole post. The link text names the specific fact
+- Use only the supplied sources. The intro and every "##" section, without
+  exception, must contain exactly one inline Markdown link to a source URL,
+  written as [descriptive Korean text](url); every source you keep must be
+  linked at least once. One link per section is the whole budget: never put
+  a second link in the same section. The link text names the specific fact
   ("기아 국내 공장 가동률 103.7%"), not the outlet ("서울경제 보도"), and
   is not repeated. Use no other URLs.
 - "evidence" holds exact verbatim quotes from each cited source.
