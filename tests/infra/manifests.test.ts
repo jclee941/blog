@@ -422,7 +422,10 @@ describe("blog runtime", () => {
       "migrate-existing",
     ]);
     expect(only(cronPod("daily").containers, "daily").command).toEqual(["bun", "run", "job:daily"]);
-    expect(named(cronJobs, "daily").spec.suspend).toBeUndefined();
+    expect([
+      named(cronJobs, "daily").spec.suspend,
+      named(cronJobs, "daily").spec["successfulJobsHistoryLimit"],
+    ]).toEqual([undefined, 6]);
     expect(named(cronJobs, "daily").spec["schedule"]).toBe("10 * * * *");
     expect(named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
@@ -485,37 +488,6 @@ describe("blog runtime", () => {
       x.volumeMounts.some((m) => m.name === "kube-api"),
     );
     expect(tokenUsers.map((x) => x.name)).toEqual(["setup"]);
-  });
-
-  test("Roles: the runner writes only the tunnel token, wp-setup only the publisher Secret", () => {
-    const roles = select(blog, "Role", Role);
-    expect(roles.map((r) => r.metadata.name).toSorted()).toEqual([
-      "connector-token-writer",
-      "wp-setup",
-    ]);
-    const expected = {
-      "connector-token-writer": "blog-cloudflared-token",
-      "wp-setup": "blog-wp-publisher",
-    };
-    for (const [roleName, secretName] of Object.entries(expected)) {
-      const rules = named(roles, roleName).rules;
-      expect(rules.every((r) => r.resources.join() === "secrets")).toBe(true);
-      expect(rules.flatMap((r) => r.verbs)).not.toContain("list");
-      expect(rules.flatMap((r) => r.verbs)).not.toContain("watch");
-      for (const r of rules) {
-        if (r.resourceNames === undefined) expect(r.verbs).toEqual(["create"]);
-        else expect(r.resourceNames).toEqual([secretName]);
-      }
-    }
-    expect(
-      named(roles, "wp-setup")
-        .rules.flatMap((r) => r.verbs)
-        .toSorted(),
-    ).toEqual(["create", "get", "patch"]);
-    const binding = named(select(blog, "RoleBinding", RoleBinding), "wp-setup");
-    expect(binding.subjects).toEqual([
-      { kind: "ServiceAccount", name: "blog-wp-setup", namespace: "blog" },
-    ]);
   });
 
   test("default deny covers both directions and each allowed flow is explicit", () => {

@@ -81,6 +81,19 @@ test("ci has a read-only token", () => {
   expect(byName.get("ci.yml")?.permissions).toEqual({ contents: "read" });
 });
 
+test("job-watch is serialized on trusted main with only issue write permission", () => {
+  const wf = byName.get("job-watch.yml");
+  expect(wf?.permissions).toEqual({ contents: "read", issues: "write" });
+  expect(wf?.on).toEqual({ schedule: [{ cron: "50 * * * *" }], workflow_dispatch: null });
+  expect(wf?.jobs["watch"]?.if).toContain("github.ref == 'refs/heads/main'");
+  const parsed = z
+    .object({
+      concurrency: z.object({ group: z.string(), "cancel-in-progress": z.boolean() }),
+    })
+    .parse(Bun.YAML.parse(readFileSync(join(dir, "job-watch.yml"), "utf8")));
+  expect(parsed.concurrency).toEqual({ group: "blog-job-watch", "cancel-in-progress": false });
+});
+
 test("release runs only after a successful push run of ci on main", () => {
   const wf = byName.get("release.yml");
   expect(wf?.on["workflow_run"]).toEqual({
