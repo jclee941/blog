@@ -74,6 +74,8 @@ configMapGenerator:
     namespace: blog
     files:
       - wordpress/blog-hardening.php
+      - wordpress/blog-magazine.php
+      - wordpress/blog-magazine.css
   - name: wordpress-php
     namespace: blog
     files:
@@ -84,3 +86,6 @@ configMapGenerator:
       - wordpress/core.sh
       - wordpress/wp-setup.sh
       - wordpress/backup.sh
+      - wordpress/page-about.html
+      - wordpress/page-contact.html
+      - wordpress/page-privacy-policy.html
