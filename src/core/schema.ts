@@ -15,9 +15,11 @@ export const SlugSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(100);
 export const TimestampSchema = z.iso.datetime();
+// Zod still runs the refinement after z.url() has rejected the value, so the URL is parsed without
+// throwing: an unparsable string must surface as a validation issue, not a TypeError.
 export const HttpUrlSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
-  const url = new URL(value);
-  return !url.username && !url.password;
+  const url = URL.parse(value);
+  return url === null || (!url.username && !url.password);
 }, "URLs must not contain credentials");
 export const TopicCategorySchema = z.enum([
   "entertainment",
