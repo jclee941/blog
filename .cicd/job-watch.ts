@@ -1,5 +1,5 @@
-import ky from "ky";
 import { z } from "zod";
+import { github } from "./github";
 import { readRun, terminalJobs } from "./job-watch-model";
 import { Issue, plans } from "./job-watch-plan";
 import type { Job } from "./job-watch-model";
@@ -86,34 +86,7 @@ async function runs(): Promise<readonly Job[]> {
 
 async function main(): Promise<void> {
   const env = Environment.parse(process.env);
-  const api = ky.create({
-    headers: {
-      authorization: `Bearer ${env.GITHUB_TOKEN}`,
-      accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    timeout: 30_000,
-    retry: 0,
-  });
-  const endpoint = (path: string) =>
-    `https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`;
-  async function pages(
-    path: string,
-    params: Readonly<Record<string, string>> = {},
-  ): Promise<unknown[]> {
-    const all: unknown[] = [];
-    for (let page = 1; ; page++) {
-      const batch = z.array(z.unknown()).parse(
-        await api
-          .get(endpoint(path), {
-            searchParams: { ...params, per_page: 100, page },
-          })
-          .json(),
-      );
-      all.push(...batch);
-      if (batch.length < 100) return all;
-    }
-  }
+  const { api, endpoint, pages } = github(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN);
   // Listing all states avoids search-index lag and finds closed issues for reopening.
   const issues = z
     .array(Issue)
