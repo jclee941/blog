@@ -34,7 +34,10 @@ class KubectlError extends Error {
 }
 
 async function kubectl(args: readonly string[]): Promise<string> {
-  const process = Bun.spawn(["kubectl", "-n", "blog", ...args, "--request-timeout=30s"], {
+  // No --request-timeout: any client override flag makes kubectl skip the in-cluster config and
+  // dial localhost:8080. The process deadline bounds the call instead.
+  const process = Bun.spawn(["kubectl", "-n", "blog", ...args], {
+    timeout: 30_000,
     env: globalThis.process.env,
     stdin: "ignore",
     stdout: "pipe",
