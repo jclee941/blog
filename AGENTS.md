@@ -1,0 +1,149 @@
+# PROJECT KNOWLEDGE BASE
+
+**Generated:** 2026-11-16
+**Commit:** cfe0b05 (updated 2026-11-18 for #17-#30)
+**Branch:** main
+
+## OVERVIEW
+
+blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
+TypeScript worker that writes one grounded Korean article per hour via an LLM, with two generated
+illustrations, and publishes it through the WP REST API.
+Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
+
+## STRUCTURE
+
+```
+blog/
+├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
+├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
+├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
+├── config/          # sources.json allow-list, trends-deny.json keyword deny list
+├── db/              # SQLite schema v1
+├── deploy/k3s/      # Kustomize roots blog / ci / infra + wordpress/ assets (own AGENTS.md)
+├── ops/             # namespaces + Argo CD apps (operator-applied once), validate.sh
+├── infra/cloudflare/# Terraform: tunnel + DNS; state in k8s (blog-infra)
+├── .cicd/           # CI gate, image identity/pin, runner, job-watch + fix-pr bots (own AGENTS.md)
+├── docs/            # architecture.md, editorial-discovery.md, licenses/
+├── tests/           # core, automation, ci, infra (manifest asserts), domain (terraform)
+└── oxlint-plugin.ts # local lint rules
+```
+
+## WHERE TO LOOK
+
+| Task                         | Location                                                                                       | Notes                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                             |
+| Model output repair          | `automation/model.ts` `generate()`                                                             | sources restored from template; quotes filtered (see NOTES)            |
+| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | gpt-image-2.5, WebP, featured + one in-body figure; failures non-fatal |
+| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                   |
+| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                |
+| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                 |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` runs `10 * * * *` Asia/Seoul (`PUBLISH_PERIOD=hour`)           |
+| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                              |
+| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, JSON-LD, IndexNow, Naver verification, ads.txt, sitemap scope      |
+| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                |
+| Manifest constraints         | `tests/infra/manifests.test.ts`                                                                | fails on security/resource drift                                       |
+| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies    |
+| Job-failure issues, fix PRs  | `.cicd/job-watch*.ts`, `.cicd/fix-*.ts`                                                        | specs: `docs/job-watch.md`, `docs/job-fix-pr.md`                       |
+| Image tag / release          | `.cicd/build.sh`, `.cicd/release.sh`, `.github/workflows/release.yml`                          |                                                                        |
+| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                        |
+
+## CODE MAP
+
+| Symbol          | Type  | Location                 | Role                            |
+| --------------- | ----- | ------------------------ | ------------------------------- |
+| `run`           | fn    | automation/worker.ts     | single entry for all commands   |
+| `generate`      | fn    | automation/model.ts      | one LLM article + output repair |
+| `articleImages` | fn    | automation/images.ts     | generate/upload illustrations   |
+| `selectArticle` | fn    | automation/candidates.ts | try trend candidates in turn    |
+| `plans`         | fn    | .cicd/job-watch-plan.ts  | issue open/reopen/close plan    |
+| `BlogStore`     | class | src/core/store.ts        | lease + content + jobs facade   |
+| `StorageError`  | class | src/core/errors.ts       | typed storage failure           |
+| `digest`        | fn    | src/core/files.ts        | sha256 -> branded Hash          |
+| `ArticleSchema` | zod   | src/core/schema.ts       | article envelope contract       |
+| `settings`      | fn    | automation/config.ts     | env boundary parse              |
+
+## CONVENTIONS
+
+- Bun only: `bun:sqlite`, `bun test`, `bun check` (types), `bun fmt` (`.oxfmtrc.json`, width 100,
+  double quotes). Do not add packages that duplicate Bun builtins (`Bun.Image` converts images).
+- tsconfig: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+  `noPropertyAccessFromIndexSignature`, `verbatimModuleSyntax` -> use `import type`, conditional
+  spreads (`...(x ? { x } : {})`) instead of `undefined` props.
+- Two type-check projects: `tsconfig.core.json` (core + tests/core) is checked on its own; keep
+  core free of `automation/` imports.
+- Markdown is formatted too: `bun fmt` covers `*.md`, so run it after editing docs.
+- Exact version pins everywhere: package.json, Bun image tag+digest, Actions by commit SHA,
+  WordPress/MariaDB by digest, CDN fonts by version. `engines.bun` must equal the image's Bun.
+- Validate at boundaries with Zod (`strictObject`, `.readonly()`); trusted code has no extra checks.
+- AGENTS.md files are committed; change them through a PR. `automation/` and `src/core/` copies
+  are image inputs, so editing them changes the image tag and triggers a release.
+
+## ANTI-PATTERNS (THIS PROJECT)
+
+- `any`, `!` non-null, floating promises, non-exhaustive switch: lint errors (`--deny-warnings`).
+- Any `oxlint-disable` / `@ts-expect-error` without `-- <reason>` (rule `blog/require-suppression-reason`).
+- U+2014 em dash in string literals under `src/` or `automation/` (rule `blog/no-em-dash-copy`).
+- Secrets in Git, argv or logs. All credentials are operator-created Secrets (`ops/README.md`).
+- Hand-editing the `images:` entry in `deploy/k3s/kustomization.yaml`: only `release.sh` rewrites it.
+- Committing articles or source snapshots: content lives on the `blog-data` volume only.
+- Running pull-request code on the self-hosted runner: `ci.yml` is GitHub-hosted, no secrets.
+- Trusting model-echoed machine data (URLs, ids, quotes): restore or verify it in `generate()`.
+- Generated images with people, logos or text/numbers; article text that mentions the pipeline.
+
+## UNIQUE STYLES
+
+- Image tag = `src-` + 16 hex of sha256 over files admitted by `.dockerignore` (`!` lines). A
+  commit that touches no image input reuses the tag; existing tags are never overwritten.
+- `main` is protected by the GitHub ruleset `main`: no direct push, force push or deletion; PR
+  with required checks `check` + `image` (up to date), squash merge only, linear history. Only the
+  `blog-release` deploy key (`secrets.RELEASE_DEPLOY_KEY`) bypasses it.
+- Release = branch -> `gh pr create` -> `gh pr merge --squash --auto` -> `ci` green -> squash
+  merge -> `ci` success on main -> `release.yml` on self-hosted runner -> build/push -> pin commit
+  `[skip ci]` pushed with the deploy key over `ssh.github.com:443` (runner egress is 443 only).
+  A later PR may need `gh api -X PUT repos/jclee941/blog/pulls/<n>/update-branch` after a pin.
+  Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
+- Every k8s object names its namespace explicitly (no namespace transformer).
+- Node CPU requests are full (6000m/6000m): long-running blog pods request 1m, Jobs 2m; limits are real.
+  A new pod only fits into requests another pod gives back. Pod Security `restricted`.
+- Worker job keys are idempotent: a succeeded key replays its result, never re-posts. Hourly keys
+  are `daily:YYYY-MM-DDTHH` (UTC); no eligible trend ends `skipped` / `no-eligible-trend`.
+- New pods race kube-router: connections fail until the pod IP joins the NetworkPolicy sets, so
+  every Job that connects at start waits, bounded (worker init container, backup.sh ping loop).
+
+## COMMANDS
+
+```bash
+bun install --frozen-lockfile
+bun run check          # core types, then automation + its tests
+bun run check:types    # everything
+bun run lint
+bun run format:check
+bun run test           # all suites; needs kubectl (kustomize) + terraform 1.15.8
+.cicd/check.sh         # exactly what CI runs
+.cicd/build.sh identity   # print image tag, no Docker
+ops/validate.sh [--server]
+bun run job:daily | bun run worker publish|refresh <id> [key] | bun run job:migrate-existing
+bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this period
+```
+
+## NOTES
+
+- No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
+- `job-watch` (:50 hourly) files deduplicated `job-failure` issues; `job-fix-pr` drafts one fix
+  PR per occurrence, never merges. The worker's final JSON line is their contract.
+- `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
+  economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
+- LLM: `LLM_MODEL=gemini-app-4-argon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
+  the YouTube automation). gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
+  whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
+- Verify a model-facing change before merging: inject the changed files into a copy of `/app`
+  (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/daily` with an operator key.
+- Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`).
+- `blog-data` (worker state, post-id mapping) is NOT backed up; slug adoption prevents duplicates.
+  WordPress DB + wp-content back up daily at 04:00 to the `blog-backup` claim (7 sets).
+- `db/001-initial.sql` keeps the retired static site's `releases` table; leave it.
+- NetworkPolicy enforcement on the cluster is unproven; don't rely on it as the only control.
+- GA4 via Site Kit REST in-pod needs the admin user set before plugins load (pre-seeded
+  `$wp_filter['plugins_loaded']` calling `wp_set_current_user(1)`).
