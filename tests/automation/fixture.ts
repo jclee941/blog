@@ -26,6 +26,9 @@ export async function fixture() {
     // Google Trends RSS body and news pages (path under /news/ -> HTML, or an HTTP status).
     feed: "",
     news: {} as Record<string, string | number>,
+    newsAfterGeneration: {} as Record<string, { after: number; response: string | number }>,
+    newsRedirects: {} as Record<string, string>,
+    generationStatus: {} as Record<string, number>,
     // Keywords the safety classifier denies; every other topic is allowed.
     modelDeny: [] as string[],
     classifyCount: 0,
@@ -53,7 +56,13 @@ export async function fixture() {
       if (googleResponse) return googleResponse;
       if (path === "/trends.xml") return new Response(state.feed, { headers: XML });
       if (path.startsWith("/news/")) {
-        const page = state.news[path.slice("/news/".length)] ?? 404;
+        const id = path.slice("/news/".length);
+        const change = state.newsAfterGeneration[id];
+        const after = change && state.generationCount >= change.after ? change.response : undefined;
+        if (typeof after === "string") return Response.redirect(after, 302);
+        const redirect = state.newsRedirects[id];
+        if (redirect) return Response.redirect(new URL(redirect, req.url).href, 302);
+        const page = after ?? state.news[id] ?? 404;
         return typeof page === "number"
           ? new Response("unavailable", { status: page })
           : new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -125,6 +134,8 @@ export async function fixture() {
           })
           .parse(JSON.parse(content));
         const template = request.template;
+        const status = state.generationStatus[request.trend?.keyword ?? ""];
+        if (status) return new Response("model failure", { status });
         state.today = request.today ?? "";
         const expanding = request.expandFrom !== undefined;
         if (expanding) state.expansions++;

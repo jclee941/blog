@@ -143,14 +143,19 @@ export async function* chooseTopics(context: TrendContext, id: ArticleId) {
       signal,
     );
     for (const topic of candidates.filter((t) => allowed.has(t.keyword))) {
-      const sources = await fetchNews(topic, env, signal);
-      if (sources.length < MIN_SOURCES) continue;
-      const pick = PickSchema.parse({
+      yield {
         keyword: topic.keyword,
-        traffic: topic.traffic,
-        config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
-      });
-      yield { pick, sources };
+        async prepare() {
+          const sources = await fetchNews(topic, env, signal);
+          if (sources.length < MIN_SOURCES) return null;
+          const pick = PickSchema.parse({
+            keyword: topic.keyword,
+            traffic: topic.traffic,
+            config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
+          });
+          return { pick, sources };
+        },
+      };
     }
   }
 }
@@ -184,6 +189,7 @@ function covered(
 async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
   const sources: Awaited<ReturnType<typeof fetchSource>>[] = [];
   const seen = new Set<string>();
+  let failure: WorkerError | null = null;
   const urls = [...new Map(trend.news.map((n) => [n.url, n])).values()];
   for (const news of urls.slice(0, MAX_NEWS_PER_TREND)) {
     signal.throwIfAborted();
@@ -209,15 +215,18 @@ async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
         continue;
       sources.push(source);
     } catch (error) {
-      if (
-        error instanceof WorkerError ||
-        error instanceof z.ZodError ||
-        error instanceof SyntaxError
-      )
+      signal.throwIfAborted();
+      if (error instanceof WorkerError) {
+        // A partially usable cluster still works. If it cannot meet MIN_SOURCES, preserve a
+        // permanent failure over transient ones so exhaustion is classified accurately.
+        if (!failure || !error.transient) failure = error;
         continue;
+      }
+      if (error instanceof z.ZodError || error instanceof SyntaxError) continue;
       throw error;
     }
   }
+  if (sources.length < MIN_SOURCES && failure) throw failure;
   return sources;
 }
 

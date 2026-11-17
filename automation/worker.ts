@@ -6,7 +6,8 @@ import { collect } from "./collect";
 import { generateLongEnough } from "./model";
 import { checkPublicContent, validateArticle } from "./validate";
 import { connect, publishPost, publishedPost } from "./wordpress";
-import { chooseTopics, rejectTrend, rememberTrend, trendPick } from "./trends";
+import { rememberTrend, trendPick } from "./trends";
+import { selectArticle } from "./candidates";
 import { WorkerError } from "./http";
 
 export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
@@ -58,7 +59,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       store.heartbeat(lease);
     } catch (error) {
       leaseFailure = error;
-      cancellation.abort();
+      cancellation.abort(error);
     }
   }, 60000);
   let claimed = false;
@@ -80,7 +81,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       signal,
     };
     let result: string;
-    switch (input.command) {
+    command: switch (input.command) {
       case "daily":
       case "refresh":
       case "publish": {
@@ -134,34 +135,24 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           };
           if (input.command === "daily" && !trend && env.TOPIC_MODE === "trends") {
             const context = { store, lease, env, signal };
-            // A trend whose article stays short or unlinked is rejected; try the next trend.
-            // The rejections are reported, so a skipped hour says why it published nothing.
-            const rejected: { keyword: string; code: string }[] = [];
-            for await (const chosen of chooseTopics(context, id)) {
-              try {
-                article = await write(chosen.sources, chosen.pick);
-              } catch (error) {
-                if (
-                  !(error instanceof WorkerError) ||
-                  ![
-                    "article-too-short",
-                    "section-without-evidence-link",
-                    "no-new-source-revisions",
-                  ].includes(error.code)
-                )
-                  throw error;
-                rejectTrend(context, chosen.pick.keyword, id);
-                rejected.push({ keyword: chosen.pick.keyword, code: error.code });
-                continue;
-              }
-              trend = chosen.pick;
-              config = chosen.pick.config;
-              rememberTrend(context, chosen.pick, id);
-              break;
-            }
-            if (!article) {
-              result = JSON.stringify({ status: "skipped", code: "no-eligible-trend", rejected });
-              break;
+            const selected = await selectArticle(context, id, write);
+            switch (selected.status) {
+              case "skipped":
+                result = JSON.stringify({
+                  status: "skipped",
+                  code: "no-eligible-trend",
+                  rejected: selected.rejected,
+                });
+                break command;
+              case "ready":
+                article = selected.article;
+                trend = selected.pick;
+                config = selected.pick.config;
+                validated = true;
+                rememberTrend(context, selected.pick, id);
+                break;
+              default:
+                assertNever(selected);
             }
           } else {
             article = await write(await collect(config, env, signal), trend);
@@ -169,8 +160,10 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           // A rejected draft is not persisted, so its retry makes a fresh model call.
           // A transient link-check failure says nothing about the draft: keep it.
           try {
-            await validateArticle(article, { store, config, env }, signal);
-            validated = true;
+            if (!validated) {
+              await validateArticle(article, { store, config, env }, signal);
+              validated = true;
+            }
           } catch (error) {
             if (error instanceof WorkerError && error.transient) {
               store.content.saveDraft(lease, { ...article, id: draftId });
@@ -234,11 +227,17 @@ function publishedInPeriod(store: BlogStore, period: string): number {
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;
-  return OUTPUT_FAILURES.has(failureCode(error)) && attempt < MAX_OUTPUT_ATTEMPTS;
+  const code = failureCode(error);
+  return (
+    code === "http-timeout-or-cancelled" ||
+    (OUTPUT_FAILURES.has(code) && attempt < MAX_OUTPUT_ATTEMPTS)
+  );
 }
 export function failureCode(error: unknown): string {
   if (error instanceof WorkerError) return error.code;
   if (error instanceof StorageError) return `storage-${error.code}`;
+  if (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
+    return "http-timeout-or-cancelled";
   if (error instanceof z.ZodError || error instanceof SyntaxError) return "invalid-external-data";
   return "worker-operational-failure";
 }
