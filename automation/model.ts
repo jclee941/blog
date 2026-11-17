@@ -170,6 +170,16 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     ...echoed,
     article: { ...echoed.article, sources: template.sources },
   });
+  // The same models also restyle quotes (curly quotes, links), and core refuses a quote that is
+  // not verbatim. Quotes still found in their snapshot are kept; a source left without one gets
+  // the template's quote, which is the snapshot's own opening text.
+  const contents = new Map(input.sources.map((s) => [s.id, s.content]));
+  const evidence = output.article.evidence
+    .map((e) => ({ ...e, quote: e.quote.replace(/\[([^\]]+)\]\(\1\)/g, "$1") }))
+    .filter((e) => contents.get(e.sourceId)?.includes(e.quote));
+  for (const fallback of template.evidence) {
+    if (!evidence.some((e) => e.sourceId === fallback.sourceId)) evidence.push(fallback);
+  }
   if (input.trend) TopicCategorySchema.parse(output.article.category);
   if (
     output.article.id !== template.id ||
@@ -185,6 +195,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     throw new WorkerError("model-invalid-slug");
   return ArticleSchema.parse({
     ...output.article,
+    evidence,
     updatedAt: timestamp,
     generation: template.generation,
   });

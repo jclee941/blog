@@ -22,13 +22,14 @@ test.each([
   expect(f.wp.posts).toEqual([]);
 });
 
-test("source records echoed as Markdown links (gemini-app models) still publish the stored sources", async () => {
+test("restyled source records and quotes (gemini-app models) still publish verbatim provenance", async () => {
   const f = await fixture();
   f.state.model = "linkified";
   await run({ command: "daily" }, f.env);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   const [article] = store.content.listApproved();
   expect(article?.sources.map((s) => s.url)).toEqual([`${f.server.url}source`]);
+  expect(article?.evidence.every((e) => !e.quote.includes("“"))).toBe(true);
   expect(f.wp.posts).toHaveLength(1);
 });
 

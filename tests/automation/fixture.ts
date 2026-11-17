@@ -133,6 +133,10 @@ export async function fixture() {
             state.model === "linkified"
               ? template.sources.map((s) => ({ ...s, url: `[${s.url}](${s.url})` }))
               : template.sources,
+          evidence:
+            state.model === "linkified"
+              ? template.evidence.map((e) => ({ ...e, quote: `“${e.quote}”` }))
+              : template.evidence,
         };
         return completion({ outline: ["실행 정책"], article });
       }
