@@ -3,7 +3,7 @@ import type { Article, ArticleId, BlogStore, Lease } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { renderPost } from "./render";
-import { trendPick } from "./trends";
+import { articleImages } from "./images";
 
 const IdSchema = z.number().int().positive();
 const TermsSchema = z.array(z.object({ id: IdSchema, name: z.string(), slug: z.string() }));
@@ -13,9 +13,13 @@ const CATEGORY_NAMES = {
   "developer-tools": "개발 도구",
   "server-operation": "서버 운영",
   automation: "자동화",
+  entertainment: "연예",
+  sports: "스포츠",
+  economy: "경제",
+  society: "사회",
+  tech: "IT·과학",
+  life: "생활·문화",
 } as const satisfies Record<Article["category"], string>;
-// Posts written about a search trend; created on first use.
-const TREND_CATEGORY = { name: "트렌드", slug: "trends" } as const;
 type CategoryTerm = { readonly name: string; readonly slug: string };
 // Every status a live post can hold; trashed posts lose their slug in WordPress.
 const POST_STATUSES = "publish,future,draft,pending,private";
@@ -27,6 +31,8 @@ export type PublishContext = {
   readonly store: BlogStore;
   readonly lease: Lease;
   readonly call: WordPressCall;
+  readonly env: Settings;
+  readonly signal: AbortSignal;
 };
 
 export function connect(env: Settings, signal: AbortSignal): WordPressCall {
@@ -41,11 +47,13 @@ export function connect(env: Settings, signal: AbortSignal): WordPressCall {
         policy,
         body === undefined
           ? { headers: { Authorization: authorization } }
-          : {
-              method: "POST",
-              headers: { Authorization: authorization, "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-            },
+          : body instanceof FormData
+            ? { method: "POST", headers: { Authorization: authorization }, body }
+            : {
+                method: "POST",
+                headers: { Authorization: authorization, "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              },
       );
       return JSON.parse(text);
     } catch (error) {
@@ -82,18 +90,25 @@ export async function publishPost(
   const mapping = store.jobs.claim(lease, { key, kind: "publish" });
   const recorded = mapping.status === "succeeded" ? IdSchema.parse(Number(mapping.result)) : null;
   try {
+    let existing: z.infer<typeof PostSchema> | undefined;
+    if (!recorded) {
+      const me = CreatedSchema.parse(await call("/users/me")).id;
+      [existing] = z
+        .array(PostSchema)
+        .parse(
+          await call(
+            `/posts?context=edit&status=${POST_STATUSES}&slug=${encodeURIComponent(slug)}`,
+          ),
+        );
+      if (existing && existing.author !== me) throw new WorkerError("wordpress-slug-conflict");
+    }
     const tags: number[] = [];
     for (const tag of article.tags) tags.push(await tagId(call, tag));
     const fields = {
-      ...renderPost(article),
+      ...renderPost(article, await articleImages(article, context)),
       status: "publish",
       categories: [
-        await categoryId(
-          call,
-          trendPick(store, article.id)
-            ? TREND_CATEGORY
-            : { name: CATEGORY_NAMES[article.category], slug: article.category },
-        ),
+        await categoryId(call, { name: CATEGORY_NAMES[article.category], slug: article.category }),
       ],
       tags,
     };
@@ -101,13 +116,6 @@ export async function publishPost(
       CreatedSchema.parse(await call(`/posts/${recorded}`, fields));
       return recorded;
     }
-    const me = CreatedSchema.parse(await call("/users/me")).id;
-    const [existing] = z
-      .array(PostSchema)
-      .parse(
-        await call(`/posts?context=edit&status=${POST_STATUSES}&slug=${encodeURIComponent(slug)}`),
-      );
-    if (existing && existing.author !== me) throw new WorkerError("wordpress-slug-conflict");
     const id = existing
       ? CreatedSchema.parse(await call(`/posts/${existing.id}`, fields)).id
       : CreatedSchema.parse(

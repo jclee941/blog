@@ -13,6 +13,11 @@ export async function fixture() {
     model: "valid",
     source: "valid",
     generationCount: 0,
+    imageCount: 0,
+    image: "valid",
+    imageBase64:
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+    trendCategory: "life",
     markdown: "",
     revision: "first",
     slug: "cron-concurrency-guide",
@@ -53,6 +58,25 @@ export async function fixture() {
         return new Response(
           `Official source ${state.revision}: scheduled jobs require concurrency control.`,
         );
+      }
+      if (path === "/images/generations") {
+        const input = z
+          .object({
+            model: z.literal("gpt-image-2.5"),
+            size: z.literal("1536x1024"),
+            n: z.literal(1),
+            prompt: z.string().min(1),
+          })
+          .parse(await req.json());
+        state.imageCount += input.n;
+        if (state.image === "rate") return new Response("limited", { status: 429 });
+        return Response.json({
+          data: [
+            {
+              b64_json: state.imageBase64,
+            },
+          ],
+        });
       }
       if (path === "/chat/completions") {
         const input = z
@@ -97,6 +121,7 @@ export async function fixture() {
         const links = template.sources.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
         const article = {
           ...template,
+          category: request.trend ? state.trendCategory : template.category,
           slug: state.slug,
           title: `자동화 실행 ${state.revision}`,
           description: "실제 출처를 바탕으로 예약 작업을 설명합니다.",

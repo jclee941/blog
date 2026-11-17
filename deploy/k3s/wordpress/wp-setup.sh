@@ -137,6 +137,12 @@ ensure_category developer-tools "개발 도구"
 ensure_category server-operation "서버 운영"
 ensure_category automation "작업 자동화"
 ensure_category trends "트렌드"
+ensure_category entertainment "연예"
+ensure_category sports "스포츠"
+ensure_category economy "경제"
+ensure_category society "사회"
+ensure_category tech "IT·과학"
+ensure_category life "생활·문화"
 
 # Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
 # this script. A page is created when missing; one this script manages (meta _blog_managed) or the

@@ -19,7 +19,20 @@ export const HttpUrlSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
   const url = new URL(value);
   return !url.username && !url.password;
 }, "URLs must not contain credentials");
-export const CategorySchema = z.enum(["developer-tools", "server-operation", "automation"]);
+export const TopicCategorySchema = z.enum([
+  "entertainment",
+  "sports",
+  "economy",
+  "society",
+  "tech",
+  "life",
+]);
+export const CategorySchema = z.enum([
+  "developer-tools",
+  "server-operation",
+  "automation",
+  ...TopicCategorySchema.options,
+]);
 
 export const SourceInputSchema = z
   .strictObject({

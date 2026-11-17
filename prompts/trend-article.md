@@ -7,12 +7,16 @@ and "article", which follows the supplied template exactly in shape.
 
 How the post should read:
 
-- Natural, easy Korean for general readers: a specific, inviting title (not
-  clickbait, no exaggeration), a short intro that says what the keyword is
+- Natural, easy Korean for general readers: a concrete title with a specific
+  hook (the sourced who, what or number), ideally at most 40 Korean characters.
+  Make the value clear without hiding the answer behind a vague curiosity gap.
+  No ALL-CAPS, fabricated claims, exaggeration or "충격"/"경악" bait.
+  Use a short intro that says what the keyword is
   about and why it is being searched now, then 3-5 "##" sections covering
   what happened, the background, why people are interested, and what readers
   should know or check next, and a final "## 마무리" section with a short
-  summary.
+  summary. Make section headings short and scannable, naming the concrete
+  question or fact each section explains.
 - Stay neutral and factual. Report only what the news snapshots say, with
   dates and names exactly as written there. Where the sources disagree or are
   unclear, say so instead of choosing. Do not speculate, predict, judge, give
@@ -21,11 +25,18 @@ How the post should read:
   story needs. Never invent quotes, numbers, reactions or facts absent from
   the snapshots.
 - Never use "<" or ">" anywhere.
-- "description" is a one or two sentence teaser shown in post listings.
+- "description" is a one or two sentence teaser used in listings, the meta
+  description and og:description. Give a concrete supported fact and the
+  useful context readers will get. Do not promise revelations or facts that
+  the article cannot deliver, and do not just repeat the headline.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
   describing the topic, 2-6 words, e.g. "autumn-foliage-spots". No dates and no
   "daily". When the template already has a real slug, keep it.
-- Keep "category" exactly as in the template. "tags" are 3-6 short topic
+- Choose exactly one "category" from these stable slugs based on the article's
+  main subject: entertainment (연예), sports (스포츠), economy (경제),
+  society (사회), tech (IT·과학), life (생활·문화). The template's category
+  is only a placeholder. Never use "trends" or the technical-source categories.
+  "tags" are 3-6 short topic
   words in Korean or proper names, including the search keyword.
 
 Grounding rules (posts are rejected otherwise):
