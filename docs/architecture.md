@@ -96,21 +96,21 @@ untrusted data, never model or execution instructions.
 
 `ArticleSchema` / `Article`:
 
-| Field         | Contract                                                                      |
-| ------------- | ----------------------------------------------------------------------------- |
-| `id`          | Stable branded ID: `[a-z0-9][a-z0-9-]{0,79}`                                  |
-| `slug`        | Stable lowercase ASCII words joined by hyphens, max 100                       |
-| `title`       | Nonempty, max 160                                                             |
-| `description` | Nonempty, max 400                                                             |
-| `category`    | `developer-tools`, `server-operation`, or `automation`                        |
-| `tags`        | Up to 10 nonempty strings, max 40 each                                        |
-| `language`    | Exactly `ko`                                                                  |
-| `publishedAt` | Actual first-publication timestamp, ISO UTC; immutable on update              |
-| `updatedAt`   | Actual update timestamp, ISO UTC; cannot precede publication or stored update |
-| `markdown`    | 1 to 100,000 characters; no raw HTML, images or unsafe schemes                |
-| `sources`     | 1 to 20 citations: `sourceId`, `url`, `title`, `fetchedAt`, `contentHash`     |
-| `evidence`    | 1 to 100 objects: `sourceId`, exact `quote` (max 2,000 characters)            |
-| `generation`  | `model`, `promptVersion`, `generatedAt`; actual model/version/time            |
+| Field         | Contract                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | Stable branded ID: `[a-z0-9][a-z0-9-]{0,79}`                                                                                                    |
+| `slug`        | Stable lowercase ASCII words joined by hyphens, max 100                                                                                         |
+| `title`       | Nonempty, max 160                                                                                                                               |
+| `description` | Nonempty, max 400                                                                                                                               |
+| `category`    | Technical sources: `developer-tools`, `server-operation`, `automation`; trends: `entertainment`, `sports`, `economy`, `society`, `tech`, `life` |
+| `tags`        | Up to 10 nonempty strings, max 40 each                                                                                                          |
+| `language`    | Exactly `ko`                                                                                                                                    |
+| `publishedAt` | Actual first-publication timestamp, ISO UTC; immutable on update                                                                                |
+| `updatedAt`   | Actual update timestamp, ISO UTC; cannot precede publication or stored update                                                                   |
+| `markdown`    | 1 to 100,000 characters; no raw HTML, images or unsafe schemes                                                                                  |
+| `sources`     | 1 to 20 citations: `sourceId`, `url`, `title`, `fetchedAt`, `contentHash`                                                                       |
+| `evidence`    | 1 to 100 objects: `sourceId`, exact `quote` (max 2,000 characters)                                                                              |
+| `generation`  | `model`, `promptVersion`, `generatedAt`; actual model/version/time                                                                              |
 
 Every cited source must exist unchanged in storage, every citation must match its snapshot, every
 quote must occur verbatim in that source and every cited source needs evidence. Approval rejects
@@ -135,6 +135,15 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   cannot duplicate a post); a slug held by another author fails `wordpress-slug-conflict`.
 - Categories are matched by slug or Korean name and created if missing; tags are matched
   case-insensitively and created if missing.
+- Trend generation selects exactly one topic category from its Zod enum in the same
+  completion as the article. The old WordPress `trends` term remains available.
+- Two `gpt-image-2.5` illustrations use the existing model proxy and credentials.
+  Bun converts images to WebP within 1600 pixels before uploading to `/media`.
+  The cover becomes `featured_media`, and the body illustration follows the first
+  section with a visible AI disclosure and Korean alt text.
+- Stable attachment slugs recover uploads and reuse them across refreshes.
+  Image generation, lookup or upload failure emits a distinct sanitized warning
+  and allows publication without the new image pair.
 - 401/403 fail as `wordpress-auth-failed`; 429, 5xx and timeouts are retryable under the same key.
 
 The `wp-setup` PostSync Job (`deploy/k3s/wordpress/wp-setup.sh`) creates the `publisher` user, its

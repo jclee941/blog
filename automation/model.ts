@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ArticleSchema } from "../src/core";
+import { ArticleSchema, TopicCategorySchema } from "../src/core";
 import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
@@ -49,7 +49,7 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v1" } as const;
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v2" } as const;
 
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
@@ -119,7 +119,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     slug: input.previous?.slug ?? SLUG_PLACEHOLDER,
     title: "한국어 제목",
     description: "한국어 설명",
-    category: "automation",
+    category: input.trend ? "life" : "automation",
     tags: [input.trend ? "트렌드" : "자동화"],
     language: "ko",
     publishedAt: input.previous?.publishedAt ?? timestamp,
@@ -163,6 +163,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     signal,
   );
   const output = OutputSchema.parse(JSON.parse(content));
+  if (input.trend) TopicCategorySchema.parse(output.article.category);
   if (
     output.article.id !== template.id ||
     output.article.publishedAt !== template.publishedAt ||

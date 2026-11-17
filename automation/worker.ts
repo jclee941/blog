@@ -66,7 +66,13 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     claimed = true;
     attempt = job.attempt;
     // Fails before any source or model call when publisher credentials are absent.
-    const wordpress = { store, lease, call: connect(env, cancellation.signal) };
+    const wordpress = {
+      store,
+      lease,
+      call: connect(env, cancellation.signal),
+      env,
+      signal: cancellation.signal,
+    };
     let result: string;
     switch (input.command) {
       case "daily":

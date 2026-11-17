@@ -42,14 +42,42 @@ const references = (content: string | undefined) =>
     (m) => m[1],
   );
 
-test("trends daily posts the top safe, sourced trend in category 트렌드 with its news as references", async () => {
+test("trends daily posts the top safe, sourced trend in its classified category with news references", async () => {
   const f = await trendsFixture();
   await run({ command: "daily" }, f.env);
-  const category = f.wp.categories.find((c) => c.slug === "trends");
-  expect(category?.name).toBe("트렌드");
+  const category = f.wp.categories.find((c) => c.slug === "life");
+  expect(category?.name).toBe("생활·문화");
   expect(
     f.wp.posts.map((p) => ({ categories: p.categories, references: references(p.content) })),
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
+});
+
+test("refresh reclassifies an existing trend post into the generated topic category", async () => {
+  const f = await trendsFixture();
+  await run({ command: "daily" }, f.env);
+  const legacy = { id: 77, slug: "trends", name: "트렌드" };
+  f.wp.categories.push(legacy);
+  const post = f.wp.posts[0];
+  if (!post) throw new Error("fixture post missing");
+  post.categories = [legacy.id];
+  f.state.trendCategory = "tech";
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [stored] = store.content.listApproved();
+  if (!stored) throw new Error("fixture article missing");
+  await run({ command: "refresh", articleId: stored.id, key: "recategorize" }, f.env);
+  expect(f.wp.posts.map((p) => p.categories)).toEqual([
+    [f.wp.categories.find((c) => c.slug === "tech")?.id ?? -1],
+  ]);
+  expect(f.wp.categories).toContainEqual(legacy);
+});
+
+test("a trend generation outside the topic category allow-list is rejected", async () => {
+  const f = await trendsFixture();
+  f.state.trendCategory = "automation";
+  await run({ command: "daily" }, f.env).catch(swallow);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())?.error).toBe("invalid-external-data");
+  expect(f.wp.posts).toEqual([]);
 });
 
 test("a trend whose article stays short after expansion is rejected and the next trend is posted", async () => {
@@ -134,7 +162,7 @@ test("a second daily run on the same day writes no second post, with or without 
   });
 });
 
-test("a publisher that may not create the trends category fails as forbidden, not as bad credentials", async () => {
+test("a publisher that may not create the topic category fails as forbidden, not as bad credentials", async () => {
   const f = await trendsFixture();
   f.wp.forbidCategoryCreate = true;
   await run({ command: "daily" }, f.env).catch(swallow);

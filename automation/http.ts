@@ -15,6 +15,9 @@ export type RequestPolicy = {
   readonly signal: AbortSignal;
 };
 export async function request(url: string, policy: RequestPolicy, init: RequestInit = {}) {
+  return new TextDecoder("utf-8", { fatal: true }).decode(await requestBytes(url, policy, init));
+}
+export async function requestBytes(url: string, policy: RequestPolicy, init: RequestInit = {}) {
   try {
     const signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
     const response = await ky(url, {
@@ -40,7 +43,7 @@ export async function request(url: string, policy: RequestPolicy, init: RequestI
       await reader.cancel();
       reader.releaseLock();
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    return Buffer.concat(chunks);
   } catch (error) {
     if (error instanceof HTTPError) {
       throw new WorkerError(

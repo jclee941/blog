@@ -11,8 +11,17 @@ export type FixturePost = {
   categories: readonly number[];
   tags: readonly number[];
   date_gmt: string | null;
+  featured_media?: number;
 };
 type Term = { readonly id: number; readonly name: string; readonly slug: string };
+type Media = {
+  readonly id: number;
+  readonly slug: string;
+  readonly source_url: string;
+  readonly alt_text: string;
+  readonly caption: string;
+  readonly file: Blob;
+};
 
 const WRITER_ID = 2;
 const PostInputSchema = z.object({
@@ -24,6 +33,7 @@ const PostInputSchema = z.object({
   tags: z.array(z.number().int()),
   slug: z.string().optional(),
   date_gmt: z.string().optional(),
+  featured_media: z.number().int().positive().optional(),
 });
 const TermInputSchema = z.object({ name: z.string().min(1), slug: z.string().optional() });
 
@@ -38,6 +48,9 @@ export function wordpressFixture(credentials: {
     forbidCategoryCreate: false,
     // Store the next created post, then answer 500 as if the response were lost.
     loseNextCreateResponse: false,
+    failMediaUpload: false,
+    loseNextMediaResponse: false,
+    media: [] as Media[],
     posts: [] as FixturePost[],
     categories: [{ id: 7, name: "자동화", slug: "jadonghwa" }] as Term[],
     tags: [{ id: 3, name: "Kubernetes", slug: "kubernetes" }] as Term[],
@@ -53,6 +66,32 @@ export function wordpressFixture(credentials: {
       return json({ code: "rest_not_logged_in" }, 401);
     }
     if (path === "/users/me") return json({ id: WRITER_ID });
+    if (path === "/media" && req.method === "GET") {
+      return json(state.media.filter((m) => m.slug === url.searchParams.get("slug")));
+    }
+    if (path === "/media" && req.method === "POST") {
+      if (state.failMediaUpload) return json({ code: "upload_failed" }, 500);
+      const form = await req.formData();
+      const fields = z
+        .object({
+          slug: z.string(),
+          alt_text: z.string(),
+          caption: z.string(),
+          file: z.instanceof(Blob),
+        })
+        .parse(Object.fromEntries(form));
+      const media = {
+        ...fields,
+        id: state.nextId++,
+        source_url: `${url.origin}/uploads/${fields.slug}.webp`,
+      };
+      state.media.push(media);
+      if (state.loseNextMediaResponse) {
+        state.loseNextMediaResponse = false;
+        return json({ code: "lost_upload_response" }, 500);
+      }
+      return json(media, 201);
+    }
     const taxonomy = /^\/(categories|tags)$/.exec(path)?.[1];
     if (taxonomy === "categories" || taxonomy === "tags") {
       const terms = taxonomy === "categories" ? state.categories : state.tags;
@@ -75,10 +114,11 @@ export function wordpressFixture(credentials: {
       return json(state.posts.filter((p) => p.slug === url.searchParams.get("slug")));
     }
     if (path === "/posts") {
-      const input = PostInputSchema.parse(await req.json());
+      const { featured_media, ...input } = PostInputSchema.parse(await req.json());
       const slug = input.slug ?? "untitled";
       const post: FixturePost = {
         ...input,
+        ...(featured_media && { featured_media }),
         id: state.nextId++,
         author: WRITER_ID,
         slug: state.posts.some((p) => p.slug === slug) ? `${slug}-2` : slug,
@@ -101,6 +141,7 @@ export function wordpressFixture(credentials: {
         content: input.content,
         categories: input.categories,
         tags: input.tags,
+        ...(input.featured_media && { featured_media: input.featured_media }),
       });
       return json(post);
     }

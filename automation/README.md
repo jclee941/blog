@@ -51,6 +51,43 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
+Each publication requests two editorial illustrations from `gpt-image-2.5` through
+`LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
+or environment variable is needed; both worker Jobs already receive these settings.
+The image prompt lives in `prompts/article-image.md`: topics are untrusted data,
+and only abstract objects and scenery are allowed, with no people, likenesses,
+logos, trademarks or news photography. Bun converts generated PNGs to WebP at
+most 1600 pixels wide before uploading to the media library with Korean alt text.
+The cover is `featured_media`; a second image follows the first body section and
+visibly says `AI로 생성한 이미지`.
+
+Image failures do not block text publication. A sanitized JSON warning reports
+`article-image-lookup-failed`, `article-image-generation-failed` or
+`article-image-upload-failed`, with the article id and underlying failure code.
+Stable per-article attachment slugs reuse media on refresh and recover a lost
+upload response. A succeeded job replay performs no new image calls or uploads.
+If one image fails, the post publishes without the new image pair; any successful
+upload remains reusable on a later refresh.
+
+Trend generation chooses exactly one topic category: `entertainment` (연예),
+`sports` (스포츠), `economy` (경제), `society` (사회), `tech` (IT·과학),
+or `life` (생활·문화). Zod rejects other categories for trend generation.
+`wp-setup.sh` creates these terms idempotently. The legacy `trends` term stays
+available for old category URLs; newly generated trend posts use the topic term.
+
+To recategorize an existing published trend post, find its article id in the
+worker data and run the existing refresh command with a unique operator key:
+
+```sh
+bun run worker refresh <article-id> recategorize-<article-id>-v1
+```
+
+Refresh regenerates the article from its remembered news sources, classifies the
+new output, replaces its WordPress category and keeps the post id and slug.
+It also updates the prose, so review the source availability and resulting copy.
+Repeat for the desired legacy trend articles; do not use the same key for a
+different article. This is an operator procedure, never an automatic migration.
+
 Daily runs: the scheduled key `daily:<day>` allows one run a day and replays its result.
 `bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
 its own article (the public slug always comes from the model, never the date). If a post
