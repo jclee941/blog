@@ -19,6 +19,7 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
     timeout: env.HTTP_TIMEOUT_MS,
     maxBytes: source.format === "news" ? env.NEWS_MAX_BYTES : env.SOURCE_MAX_BYTES,
     signal,
+    ...(source.format === "news" ? { redirects: "same-domain" as const } : {}),
   });
   let content: string;
   let publishedAt: string | null = null;

@@ -86,6 +86,7 @@ export async function validateArticle(
       maxBytes:
         formats.get(url) === "news" ? context.env.NEWS_MAX_BYTES : context.env.SOURCE_MAX_BYTES,
       signal,
+      redirects: "same-domain",
     });
   }
   // Every prose section has a citation; quote membership is checked here and by core.

@@ -23,12 +23,24 @@ export function googleNewsFixture() {
     state,
     async handle(req: Request): Promise<Response | null> {
       const path = new URL(req.url).pathname;
+      // Like news.google.com today: a section URL redirects to its /rss/topics/<id> feed.
       if (path.startsWith("/rss/headlines/section/topic/")) {
         state.sections.push(path);
+        const topic = path.slice("/rss/headlines/section/topic/".length);
+        return Response.redirect(
+          new URL(`/rss/topics/${topic}${new URL(req.url).search}`, req.url).href,
+          302,
+        );
+      }
+      if (path.startsWith("/rss/topics/")) {
         return new Response(state.feed, { headers: { "content-type": "text/xml" } });
       }
       if (path.startsWith("/rss/articles/")) {
         const id = path.slice("/rss/articles/".length);
+        // Like news.google.com today: without locale parameters the page redirects to add them.
+        if (!new URL(req.url).searchParams.has("hl")) {
+          return Response.redirect(new URL(`${path}?hl=en-US&gl=US&ceid=US:en`, req.url).href, 302);
+        }
         state.articles.push(id);
         if (req.headers.get("user-agent") !== "Mozilla/5.0")
           return new Response(null, { status: 400 });

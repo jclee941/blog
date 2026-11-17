@@ -137,15 +137,36 @@ The daily trends run shares a 2700-second cancellation budget across discovery,
 generation and publication, below the Job's 3000-second deadline.
 Set `GOOGLE_NEWS_FALLBACK=false` to retain Trends-only selection.
 
-If neither source has an eligible topic, including when the remaining topics
-have insufficient news or already used source revisions, the job succeeds without a post.
+Daily trends selection prepares, generates and validates each candidate inside
+one failure boundary. A candidate-local `WorkerError` rejects that topic and
+tries the next, including Google News clusters. Preparation errors are reported
+when failed links leave too few usable pages; a cluster with enough usable
+links can still proceed. Transient rejections are not remembered as permanent
+exclusions, so the scheduled key can try them again.
+
+If every rejected candidate failed transiently, the worker throws
+`all-candidates-transient` and keeps the job retryable. That error carries its
+`rejected` list. If at least one rejection was permanent, or no candidate failed,
+exhaustion succeeds without a post.
 Its recorded result includes `{"status":"skipped","code":"no-eligible-trend","rejected":[]}`; the CLI
 exits zero and includes that result in its normal `status: succeeded` output.
 The `rejected` list includes unusable articles from both Trends and Google News,
 with each candidate's keyword and rejection code.
 The same period replays this no-op, and the next period checks the feed again.
-An operator key can deliberately retry sooner. Feed, model and storage failures
-still fail normally; exhaustion does not turn every hourly CronJob into a failed Job.
+An operator key can deliberately retry sooner. Shared feed/safety-classifier
+failures still propagate. Cancellation, lease/storage errors, non-WorkerError
+failures and shared configuration/credential errors also propagate; the exact
+code lists and model-only HTTP distinctions are documented in `candidates.ts`.
+The source-list, refresh and publish paths retain their existing retry behavior.
+
+News-page requests and citation link checks follow at most three HTTP redirects,
+using the final response body. Every hop must use HTTP(S), omit URL credentials
+and remain on the original registrable domain; an IP-literal destination is
+always refused. Domain comparison approximates the public suffix list with the
+last two labels, or three for common category/country suffixes such as `.co.kr`,
+`.or.kr`, `.go.kr`, `.co.uk` and `.com.au`. This is not full public-suffix or DNS
+private-address filtering; the existing HTTP(S)/credential checks remain intact.
+Other request paths, including the model and WordPress, keep manual redirects.
 
 `migrate-existing` publishes every approved article without a recorded post,
 once. Pass `<article-id> <wp-slug>` to give an older article (whose stored

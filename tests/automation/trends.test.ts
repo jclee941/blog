@@ -167,7 +167,11 @@ test("without two fetchable news pages the job succeeds with a replayable no-op"
   expect(JSON.parse(result)).toEqual({
     status: "skipped",
     code: "no-eligible-trend",
-    rejected: [],
+    rejected: [
+      { keyword: "신형 스마트폰", code: "source-without-article-text" },
+      { keyword: "가을 단풍 명소", code: "http-500" },
+      { keyword: "프로농구 개막", code: "http-429" },
+    ],
   });
   expect(await run({ command: "daily" }, f.env)).toBe(result);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
@@ -193,7 +197,7 @@ test("hourly runs skip covered topics and succeed without a post when eligible t
   expect(JSON.parse(result)).toEqual({
     status: "skipped",
     code: "no-eligible-trend",
-    rejected: [],
+    rejected: [{ keyword: "신형 스마트폰", code: "source-without-article-text" }],
   });
   expect(store.jobs.get("daily:2026-11-17T07")).toMatchObject({
     status: "succeeded",
@@ -215,7 +219,11 @@ test("a new trend that reuses already published source revisions is skipped clea
   expect(JSON.parse(result)).toEqual({
     status: "skipped",
     code: "no-eligible-trend",
-    rejected: [{ keyword: "가을 여행 안내", code: "no-new-source-revisions" }],
+    rejected: [
+      { keyword: "신형 스마트폰", code: "source-without-article-text" },
+      { keyword: "가을 여행 안내", code: "no-new-source-revisions" },
+      { keyword: "프로농구 개막", code: "http-404" },
+    ],
   });
   expect({ posts: f.wp.posts.length, generations: f.state.generationCount }).toEqual({
     posts: 1,

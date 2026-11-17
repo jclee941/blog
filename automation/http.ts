@@ -1,4 +1,6 @@
-import ky, { HTTPError, TimeoutError } from "ky";
+import ky, { TimeoutError } from "ky";
+import { isIP } from "node:net";
+import { HttpUrlSchema } from "../src/core";
 
 export class WorkerError extends Error {
   constructor(
@@ -13,6 +15,7 @@ export type RequestPolicy = {
   readonly timeout: number;
   readonly maxBytes: number;
   readonly signal: AbortSignal;
+  readonly redirects?: "same-domain";
 };
 export async function request(url: string, policy: RequestPolicy, init: RequestInit = {}) {
   return new TextDecoder("utf-8", { fatal: true }).decode(await requestBytes(url, policy, init));
@@ -20,13 +23,33 @@ export async function request(url: string, policy: RequestPolicy, init: RequestI
 export async function requestBytes(url: string, policy: RequestPolicy, init: RequestInit = {}) {
   try {
     const signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
-    const response = await ky(url, {
-      ...init,
-      signal,
-      timeout: policy.timeout,
-      retry: 0,
-      redirect: "manual",
-    });
+    const original = new URL(url);
+    let current = original;
+    let response: Response;
+    for (let hops = 0; ; hops++) {
+      response = await ky(current.href, {
+        ...init,
+        signal,
+        timeout: policy.timeout,
+        retry: 0,
+        redirect: "manual",
+        throwHttpErrors: false,
+      });
+      if (response.status >= 300 && response.status < 400 && policy.redirects === "same-domain") {
+        await response.body?.cancel();
+        if (hops === 3) throw new WorkerError("http-redirect-limit");
+        current = redirectTarget(original, current, response.headers.get("location"));
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new WorkerError(
+          `http-${response.status}`,
+          response.status === 429 || response.status >= 500,
+        );
+      }
+      break;
+    }
     const reader = response.body?.getReader();
     if (!reader) throw new WorkerError("empty-http-body");
     const chunks: Uint8Array[] = [];
@@ -45,12 +68,6 @@ export async function requestBytes(url: string, policy: RequestPolicy, init: Req
     }
     return Buffer.concat(chunks);
   } catch (error) {
-    if (error instanceof HTTPError) {
-      throw new WorkerError(
-        `http-${error.response.status}`,
-        error.response.status === 429 || error.response.status >= 500,
-      );
-    }
     if (
       error instanceof TimeoutError ||
       (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
@@ -60,4 +77,28 @@ export async function requestBytes(url: string, policy: RequestPolicy, init: Req
     if (error instanceof TypeError) throw new WorkerError("http-network-or-redirect", true);
     throw error;
   }
+}
+
+function redirectTarget(original: URL, current: URL, location: string | null): URL {
+  const target = location ? URL.parse(location, current) : null;
+  // A redirect that keeps the original host never reaches a new destination; anything else must
+  // stay on the original registrable domain and name a host, not an IP literal.
+  const sameHost = target?.hostname === original.hostname;
+  if (
+    !target ||
+    !HttpUrlSchema.safeParse(target.href).success ||
+    (!sameHost &&
+      (isIP(target.hostname.startsWith("[") ? target.hostname.slice(1, -1) : target.hostname) ||
+        registrableDomain(target.hostname) !== registrableDomain(original.hostname)))
+  )
+    throw new WorkerError("http-redirect-refused");
+  return target;
+}
+
+// Approximate the public suffix list: last two labels, or three for common category.cc suffixes
+// such as co.kr/or.kr/go.kr, co.uk and com.au. This is not a DNS/private-address filter.
+function registrableDomain(hostname: string): string {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const labels = /\.(?:co|or|go|ac|ne|re|pe|com|net|org|gov|edu)\.[a-z]{2}$/.test(host) ? 3 : 2;
+  return host.split(".").slice(-labels).join(".");
 }
