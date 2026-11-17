@@ -49,7 +49,7 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v3" } as const;
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v4" } as const;
 
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
