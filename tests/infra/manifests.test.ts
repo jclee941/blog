@@ -78,7 +78,10 @@ const Pod = z.looseObject({
     .default({}),
   volumes: z.array(Volume).default([]),
 });
-const Template = z.looseObject({ spec: Pod });
+const Template = z.looseObject({
+  metadata: z.looseObject({ labels: z.record(z.string(), z.string()) }).optional(),
+  spec: Pod,
+});
 
 const Doc = z.looseObject({
   apiVersion: z.string(),
@@ -86,6 +89,7 @@ const Doc = z.looseObject({
   metadata: z.looseObject({
     name: z.string(),
     namespace: z.string().optional(),
+    labels: z.record(z.string(), z.string()).optional(),
     annotations: z.record(z.string(), z.string()).optional(),
     finalizers: z.array(z.string()).optional(),
   }),
@@ -181,8 +185,13 @@ const AppProject = Doc.extend({
 const Application = Doc.extend({
   spec: z.looseObject({
     project: z.string(),
-    source: z.looseObject({ repoURL: z.string(), targetRevision: z.string() }),
+    source: z.looseObject({ repoURL: z.string(), targetRevision: z.string(), path: z.string() }),
     destination: z.looseObject({ namespace: z.string() }),
+    ignoreDifferences: z.array(z.unknown()),
+    syncPolicy: z.looseObject({
+      automated: z.looseObject({ prune: z.boolean(), selfHeal: z.boolean() }),
+      syncOptions: z.array(z.string()),
+    }),
   }),
 });
 
@@ -229,24 +238,36 @@ function volumeNamed(volumes: Volume[], name: string): Volume {
 }
 
 const blog = render("deploy/k3s");
-const ci = render("deploy/k3s/ci");
-const infra = render("deploy/k3s/infra");
 
 function podSpecs(docs: Doc[]) {
   return [
+    ...docs
+      .filter((d) => d.kind === "Pod")
+      .map((d) => ({
+        kind: d.kind,
+        name: d.metadata.name,
+        pod: Pod.parse(d["spec"]),
+      })),
     ...select(docs, "Deployment", Deployment).map((d) => ({
+      kind: d.kind,
       name: d.metadata.name,
       pod: d.spec.template.spec,
     })),
     ...select(docs, "StatefulSet", StatefulSet).map((d) => ({
+      kind: d.kind,
       name: d.metadata.name,
       pod: d.spec.template.spec,
     })),
     ...select(docs, "CronJob", CronJob).map((d) => ({
+      kind: d.kind,
       name: d.metadata.name,
       pod: d.spec.jobTemplate.spec.template.spec,
     })),
-    ...select(docs, "Job", Job).map((d) => ({ name: d.metadata.name, pod: d.spec.template.spec })),
+    ...select(docs, "Job", Job).map((d) => ({
+      kind: d.kind,
+      name: d.metadata.name,
+      pod: d.spec.template.spec,
+    })),
   ];
 }
 
@@ -263,14 +284,26 @@ describe("every root", () => {
       "PersistentVolume",
       "CustomResourceDefinition",
     ]);
-    for (const d of [...blog, ...ci, ...infra]) {
+    for (const d of blog) {
       expect(clusterScoped.has(d.kind), `${d.kind}/${d.metadata.name}`).toBe(false);
       expect(d.kind).not.toBe("Secret");
       expect(d.metadata.namespace, `${d.kind}/${d.metadata.name}`).toBeDefined();
     }
     expect(new Set(blog.map((d) => d.metadata.namespace))).toEqual(new Set(["blog"]));
-    expect(new Set(ci.map((d) => d.metadata.namespace))).toEqual(new Set(["blog-ci"]));
-    expect(new Set(infra.map((d) => d.metadata.namespace))).toEqual(new Set(["blog-infra"]));
+  });
+
+  test("the operator-managed blog namespace makes the runner exception visible", () => {
+    const ns = only(
+      parseDocs(readFileSync(`${root}ops/namespaces/blog.yaml`, "utf8")),
+      "Namespace",
+    );
+    expect(ns.kind).toBe("Namespace");
+    expect(ns.metadata.name).toBe("blog");
+    expect(ns.metadata.labels).toMatchObject({
+      "pod-security.kubernetes.io/enforce": "privileged",
+      "pod-security.kubernetes.io/warn": "restricted",
+      "pod-security.kubernetes.io/audit": "restricted",
+    });
   });
 });
 
@@ -278,7 +311,7 @@ describe("blog runtime", () => {
   const deployments = select(blog, "Deployment", Deployment);
   const cronJobs = select(blog, "CronJob", CronJob);
   const policies = select(blog, "NetworkPolicy", NetworkPolicy);
-  const db = only(select(blog, "StatefulSet", StatefulSet), "StatefulSet");
+  const db = named(select(blog, "StatefulSet", StatefulSet), "blog-db");
   const wordpress = named(deployments, "wordpress");
   const setup = only(select(blog, "Job", Job), "Job");
   const cronPod = (n: string) => named(cronJobs, n).spec.jobTemplate.spec.template.spec;
@@ -316,12 +349,18 @@ describe("blog runtime", () => {
   });
 
   test("workloads are non-root, read-only, unprivileged and use no default account or token", () => {
-    for (const { name, pod } of podSpecs(blog)) {
+    for (const { kind, name, pod } of podSpecs(blog)) {
+      // The runner needs root and the host Docker socket; namespace enforcement permits both.
+      if (kind === "StatefulSet" && name === "blog-runner") continue;
       expect(pod.securityContext.runAsNonRoot, name).toBe(true);
       expect(pod.securityContext.seccompProfile?.type, name).toBe("RuntimeDefault");
       expect(pod.serviceAccountName, name).toMatch(/^blog-/);
       expect(pod.automountServiceAccountToken, name).toBe(false);
+      for (const volume of pod.volumes) expect(volume.hostPath, name).toBeUndefined();
+      for (const field of ["hostNetwork", "hostPID", "hostIPC"])
+        expect(pod[field], name).not.toBe(true);
       for (const c of allContainers(pod)) {
+        expect(c.securityContext.privileged, name).not.toBe(true);
         expect(c.securityContext.readOnlyRootFilesystem, name).toBe(true);
         expect(c.securityContext.allowPrivilegeEscalation, name).toBe(false);
         expect(c.securityContext.capabilities?.drop, name).toEqual(["ALL"]);
@@ -531,6 +570,8 @@ describe("blog runtime", () => {
     const deny = policy("default-deny");
     expect(deny.podSelector).toEqual({});
     expect(deny.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
+    expect(deny.ingress).toEqual([]);
+    expect(deny.egress).toEqual([]);
     expect(peers(policy("wordpress").ingress, 80, "from")).toEqual([
       "cloudflared",
       "worker",
@@ -551,8 +592,8 @@ describe("blog runtime", () => {
   });
 });
 
-describe("blog-ci runner", () => {
-  const sts = only(select(ci, "StatefulSet", StatefulSet), "StatefulSet");
+describe("blog runner", () => {
+  const sts = named(select(blog, "StatefulSet", StatefulSet), "blog-runner");
   const pod = sts.spec.template.spec;
   const c = only(pod.containers, "runner container");
 
@@ -573,7 +614,7 @@ describe("blog-ci runner", () => {
     expect(c.env.map((e) => e.name)).not.toContain("GITHUB_PAT_FILE");
     expect(pod.volumes.map((v) => v.name)).not.toContain("github-pat");
     const registration = volumeNamed(pod.volumes, "registration").secret;
-    expect(registration?.secretName).toBe("blog-ci-runner-registration");
+    expect(registration?.secretName).toBe("blog-runner-registration");
     expect(registration?.optional).toBe(true);
     expect(registration?.defaultMode).toBe(0o400);
     const mount = (name: string) =>
@@ -591,15 +632,67 @@ describe("blog-ci runner", () => {
 
   test("keeps registry auth and the docker socket", () => {
     expect(volumeNamed(pod.volumes, "docker-socket").hostPath?.path).toBe("/var/run/docker.sock");
-    expect(volumeNamed(pod.volumes, "registry-auth").secret?.secretName).toBe(
-      "blog-ci-registry-auth",
-    );
+    expect(volumeNamed(pod.volumes, "registry-auth").secret?.secretName).toBe("blog-registry-auth");
     expect(c.volumeMounts.map((m) => m.mountPath)).toContain("/root/.docker/config.json");
+  });
+
+  test("only the default deny, shared DNS and runner policy select the runner", () => {
+    const labels = sts.spec.template.metadata?.labels;
+    expect(labels?.["app.kubernetes.io/name"]).toBe("blog-runner");
+    const policies = select(blog, "NetworkPolicy", NetworkPolicy);
+    const runner = named(policies, "runner").spec;
+    expect(runner.podSelector).toEqual({
+      matchLabels: { "app.kubernetes.io/name": "blog-runner" },
+    });
+    expect(runner.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
+    expect(runner.ingress).toEqual([]);
+    expect(runner.egress.filter((rule) => rule.to.some((peer) => peer.ipBlock))).toEqual([
+      {
+        from: [],
+        to: [{ ipBlock: { cidr: "192.168.50.220/32" } }],
+        ports: [{ protocol: "TCP", port: 6443 }],
+      },
+      {
+        from: [],
+        to: [{ ipBlock: { cidr: "0.0.0.0/0", except: ["10.42.0.0/16", "10.43.0.0/16"] } }],
+        ports: [
+          { protocol: "TCP", port: 443 },
+          { protocol: "TCP", port: 5051 },
+        ],
+      },
+    ]);
+    const dns = named(policies, "allow-dns").spec;
+    expect(dns.podSelector).toEqual({});
+    expect(dns.policyTypes).toEqual(["Egress"]);
+    expect(dns.egress).toEqual([
+      {
+        from: [],
+        to: [
+          {
+            namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "kube-system" } },
+            podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+          },
+        ],
+        ports: [
+          { protocol: "UDP", port: 53 },
+          { protocol: "TCP", port: 53 },
+        ],
+      },
+    ]);
+    for (const { metadata, spec } of policies) {
+      if (["default-deny", "allow-dns", "runner"].includes(metadata.name)) continue;
+      const component = z
+        .strictObject({
+          matchLabels: z.strictObject({ "app.kubernetes.io/component": z.string() }),
+        })
+        .parse(spec.podSelector).matchLabels["app.kubernetes.io/component"];
+      expect(labels?.["app.kubernetes.io/component"], metadata.name).not.toBe(component);
+    }
   });
 });
 
-describe("blog-infra Terraform state access", () => {
-  const role = only(select(infra, "Role", Role), "Role");
+describe("Terraform state access in blog", () => {
+  const role = named(select(blog, "Role", Role), "terraform-state");
 
   const unnamedVerbs = (resource: string) =>
     new Set(
@@ -614,21 +707,18 @@ describe("blog-infra Terraform state access", () => {
         .flatMap((r) => r.verbs),
     );
 
-  test("grants the runner only Secret and Lease verbs inside blog-infra", () => {
+  test("grants the runner only Secret and Lease verbs inside blog", () => {
     expect(new Set(role.rules.flatMap((r) => r.resources))).toEqual(new Set(["secrets", "leases"]));
     expect(new Set(role.rules.flatMap((r) => r.verbs)).has("*")).toBe(false);
-    const binding = only(select(infra, "RoleBinding", RoleBinding), "RoleBinding");
+    const binding = named(select(blog, "RoleBinding", RoleBinding), "terraform-state");
     expect(binding.subjects).toEqual([
-      { kind: "ServiceAccount", name: "runner", namespace: "blog-ci" },
+      { kind: "ServiceAccount", name: "runner", namespace: "blog" },
     ]);
   });
 
-  test("covers the preflight verbs of .cicd/cloudflare/run.sh without a resource name", () => {
-    for (const resource of ["secrets", "leases"]) {
-      for (const verb of ["get", "create", "update"]) {
-        expect(unnamedVerbs(resource).has(verb), `${verb} ${resource}`).toBe(true);
-      }
-    }
+  test("covers preflight and limits unnamed access to create and Secret listing", () => {
+    expect(unnamedVerbs("secrets")).toEqual(new Set(["create", "list"]));
+    expect(unnamedVerbs("leases")).toEqual(new Set(["create"]));
   });
 
   test("grants get on the Cloudflare credentials Secret by name and no destructive verb on it", () => {
@@ -640,12 +730,17 @@ describe("blog-infra Terraform state access", () => {
     expect(unnamedVerbs("secrets").has("patch")).toBe(false);
   });
 
-  test("limits patch and delete to the state Secret and its lock Lease", () => {
+  test("limits named state and lock operations to the default workspace", () => {
+    expect(role.rules.flatMap((r) => r.resourceNames ?? []).toSorted()).toEqual([
+      "blog-cloudflare-credentials",
+      "lock-tfstate-default-cloudflare",
+      "tfstate-default-cloudflare",
+    ]);
     expect(namedVerbs("secrets", "tfstate-default-cloudflare")).toEqual(
-      new Set(["patch", "delete"]),
+      new Set(["get", "update", "patch", "delete"]),
     );
     expect(namedVerbs("leases", "lock-tfstate-default-cloudflare")).toEqual(
-      new Set(["patch", "delete"]),
+      new Set(["get", "update", "patch", "delete"]),
     );
     expect(unnamedVerbs("leases").has("delete")).toBe(false);
   });
@@ -657,7 +752,7 @@ describe("Argo CD scope", () => {
   const apps = select(docs, "Application", Application);
 
   test("each project reaches one namespace, one repository and no cluster-scoped kinds", () => {
-    expect(projects.map((p) => p.metadata.name).sort()).toEqual(["blog", "blog-ci", "blog-infra"]);
+    expect(projects.map((p) => p.metadata.name)).toEqual(["blog"]);
     for (const p of projects) {
       expect(p.spec.sourceRepos).toEqual(["git@github.com:jclee941/blog.git"]);
       expect(p.spec.destinations).toHaveLength(1);
@@ -669,16 +764,33 @@ describe("Argo CD scope", () => {
     const blogKinds = named(projects, "blog").spec.namespaceResourceWhitelist.map((r) => r.kind);
     expect(blogKinds).toContain("Job");
     expect(blogKinds).toContain("StatefulSet");
+    expect(blogKinds).toContain("ServiceAccount");
   });
 
   test("each application tracks main of the blog repository in its own project and namespace", () => {
-    expect(apps).toHaveLength(3);
+    expect(apps.map((app) => app.metadata.name)).toEqual(["blog"]);
     for (const a of apps) {
       expect(a.spec.project).toBe(a.metadata.name);
       expect(a.spec.source.repoURL).toBe("git@github.com:jclee941/blog.git");
       expect(a.spec.source.targetRevision).toBe("main");
+      expect(a.spec.source.path).toBe("deploy/k3s");
       expect(a.spec.destination.namespace).toBe(a.metadata.name);
       expect(a.metadata.finalizers).toBeUndefined();
     }
+  });
+
+  test("self-heals and prunes while respecting only the runner's live scale", () => {
+    const { spec } = named(apps, "blog");
+    expect(spec.syncPolicy.automated).toEqual({ prune: true, selfHeal: true });
+    expect(spec.syncPolicy.syncOptions).toContain("RespectIgnoreDifferences=true");
+    expect(spec.ignoreDifferences).toEqual([
+      {
+        group: "apps",
+        kind: "StatefulSet",
+        name: "blog-runner",
+        namespace: "blog",
+        jsonPointers: ["/spec/replicas"],
+      },
+    ]);
   });
 });

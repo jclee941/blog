@@ -79,7 +79,7 @@ test("fails closed when the state namespace denies access", async () => {
     stub(dir, "kubectl", `echo "kubectl $1" >> ${log}\n[ "$1" = auth ] && echo no\nexit 1`);
     const r = await run("apply", { ...trusted, KUBERNETES_SERVICE_HOST: "10.0.0.1" }, dir);
     expect(r.code).toBe(2);
-    expect(r.err).toContain("no 'get secrets'");
+    expect(r.err).toContain("no 'get secrets/tfstate-default-cloudflare' in blog");
     expect(readFileSync(log, "utf8")).not.toContain("terraform");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -92,10 +92,22 @@ test("fails closed when the credential Secret is unreadable", async () => {
     const log = join(dir, "calls.log");
     for (const c of ["terraform", "jq", "curl", "base64"])
       stub(dir, c, `echo "$(basename "$0")" >> ${log}\nexit 0`);
-    stub(dir, "kubectl", `[ "$1" = auth ] && echo yes && exit 0\nexit 1`);
+    stub(
+      dir,
+      "kubectl",
+      `case "$*" in
+  "auth can-i get secrets/tfstate-default-cloudflare -n blog" | \\
+  "auth can-i update secrets/tfstate-default-cloudflare -n blog" | \\
+  "auth can-i get leases.coordination.k8s.io/lock-tfstate-default-cloudflare -n blog" | \\
+  "auth can-i update leases.coordination.k8s.io/lock-tfstate-default-cloudflare -n blog" | \\
+  "auth can-i create secrets -n blog" | "auth can-i list secrets -n blog" | \\
+  "auth can-i create leases.coordination.k8s.io -n blog") echo yes; exit 0 ;;
+esac
+exit 1`,
+    );
     const r = await run("apply", { ...trusted, KUBERNETES_SERVICE_HOST: "10.0.0.1" }, dir);
     expect(r.code).toBe(2);
-    expect(r.err).toContain("cannot read Secret blog-infra/blog-cloudflare-credentials");
+    expect(r.err).toContain("cannot read Secret blog/blog-cloudflare-credentials");
     expect(() => readFileSync(log)).toThrow();
   } finally {
     rmSync(dir, { recursive: true, force: true });

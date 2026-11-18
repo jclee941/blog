@@ -1,4 +1,4 @@
-# Nothing may connect to the runner. It may resolve names, call the Kubernetes API on the node
+# Nothing may connect to the runner. DNS comes from the shared allow-dns policy. The runner can call the API
 # (Terraform state and the tunnel Secret), and reach GitHub / registries over the network; cluster
 # pod and service ranges are excluded from public egress. The model proxy is the sole explicit
 # cross-namespace workload exception for trusted draft-fix automation.
@@ -6,28 +6,20 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: runner
-  namespace: blog-ci
+  namespace: blog
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: blog-runner
   policyTypes: [Ingress, Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     # The API server is the node itself (the default "kubernetes" Service resolves to it).
     - to:
         - ipBlock:
             cidr: 192.168.50.220/32
       ports:
         - { protocol: TCP, port: 6443 }
-    # GitHub, npm and Cloudflare over HTTPS; the LAN registry on 443 and 5051.
+    # Model proxy for trusted draft-fix automation.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -37,6 +29,7 @@ spec:
               app.kubernetes.io/component: cpa-core
       ports:
         - { protocol: TCP, port: 8317 }
+    # GitHub, npm and Cloudflare over HTTPS; the LAN registry on 443 and 5051.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -1,7 +1,5 @@
-# Namespace "blog": WordPress + MariaDB, the tunnel connector, the WP-CLI setup hook and the
-# scheduled workers.
-# Every object names its namespace explicitly (no namespace transformer) so the cross-namespace
-# RoleBinding subject in rbac.yaml is rendered exactly as written. The Namespace object itself is
+# Namespace "blog": runtime, GitHub Actions runner and Terraform state RBAC.
+# Every object names its namespace explicitly (no namespace transformer). The Namespace object is
 # in ops/namespaces and is applied once by the operator, so Argo CD can never prune it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -15,6 +13,8 @@ resources:
   - connector.yaml
   - jobs.yaml
   - rbac.yaml
+  - runner.yaml
+  - runner-networkpolicy.yaml
 labels:
   - pairs:
       app.kubernetes.io/part-of: blog

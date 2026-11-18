@@ -52,11 +52,12 @@ Operator setup after merging both branches:
 
 1. Create repository Actions secret `BLOG_LLM_API_KEY` with a proxy API key.
 2. Enable the repository setting allowing GitHub Actions to create pull requests.
-3. Let the normal Argo CD `blog` and `blog-ci` syncs install the runtime read-only
+3. Let the normal Argo CD `blog` sync install the runtime read-only
    Role, six-success Job retention, and runner egress change. No new RBAC grant
    is needed beyond the issue watcher's Role.
-4. Ensure the proxy's own ingress policy, if present, admits `blog-ci` runner
-   pods. This repository only owns the source egress policy.
+4. Ensure the proxy's own ingress policy, if present, admits pods labeled
+   `app.kubernetes.io/name: blog-runner` from namespace `blog`. This repository
+   only owns the source egress policy.
 
 The runner's only added egress is TCP 8317 to pods labeled
 `app.kubernetes.io/component: cpa-core` in namespace `youtube`, matching the

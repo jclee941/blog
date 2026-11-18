@@ -32,9 +32,9 @@ const byName = new Map(workflows);
 const labels = (job: z.infer<typeof Job>) =>
   typeof job["runs-on"] === "string" ? [job["runs-on"]] : job["runs-on"];
 
-// The label set the blog runner actually registers with (deploy/k3s/ci/runner.yaml).
+// The label set the blog runner actually registers with (deploy/k3s/runner.yaml).
 const RunnerEnv = z.object({ name: z.string(), value: z.string().optional() }).loose();
-const runnerLabels = Bun.YAML.parse(readFileSync(join(root, "deploy/k3s/ci/runner.yaml"), "utf8"));
+const runnerLabels = Bun.YAML.parse(readFileSync(join(root, "deploy/k3s/runner.yaml"), "utf8"));
 const registered = z
   .array(z.unknown())
   .parse(runnerLabels)

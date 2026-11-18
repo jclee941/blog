@@ -34,7 +34,7 @@ RUN set -eux; \
     terraform version; kubectl version --client; bun --version; docker --version; docker buildx version; \
     git --version; jq --version; curl --version | head -n1; base64 --version | head -n1
 # Root is required to use the node's Docker socket (root:docker 0660, host group id unknown to the pod);
-# this is the documented host-root-equivalent exception of deploy/k3s/ci/runner.yaml.
+# this is the documented host-root-equivalent exception of deploy/k3s/runner.yaml.
 ENV RUNNER_ALLOW_RUNASROOT=1 \
     RUNNER_HOME=/home/runner \
     RUNNER_STATE_DIR=/runner-state \

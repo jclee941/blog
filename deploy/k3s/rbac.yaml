@@ -1,9 +1,50 @@
-# The domain workspace (infra/cloudflare) runs in blog-ci as ServiceAccount "runner" and writes exactly
-# one Secret here, the tunnel connector token. Job monitoring separately grants read-only
-# Jobs, pods and pod logs below; no other Secret access is granted.
-# NOTE: this goes beyond "Secret/Lease access only in blog-infra"; it is required by the domain
-# lane's kubernetes_secret_v1.connector_token. Delete this file (and its entry in kustomization.yaml)
-# if the token is delivered another way.
+# The default Cloudflare workspace stores its state in tfstate-default-cloudflare and locks
+# with lock-tfstate-default-cloudflare. This small workspace uses a single state Secret;
+# if the backend starts chunking state, grant access to the additional named chunks.
+# Kubernetes RBAC cannot limit create by name. Terraform lists Secrets by label, so the
+# unnamed list grant can read every blog Secret. The runner's host Docker socket already
+# gives it node-root-equivalent access. Keep individual get and write operations name-limited.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: terraform-state
+  namespace: blog
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, list]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [tfstate-default-cloudflare]
+    verbs: [get, update, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [blog-cloudflare-credentials]
+    verbs: [get]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [lock-tfstate-default-cloudflare]
+    verbs: [get, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: terraform-state
+  namespace: blog
+subjects:
+  - kind: ServiceAccount
+    name: runner
+    namespace: blog
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: terraform-state
+---
+# The Cloudflare workspace also manages the tunnel connector token through
+# kubernetes_secret_v1.connector_token.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -26,7 +67,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: runner
-    namespace: blog-ci
+    namespace: blog
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -64,7 +105,8 @@ roleRef:
   kind: Role
   name: wp-setup
 ---
-# job-watch.yml reads terminal jobs and their final daily-container result, never Secret data.
+# job-watch.yml reads terminal jobs and their final daily-container result.
+# This Role grants no Secret access; the runner's Terraform grants are separate.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -89,7 +131,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: runner
-    namespace: blog-ci
+    namespace: blog
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

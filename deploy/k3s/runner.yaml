@@ -1,31 +1,32 @@
 # Self-hosted GitHub Actions runner for jclee941/blog only (labels self-hosted,blog,k3s,docker).
 # Secrets are created by the operator outside Git and are blog-specific (never copied from sns/youtube):
-#   blog-ci-runner-registration  key registration_token  one-time (1 hour) runner registration token,
+#   blog-runner-registration  key registration_token  one-time (1 hour) runner registration token,
 #                                optional: only the first start reads it; delete the Secret afterwards.
 #                                Later starts restore the identity persisted on the runner-state volume.
-#   blog-ci-registry-auth  key .dockerconfigjson    docker auth for registry.jclee.me (blog account)
+#   blog-registry-auth  key .dockerconfigjson    docker auth for registry.jclee.me (blog account)
 #
 # DOCUMENTED EXCEPTION to the workload baseline: image builds use the node's Docker daemon, so this pod
 # mounts the host Docker socket and runs as root. That is host-root-equivalent for anything the
 # workflows run, exactly like the existing sns and youtube runners. Kept as narrow as it can be:
 # not privileged, no extra capabilities beyond the image default being dropped except what Docker
-# client use needs (none), no privilege escalation, and its own namespace labelled "privileged"
-# for Pod Security because hostPath is required. Only repository workflows from jclee941/blog can reach it.
+# client use needs (none), and no privilege escalation. The blog namespace enforces "privileged"
+# Pod Security to permit hostPath. Every other workload must pass the restricted manifest checks.
+# Only repository workflows from jclee941/blog can reach this runner.
 #
 # The ServiceAccount token is mounted on purpose: infra/cloudflare authenticates to Kubernetes in-cluster
-# as blog-ci/runner. Grants: blog-infra state/locks, one blog Secret, and read-only blog Jobs/pod logs.
+# as blog/runner. See rbac.yaml for Terraform state, tunnel token and job monitoring grants.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: runner
-  namespace: blog-ci
+  namespace: blog
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: blog-runner
-  namespace: blog-ci
+  namespace: blog
   labels:
     app.kubernetes.io/name: blog-runner
 spec:
@@ -59,7 +60,7 @@ spec:
             - { name: TZ, value: Asia/Seoul }
           securityContext:
             allowPrivilegeEscalation: false
-          # CPU request is tiny because the node's CPU requests are 5980m of 6000m.
+          # CPU request is tiny because the node's allocatable CPU is fully requested.
           resources:
             requests:
               cpu: 2m
@@ -84,9 +85,9 @@ spec:
         - name: docker-socket
           hostPath: { path: /var/run/docker.sock, type: Socket }
         - name: registration
-          secret: { secretName: blog-ci-runner-registration, defaultMode: 0400, optional: true }
+          secret: { secretName: blog-runner-registration, defaultMode: 0400, optional: true }
         - name: registry-auth
-          secret: { secretName: blog-ci-registry-auth, defaultMode: 0400 }
+          secret: { secretName: blog-registry-auth, defaultMode: 0400 }
   volumeClaimTemplates:
     - metadata:
         name: runner-state

@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-roots=(deploy/k3s deploy/k3s/ci deploy/k3s/infra)
+roots=(deploy/k3s)
 kube=(ssh -o BatchMode=yes -o ConnectTimeout=10 youtube kubectl --request-timeout=30s)
 
 for root in "${roots[@]}"; do

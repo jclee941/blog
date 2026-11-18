@@ -1,5 +1,5 @@
 # MariaDB for WordPress. Official image, LTS line 12.3, run directly as its mysql user (999) so the
-# namespace stays Pod Security "restricted": no gosu/root step, no capabilities, read-only root.
+# pod meets the restricted workload baseline: no gosu/root step, no capabilities, read-only root.
 # Passwords come only from the operator-created Secret "blog-db" (keys MARIADB_ROOT_PASSWORD,
 # MARIADB_PASSWORD) through the image's *_FILE variables; they are never environment values.
 # The data claim (data-blog-db-0, local-path) comes from volumeClaimTemplates: Argo CD does not
