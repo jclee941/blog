@@ -20,7 +20,7 @@ bun test --timeout 30000 ./tests/automation
 | `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles                                 |
 | `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                                         |
 | `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                         |
-| `LLM_MODEL`                                                                                         | `gemini-app-4-carbon`                                                                         |
+| `LLM_MODEL`                                                                                         | `gemini-app-4-hydrogen`                                                                       |
 | `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                                                   |
 | `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`                                |
 | `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                                                     |
