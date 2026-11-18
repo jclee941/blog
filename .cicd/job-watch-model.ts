@@ -113,7 +113,12 @@ export function readRun(job: TerminalJob, logs: string): Job {
   }
   switch (outcome.data.status) {
     case "failed":
-      return { ...job, succeeded: false, codes: [outcome.data.code], rejected: [] };
+      return {
+        ...job,
+        succeeded: false,
+        codes: outcome.data.code === "job-already-failed" ? [] : [outcome.data.code],
+        rejected: [],
+      };
     case "succeeded": {
       let result: unknown;
       try {

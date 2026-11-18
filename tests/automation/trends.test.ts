@@ -159,18 +159,18 @@ test("the next day's trends daily skips the trend already covered", async () => 
   ]);
 });
 
-test("without two fetchable news pages the job succeeds with a replayable no-op", async () => {
+test("permanent source failures without two fetchable pages give a replayable no-op", async () => {
   const f = await trendsFixture();
-  f.state.news["a2"] = 500;
-  f.state.news["b1"] = 429;
+  f.state.news["a2"] = 404;
+  f.state.news["b1"] = 403;
   const result = await run({ command: "daily" }, f.env);
   expect(JSON.parse(result)).toEqual({
     status: "skipped",
     code: "no-eligible-trend",
     rejected: [
       { keyword: "신형 스마트폰", code: "source-without-article-text" },
-      { keyword: "가을 단풍 명소", code: "http-500" },
-      { keyword: "프로농구 개막", code: "http-429" },
+      { keyword: "가을 단풍 명소", code: "http-404" },
+      { keyword: "프로농구 개막", code: "http-403" },
     ],
   });
   expect(await run({ command: "daily" }, f.env)).toBe(result);

@@ -24,6 +24,13 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 3000
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: daily
+              operator: In
+              values: [42]
       template:
         metadata:
           labels:
@@ -84,7 +91,7 @@ spec:
           containers:
             - name: daily
               image: registry.jclee.me/blog/app
-              command: ["bun", "run", "job:daily"]
+              command: ["bun", "automation/cli.ts", "daily"]
               envFrom:
                 - configMapRef:
                     name: blog-env
@@ -132,6 +139,136 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 1Gi
+---
+# Evening digest: one post listing the Korean day's published articles by category, built from stored
+# articles without a model call (no blog-llm Secret). Key digest:YYYY-MM-DD (KST); a replay of a
+# succeeded day prints its result again. Fewer than three articles ends skipped / too-few-articles.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: digest
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: worker
+spec:
+  schedule: "30 21 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: digest
+              operator: In
+              values: [42]
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: worker
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          # kube-router adds a new pod's IP to the NetworkPolicy sets about a second after start; until then
+          # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
+          initContainers:
+            - name: wait-network
+              image: registry.jclee.me/blog/app
+              command:
+                - bun
+                - -e
+                - |
+                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  for (let i = 0; i < 60; i++) {
+                    try {
+                      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
+                      process.exit(0);
+                    } catch {
+                      await Bun.sleep(1000);
+                    }
+                  }
+                  console.error("wait-network: WordPress unreachable after 60 attempts");
+                  process.exit(1);
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: digest
+              image: registry.jclee.me/blog/app
+              command: ["bun", "automation/cli.ts", "digest"]
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              env:
+                # Written by the wp-setup PostSync Job; publishing through the REST API needs both.
+                - name: WP_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_USER
+                - name: WP_APP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_APP_PASSWORD
+              resources:
+                requests:
+                  cpu: 2m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi
 ---
 # One-off migration of the article the retired static site already published (daily-2026-11-14) into
 # WordPress under a reader-friendly slug. Suspended: it never runs on a schedule. The operator starts it

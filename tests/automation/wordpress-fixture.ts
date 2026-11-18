@@ -133,6 +133,7 @@ export function wordpressFixture(credentials: {
     }
     const update = /^\/posts\/(\d+)$/.exec(path)?.[1];
     const post = state.posts.find((p) => String(p.id) === update);
+    if (post && req.method === "GET") return json({ ...post, link: `${url.origin}/${post.slug}/` });
     if (post && req.method === "POST") {
       const input = PostInputSchema.parse(await req.json());
       Object.assign(post, {

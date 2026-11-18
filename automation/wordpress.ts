@@ -1,15 +1,22 @@
 import { z } from "zod";
+import { HttpUrlSchema } from "../src/core";
 import type { Article, ArticleId, BlogStore, Lease } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { renderPost } from "./render";
+import type { PostBody } from "./render";
 import { articleImages } from "./images";
 
 const IdSchema = z.number().int().positive();
 const TermsSchema = z.array(z.object({ id: IdSchema, name: z.string(), slug: z.string() }));
 const CreatedSchema = z.object({ id: IdSchema });
 const PostSchema = z.object({ id: IdSchema, slug: z.string(), author: IdSchema });
-const CATEGORY_NAMES = {
+const PostLinkSchema = z.object({
+  link: HttpUrlSchema,
+  featured_media: z.number().int().nonnegative().default(0),
+});
+const DIGEST_CATEGORY = { name: "하루 정리", slug: "digest" } as const;
+export const CATEGORY_NAMES = {
   "developer-tools": "개발 도구",
   "server-operation": "서버 운영",
   automation: "자동화",
@@ -21,6 +28,13 @@ const CATEGORY_NAMES = {
   life: "생활·문화",
 } as const satisfies Record<Article["category"], string>;
 type CategoryTerm = { readonly name: string; readonly slug: string };
+type PostFields = PostBody & {
+  readonly status: "publish";
+  readonly categories: readonly number[];
+  readonly tags: readonly number[];
+};
+/** Where a post lives: its recorded-id job key, the slug to adopt or create, its creation date. */
+type PostTarget = { readonly key: string; readonly slug: string; readonly date: string };
 // Every status a live post can hold; trashed posts lose their slug in WordPress.
 const POST_STATUSES = "publish,future,draft,pending,private";
 const MAX_RESPONSE_BYTES = 5_000_000;
@@ -85,8 +99,58 @@ export async function publishPost(
   context: PublishContext,
   slug: string = article.slug,
 ): Promise<number> {
+  const { call } = context;
+  const target = { key: postKey(article.id), slug, date: article.publishedAt };
+  return savePost(context, target, async () => {
+    const tags: number[] = [];
+    for (const tag of article.tags) tags.push(await tagId(call, tag));
+    return {
+      ...renderPost(article, await articleImages(article, context)),
+      status: "publish",
+      categories: [
+        await categoryId(call, { name: CATEGORY_NAMES[article.category], slug: article.category }),
+      ],
+      tags,
+    };
+  });
+}
+
+/** Creates or updates the digest post of one Korean calendar day (YYYY-MM-DD). */
+export async function publishDigestPost(
+  context: PublishContext,
+  day: string,
+  body: PostBody,
+): Promise<number> {
+  const target = {
+    key: `wordpress-digest:${day}`,
+    slug: `digest-${day}`,
+    date: new Date().toISOString(),
+  };
+  return savePost(context, target, async () => ({
+    ...body,
+    status: "publish",
+    categories: [await categoryId(context.call, DIGEST_CATEGORY)],
+    tags: [],
+  }));
+}
+
+/** Public link and featured image of a post, or null when the post no longer exists. */
+export async function postLink(call: WordPressCall, id: number) {
+  try {
+    return PostLinkSchema.parse(await call(`/posts/${id}?context=edit`));
+  } catch (error) {
+    if (error instanceof WorkerError && error.code === "http-404") return null;
+    throw error;
+  }
+}
+
+async function savePost(
+  context: PublishContext,
+  target: PostTarget,
+  build: () => Promise<PostFields>,
+): Promise<number> {
   const { store, lease, call } = context;
-  const key = postKey(article.id);
+  const { key, slug } = target;
   const mapping = store.jobs.claim(lease, { key, kind: "publish" });
   const recorded = mapping.status === "succeeded" ? IdSchema.parse(Number(mapping.result)) : null;
   try {
@@ -102,16 +166,7 @@ export async function publishPost(
         );
       if (existing && existing.author !== me) throw new WorkerError("wordpress-slug-conflict");
     }
-    const tags: number[] = [];
-    for (const tag of article.tags) tags.push(await tagId(call, tag));
-    const fields = {
-      ...renderPost(article, await articleImages(article, context)),
-      status: "publish",
-      categories: [
-        await categoryId(call, { name: CATEGORY_NAMES[article.category], slug: article.category }),
-      ],
-      tags,
-    };
+    const fields = await build();
     if (recorded) {
       CreatedSchema.parse(await call(`/posts/${recorded}`, fields));
       return recorded;
@@ -119,7 +174,7 @@ export async function publishPost(
     const id = existing
       ? CreatedSchema.parse(await call(`/posts/${existing.id}`, fields)).id
       : CreatedSchema.parse(
-          await call("/posts", { ...fields, slug, date_gmt: article.publishedAt.slice(0, 19) }),
+          await call("/posts", { ...fields, slug, date_gmt: target.date.slice(0, 19) }),
         ).id;
     store.jobs.finish(lease, key, { status: "succeeded", result: String(id) });
     return id;

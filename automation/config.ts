@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolve } from "node:path";
-import { HttpUrlSchema } from "../src/core";
+import { HttpUrlSchema, TopicCategorySchema } from "../src/core";
 
 const positive = z.coerce.number().int().positive();
 const optionalSecret = z.preprocess(
@@ -32,6 +32,8 @@ const EnvSchema = z.object({
   TRENDS_RSS_URL: HttpUrlSchema.default("https://trends.google.com/trending/rss?geo=KR"),
   TRENDS_DENY_PATH: z.string().default(resolve("config/trends-deny.json")),
   TRENDS_MAX_CANDIDATES: positive.max(20).default(8),
+  // Safe candidates the classifier places in this category are tried first; "none" keeps feed order.
+  TOPIC_PRIORITY: z.enum(["none", ...TopicCategorySchema.options]).default("economy"),
   GOOGLE_NEWS_FALLBACK: z
     .enum(["true", "false"])
     .default("true")

@@ -140,23 +140,80 @@ test.each([
   expect(f.state.generationCount).toBe(0);
 });
 
-test("CLI missing credentials exits nonzero with a sanitized actionable status", async () => {
-  const f = await fixture();
-  const child = Bun.spawn([process.execPath, "run", "automation/cli.ts", "daily"], {
-    env: {
-      ...process.env,
-      BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
-      SOURCE_CONFIG_PATH: f.env.SOURCE_CONFIG_PATH,
-      WP_USER: "fixture-writer",
-      WP_APP_PASSWORD: "fixture-app-password",
-      LLM_API_KEY: "",
-    },
+function dailyCli(env: NodeJS.ProcessEnv) {
+  return Bun.spawn([process.execPath, "automation/cli.ts", "daily"], {
+    env: { ...process.env, ...env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
+}
+
+test("CLI stops retries after a permanent failure and recognizes its replay", async () => {
+  const f = await fixture();
+  const env = {
+    BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
+    SOURCE_CONFIG_PATH: f.env.SOURCE_CONFIG_PATH,
+    WP_USER: "fixture-writer",
+    WP_APP_PASSWORD: "fixture-app-password",
+    LLM_API_KEY: "",
+    PUBLISH_PERIOD: "day",
+  };
+  for (const code of ["model-not-configured", "job-already-failed"]) {
+    const child = dailyCli(env);
+    expect((await new Response(child.stderr).text()).trim()).toBe(
+      JSON.stringify({ status: "failed", code }),
+    );
+    expect(await child.exited).toBe(42);
+  }
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({
+    status: "failed",
+    error: "model-not-configured",
+    attempt: 1,
+  });
+});
+
+test("CLI can retry a busy lease and publish in the same hourly job", async () => {
+  const f = await fixture();
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const env = {
+    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
+    PUBLISH_PERIOD: "hour",
+  };
+  const lease = store.acquire("another-worker");
+  try {
+    const child = dailyCli(env);
+    expect((await new Response(child.stderr).text()).trim()).toBe(
+      '{"status":"failed","code":"storage-busy"}',
+    );
+    expect(await child.exited).toBe(1);
+  } finally {
+    store.release(lease);
+  }
+  const retry = dailyCli(env);
+  expect(await retry.exited).toBe(0);
+  expect(f.wp.posts).toHaveLength(1);
+});
+
+test("CLI logs a redacted error name and message before the final JSON line", async () => {
+  const f = await fixture();
+  const secret = "fixture-secret-in-path";
+  const child = dailyCli({
+    BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
+    SOURCE_CONFIG_PATH: `${f.env.BLOG_DATA_DIR}/missing/${secret}/${"x".repeat(400)}`,
+    WP_USER: "fixture-writer",
+    WP_APP_PASSWORD: "fixture-app-password",
+    LLM_API_KEY: secret,
+  });
   const stderr = await new Response(child.stderr).text();
-  expect(await child.exited).toBe(1);
-  expect(stderr).toContain("model-not-configured");
-  expect(stderr).not.toContain("fixture-only-key");
+  const [diagnostic = "", outcome] = stderr.trim().split("\n");
+  expect(await child.exited).toBe(42);
+  expect(diagnostic).toMatch(/^Worker error: \w+Error: |^Worker error: Error: /);
+  expect(diagnostic).toContain("[redacted]");
+  expect(diagnostic.length).toBeLessThanOrEqual(314);
+  expect(stderr).not.toContain(secret);
+  expect(stderr).not.toContain(f.env.BLOG_DATA_DIR);
+  expect(outcome).toBe('{"status":"failed","code":"worker-operational-failure"}');
+  expect(stderr.trimEnd().endsWith(outcome ?? "")).toBe(true);
 });

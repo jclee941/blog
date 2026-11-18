@@ -42,6 +42,7 @@ Run from the repository root or `/app` in the image:
 | `bun run format:check`                               | Bun formatter, using `.oxfmtrc.json`                                 |
 | `bun run test`                                       | Every test suite (core, automation, CI, infra, domain)               |
 | `bun run job:daily`                                  | Collect, generate, validate, approve and publish at most one article |
+| `bun run job:digest [YYYY-MM-DD]`                    | Publish the Korean day's digest post (today when omitted)            |
 | `bun run worker publish <article-id> [key]`          | Validate and publish a stored draft                                  |
 | `bun run worker refresh <article-id> <key>`          | Regenerate an existing article from current sources, same post       |
 | `bun run job:migrate-existing [<article-id> <slug>]` | Publish approved articles that have no recorded WordPress post       |
@@ -50,8 +51,10 @@ Run from the repository root or `/app` in the image:
 smoke-tests the worker image (`automation/README.md` documents worker configuration and failures).
 
 CLI work exits nonzero on missing model or WordPress configuration, validation failure, corrupt
-storage or a failed REST call, printing one sanitized `{"status":"failed","code":...}` line.
-Classified transient failures persist as `retryable`; permanent failures persist as `failed`.
+storage or a failed REST call, ending with a sanitized `{"status":"failed","code":...}` line.
+Unknown errors also print a bounded, redacted error name and message before that line.
+Transient failures persist as `retryable` and exit `1`. A failure recorded as `failed` exits `42`;
+so does a replay of that key, which reports `job-already-failed`.
 A successful idempotent replay returns the original job result without creating another post.
 
 ## Environment contract (worker)
@@ -118,8 +121,13 @@ The same article-generation and source-revision rules apply; a fallback topic
 uses the lead headline as its keyword and `null` traffic. Remembered picks and
 coverage use the existing durable job keys, and skipped results report article
 rejections from both providers. The six-cluster budget survives article rejection.
+If any candidate fails transiently and none can publish, the job retries those still
+eligible. Permanent candidate rejections are not retried under that key.
 Fallback discovery adds at most six feeds, 60 decode requests and 30 publisher
-fetches; its model budget is one safety call and up to 18 article calls. A daily
+fetches; its model budget is one safety call and up to 18 article calls. The safety call also
+suggests a topic category per keyword; within each provider, safe candidates in
+`TOPIC_PRIORITY` (default `economy`, `none` disables it) are tried first and the rest keep
+their traffic or section order. A daily
 trends run has one shared 2700-second cancellation budget so the added work
 cannot overrun the 3000-second Job deadline.
 
@@ -157,7 +165,9 @@ The `daily` command uses the configured UTC period. Day mode preserves job key
 `daily:YYYY-MM-DD` and article id `daily-YYYY-MM-DD`; hour mode uses job key
 `daily:YYYY-MM-DDTHH` and article id `daily-YYYY-MM-DD-HH`. Existing day-mode
 state remains valid. The WordPress slug comes from the model. A draft is
-persisted before approval and reused on retry. Updates keep the article id,
+persisted before approval and reused on retry. After approval, a daily retry resumes
+WordPress publication from the approved revision without rechecking its source URLs.
+Updates keep the article id,
 slug and first publication date.
 
 When no fresh eligible trend remains, the job is recorded as succeeded with
@@ -242,10 +252,21 @@ unused `releases` table from the retired static site; existing databases keep it
 ## Container contract
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
-command `["bun","run","job:daily"]`; Kubernetes runs `job:daily` every hour at minute 10
+command `["bun","run","job:daily"]`; Kubernetes calls `bun automation/cli.ts daily` directly
+every hour at minute 10
 (`10 * * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
-active deadline 3000 seconds, below the 3600-second period) and the
-suspended one-off CronJob `migrate-existing`. The image contains `/app/src`, `/app/automation`,
+active deadline 3000 seconds, below the 3600-second period). The daily pod failure policy
+fails the Job on exit `42`; other failures use the normal retry budget of two.
+CronJob `digest` runs `bun automation/cli.ts digest` at 21:30 (`30 21 * * *`, `Asia/Seoul`,
+active deadline 900 seconds, the same exit-`42` pod failure policy). It needs only the
+publisher Secret: the digest is built from stored articles and their WordPress posts with no
+model call. Key `digest:YYYY-MM-DD` (Korean day) publishes one post titled
+`오늘의 온도 하루 정리 - M월 D일` with slug `digest-YYYY-MM-DD` in category `digest` (하루 정리):
+the day's articles grouped by category (largest group first), each with its link and
+description, and the featured image of the most searched one as cover. Fewer than three
+published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
+The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
+The image also runs the suspended one-off CronJob `migrate-existing` and contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production
 `node_modules`. `/app` stays read-only; workers need writable `/data` and `/tmp`.
 

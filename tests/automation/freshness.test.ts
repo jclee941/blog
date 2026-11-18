@@ -51,6 +51,17 @@ test("generation receives the current date and time in Seoul across the UTC date
   expect(f.state.today).toBe("2026-11-18 08:30 KST");
 });
 
+test("a stale citation discovered during validation allows the next candidate to publish", async () => {
+  const f = await newsFixture(`<meta property="article:published_time" content="${FRESH}">`);
+  await run({ command: "daily" }, { ...f.env, SOURCE_MAX_AGE_HOURS: 24 });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(f.state.generationCount).toBe(2);
+  expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
+    `${f.server.url}news/b1`,
+    `${f.server.url}news/b2`,
+  ]);
+});
+
 test.each([
   [`<meta property="article:published_time" content="${FRESH}">`, NORMALIZED],
   [`<meta name="pubdate" content="${FRESH}">`, NORMALIZED],

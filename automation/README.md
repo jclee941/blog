@@ -6,6 +6,7 @@ through the REST API. Run from the package root (`/app` in the container).
 
 ```sh
 bun run job:daily                                      # scheduled post for the configured UTC period
+bun run job:digest [YYYY-MM-DD] [job-key]              # the Korean day's digest post (no model call)
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
 bun run job:migrate-existing [<article-id> <wp-slug>]  # publish approved, never-posted articles
@@ -109,7 +110,11 @@ creation even with `--force-new`.
 
 The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
 `Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
-deadline stays below the 3600-second publishing period.
+deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
+21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key
+`digest:YYYY-MM-DD`; with fewer than three articles it succeeds as `skipped` /
+`too-few-articles`. `TOPIC_PRIORITY=economy` (default; `none` disables) tries safe trend
+candidates that the safety classifier placed in that category first.
 
 `bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
 its own article (the public slug always comes from the model, never the date). If a post

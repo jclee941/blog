@@ -34,8 +34,11 @@ const MODEL_CONFIGURATION_FAILURES: ReadonlySet<string> = new Set([
 ]);
 
 export class CandidateFailures extends WorkerError {
-  constructor(readonly rejected: readonly Rejection[]) {
-    super("all-candidates-transient", true);
+  constructor(
+    readonly rejected: readonly Rejection[],
+    allTransient: boolean,
+  ) {
+    super(allTransient ? "all-candidates-transient" : "remaining-candidates-transient", true);
   }
 }
 
@@ -49,7 +52,7 @@ export async function selectArticle(
   write: WriteArticle,
 ): Promise<Selection> {
   const rejected: Rejection[] = [];
-  let allTransient = true;
+  let transientCount = 0;
   for await (const candidate of chooseTopics(context, id)) {
     let generating = false;
     try {
@@ -73,11 +76,13 @@ export async function selectArticle(
       )
         throw error;
       rejected.push({ keyword: candidate.keyword, code: error.code });
-      allTransient &&= error.transient;
       // A retry under the same key must be allowed to try transient candidates again.
-      if (!error.transient) rejectTrend(context, candidate.keyword, id);
+      if (error.transient) transientCount++;
+      else rejectTrend(context, candidate.keyword, id);
     }
   }
-  if (rejected.length && allTransient) throw new CandidateFailures(rejected);
+  // Even when some candidates were rejected permanently, another candidate may recover
+  // on the next pod. The permanent rejections are already excluded from that attempt.
+  if (transientCount) throw new CandidateFailures(rejected, transientCount === rejected.length);
   return { status: "skipped", rejected };
 }

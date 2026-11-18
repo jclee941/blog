@@ -39,7 +39,8 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                   |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                 |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` runs `10 * * * *` Asia/Seoul (`PUBLISH_PERIOD=hour`)           |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *` Asia/Seoul                |
+| Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call        |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                              |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, JSON-LD, IndexNow, Naver verification, ads.txt, sitemap scope      |
 | WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                |
@@ -125,12 +126,16 @@ bun run test           # all suites; needs kubectl (kustomize) + terraform 1.15.
 .cicd/build.sh identity   # print image tag, no Docker
 ops/validate.sh [--server]
 bun run job:daily | bun run worker publish|refresh <id> [key] | bun run job:migrate-existing
+bun run job:digest [YYYY-MM-DD]   # the Korean day's digest post; <3 articles -> skipped
 bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this period
 ```
 
 ## NOTES
 
 - No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
+  `TOPIC_PRIORITY=economy` tries candidates the safety classifier labels economy first.
+- `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
+  `/subscribe/` page recommend `/category/digest/feed/`); job-watch does not watch it yet.
 - `job-watch` (:50 hourly) files deduplicated `job-failure` issues; `job-fix-pr` drafts one fix
   PR per occurrence, never merges. The worker's final JSON line is their contract.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,

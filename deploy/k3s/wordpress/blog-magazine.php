@@ -285,35 +285,33 @@ add_action('generate_after_entry_content', function () {
 	<?php
 }, 4);
 
+// Subscribe block: full feed, the post's own category feed (calmer, the site posts about hourly),
+// and the /subscribe/ page that explains feed readers. Above the AI disclosure and the banner.
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
 		return;
 	}
-	$about = get_page_by_path('about');
-	printf(
-		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s</p>',
-		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : ''
-	);
-}, 5);
-
-// Coupang Partners dynamic banner (carousel, tracking code AF4097691) under each post, with the
-// disclosure the Fair Trade Commission requires next to affiliate links. Width 100% so the widget
-// fits phones; Coupang's script builds the iframe.
-add_action('generate_after_entry_content', function () {
-	if (!is_singular('post')) {
-		return;
+	$categories = get_the_category();
+	$category = $categories ? $categories[0] : null;
+	echo '<aside class="bm-subscribe" aria-labelledby="bm-subscribe-title"><h2 id="bm-subscribe-title">구독하기</h2>',
+		'<p>새 글은 거의 매시간 올라옵니다. 피드 리더(RSS)에 등록하면 새 글을 놓치지 않고 모아 볼 수 있습니다.</p><div class="bm-subscribe__links">',
+		'<a class="bm-subscribe__primary" href="', esc_url(get_feed_link()), '">전체 글 RSS 구독</a>';
+	if ($category instanceof WP_Term) {
+		printf(
+			'<a href="%s">%s 글만 받기</a>',
+			esc_url(get_category_feed_link($category)),
+			esc_html($category->name)
+		);
 	}
-	?>
-<aside class="bm-partners" aria-label="쿠팡 추천 상품">
-	<script src="https://ads-partners.coupang.com/g.js"></script>
-	<script>new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":""});</script>
-	<p class="bm-partners__note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
-</aside>
-	<?php
-}, 6);
+	$page = get_page_by_path('subscribe');
+	if ($page instanceof WP_Post) {
+		echo '<a href="', esc_url(get_permalink($page)), '">구독 방법 보기</a>';
+	}
+	echo '</div></aside>';
+}, 4);
 
 // Related posts: same category first, topped up with the latest posts, never the current one.
-add_action('generate_after_main_content', function () {
+add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
 		return;
 	}
@@ -354,7 +352,34 @@ add_action('generate_after_main_content', function () {
 		);
 	}
 	echo '</div></aside>';
-});
+}, 4);
+
+add_action('generate_after_entry_content', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	$about = get_page_by_path('about');
+	printf(
+		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s</p>',
+		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : ''
+	);
+}, 5);
+
+// Coupang Partners dynamic banner (carousel, tracking code AF4097691) under each post, with the
+// disclosure the Fair Trade Commission requires next to affiliate links. Width 100% so the widget
+// fits phones; Coupang's script builds the iframe.
+add_action('generate_after_entry_content', function () {
+	if (!is_singular('post')) {
+		return;
+	}
+	?>
+<aside class="bm-partners" aria-label="쿠팡 추천 상품">
+	<script src="https://ads-partners.coupang.com/g.js"></script>
+	<script>new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":""});</script>
+	<p class="bm-partners__note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
+</aside>
+	<?php
+}, 6);
 
 // --- Footer --------------------------------------------------------------------------------------
 
@@ -383,6 +408,12 @@ add_action('generate_before_copyright', function () {
 	if (is_string($categories) && trim($categories) !== '' && strpos($categories, 'cat-item-none') === false) {
 		echo '<nav class="bm-footer__col" aria-label="카테고리"><p class="bm-footer__head">카테고리</p><ul>', $categories, '</ul></nav>'; // phpcs:ignore -- core markup
 	}
+	echo '<nav class="bm-footer__col" aria-label="구독"><p class="bm-footer__head">구독</p><ul><li><a href="', esc_url(get_feed_link()), '">RSS 피드</a></li>';
+	$subscribe = get_page_by_path('subscribe');
+	if ($subscribe instanceof WP_Post) {
+		echo '<li><a href="', esc_url(get_permalink($subscribe)), '">구독 방법</a></li>';
+	}
+	echo '</ul></nav>';
 	if (has_nav_menu('bm_footer')) {
 		echo '<nav class="bm-footer__col" aria-label="사이트 정보"><p class="bm-footer__head">사이트 정보</p>';
 		wp_nav_menu(['theme_location' => 'bm_footer', 'container' => false, 'depth' => 1, 'fallback_cb' => false]);

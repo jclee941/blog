@@ -87,18 +87,29 @@ test.each(["preparation", "generation", "validation"] as const)(
   },
 );
 
-test("mixed permanent and transient candidate errors produce a skipped result with both rejections", async () => {
+test("a permanent source rejection does not discard another candidate's transient retry", async () => {
   const f = await candidatesFixture();
-  f.state.generationStatus = { [A]: 302, [B]: 503 };
-  const result = await run({ command: "daily" }, f.env);
-  expect(JSON.parse(result)).toEqual({
-    status: "skipped",
-    code: "no-eligible-trend",
+  f.state.news["a1"] = 403;
+  f.state.generationStatus[B] = 503;
+  const failure = await run({ command: "daily" }, f.env).catch((error: unknown) => error);
+  expect(failure).toMatchObject({
+    code: "remaining-candidates-transient",
+    transient: true,
     rejected: [
-      { keyword: A, code: "http-302" },
+      { keyword: A, code: "http-403" },
       { keyword: B, code: "http-503" },
     ],
   });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())?.status).toBe("retryable");
+  f.state.news["a1"] = PAGE;
+  f.state.generationStatus = {};
+  await run({ command: "daily" }, f.env);
+  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2 });
+  expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
+    `${f.server.url}news/b1`,
+    `${f.server.url}news/b2`,
+  ]);
 });
 
 test.each([401, 403, 404, 405, 415])(
@@ -159,6 +170,24 @@ test("a citation redirected within its domain is reachable during candidate vali
   expect(f.wp.posts).toHaveLength(1);
   expect(f.state.generationCount).toBe(1);
 });
+
+test.each([
+  ["economy", { [B]: "economy", [A]: "tech" }, "b"],
+  ["none", { [B]: "economy", [A]: "tech" }, "a"],
+  ["economy", { [A]: "tech", [B]: "sports" }, "a"],
+] as const)(
+  "priority %s with classifier categories %o publishes the candidate from news/%s",
+  async (priority, categories, prefix) => {
+    const f = await candidatesFixture();
+    f.state.modelCategories = categories;
+    await run({ command: "daily" }, { ...f.env, TOPIC_PRIORITY: priority });
+    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+    expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
+      `${f.server.url}news/${prefix}1`,
+      `${f.server.url}news/${prefix}2`,
+    ]);
+  },
+);
 
 function assertNever(value: never): never {
   throw new Error(`unexpected test stage ${String(value)}`);

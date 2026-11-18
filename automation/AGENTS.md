@@ -27,6 +27,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Article validation                    | `validate.ts`                                          | `validateArticle`, `checkPublicContent`                              |
 | Markdown -> post HTML                 | `render.ts`                                            | Raw HTML disabled; appends `참고 자료`                               |
 | WordPress REST                        | `wordpress.ts`                                         | create/adopt/update post, categories, tags                           |
+| Evening digest post                   | `digest.ts`                                            | `publishDigest`: day's posts by category, no model call              |
 | Prompts                               | `../prompts/*.md`                                      | `article`, `trend-article`, `trend-safety`, `article-image`          |
 | Config data                           | `../config/sources.json`, `../config/trends-deny.json` |                                                                      |
 
@@ -36,6 +37,11 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Keys: `PUBLISH_PERIOD=hour` (deployed) -> `daily:YYYY-MM-DDTHH`, id `daily-YYYY-MM-DD-HH`; `day`
   keeps `daily:YYYY-MM-DD`. Operator keys get their own id (`-<digest12>` suffix) and hit
   `daily-limit-reached` unless `--force-new`. `refresh` drafts under `refresh-<digest(key)>`.
+- `digest` key `digest:YYYY-MM-DD` (Korean day, `kstDay`); slug `digest-YYYY-MM-DD`, category
+  `digest`. Not an `Article`: no sources, no `MAX_NEW_ARTICLES` count. <3 posts -> `skipped` /
+  `too-few-articles`. Posts deleted in WordPress (404) are left out.
+- `classify` also returns a suggested category; `chooseTopics` tries `TOPIC_PRIORITY` (default
+  `economy`) candidates first per provider, stable otherwise.
 - Daily trends run shares one 2700 s signal (Job deadline 3000 s) for every network call.
 - WordPress credentials are checked (`connect`) before any source or model call.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
