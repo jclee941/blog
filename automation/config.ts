@@ -24,6 +24,11 @@ const EnvSchema = z.object({
   LLM_MODEL: z.string().min(1).max(120).default("gemini-app-4-carbon"),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
+  // true: strict json_schema per reply; false: plain JSON mode for models that stall on schemas.
+  LLM_STRICT_JSON: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
   WP_BASE_URL: HttpUrlSchema.default("http://blog.blog.svc.cluster.local:8080"),
   WP_USER: optionalSecret,
   WP_APP_PASSWORD: optionalSecret,

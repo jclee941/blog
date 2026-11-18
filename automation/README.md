@@ -15,21 +15,21 @@ bun test --timeout 30000 ./tests/automation
 
 ## Configuration
 
-| Variable                                                                                            | Default / use                                                                                 |
-| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`                                                                                     | `/data`; SQLite job state, sources, drafts, approved articles                                 |
-| `SOURCE_CONFIG_PATH`                                                                                | `config/sources.json`                                                                         |
-| `LLM_BASE_URL`                                                                                      | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                         |
-| `LLM_MODEL`                                                                                         | `gemini-app-4-carbon`                                                                         |
-| `LLM_API_KEY`                                                                                       | required for generation (Secret `blog-llm`)                                                   |
-| `PUBLISH_PERIOD`                                                                                    | `day` by default; `day` or `hour`; deployed workers use `hour`                                |
-| `WP_BASE_URL`                                                                                       | `http://blog.blog.svc.cluster.local:8080`                                                     |
-| `WP_USER`                                                                                           | WordPress user that owns automated posts (Secret)                                             |
-| `WP_APP_PASSWORD`                                                                                   | that user's application password (Secret)                                                     |
-| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                        |
-| `NEWS_MAX_AGE_HOURS`                                                                                | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible   |
-| `GOOGLE_NEWS_FALLBACK`                                                                              | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false` |
-| `GOOGLE_NEWS_BASE_URL`                                                                              | `https://news.google.com`; Google News feed and publisher-decoding endpoint base              |
+| Variable                                                                                                               | Default / use                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`                                                                                                        | `/data`; SQLite job state, sources, drafts, approved articles                                 |
+| `SOURCE_CONFIG_PATH`                                                                                                   | `config/sources.json`                                                                         |
+| `LLM_BASE_URL`                                                                                                         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                         |
+| `LLM_MODEL`                                                                                                            | `gemini-app-4-carbon`                                                                         |
+| `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                   |
+| `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                |
+| `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                     |
+| `WP_USER`                                                                                                              | WordPress user that owns automated posts (Secret)                                             |
+| `WP_APP_PASSWORD`                                                                                                      | that user's application password (Secret)                                                     |
+| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `LLM_STRICT_JSON`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                        |
+| `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible   |
+| `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false` |
+| `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base              |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
 source or model call when the WordPress credentials are absent.
