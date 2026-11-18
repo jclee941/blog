@@ -8,9 +8,18 @@ import { checkPublicContent, validateArticle } from "./validate";
 import { connect, publishPost, publishedPost } from "./wordpress";
 import { rememberTrend, trendPick } from "./trends";
 import { selectArticle } from "./candidates";
+import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
 
-export const CommandSchema = z.enum(["daily", "publish", "refresh", "migrate-existing"]);
+export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "migrate-existing"]);
+export class PermanentJobFailure extends WorkerError {
+  constructor(
+    code: string,
+    override readonly cause?: unknown,
+  ) {
+    super(code);
+  }
+}
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
 const PERIOD_LENGTH = { day: 10, hour: 13 } as const;
@@ -37,15 +46,20 @@ export type RunInput = {
   readonly forceNew?: boolean;
   /** migrate-existing only: WordPress slug for an article whose stored slug is not reader-friendly. */
   readonly slug?: string;
+  /** digest only: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
+  readonly day?: string;
 };
 export async function run(input: RunInput, env: Settings): Promise<string> {
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
+  const day = z.iso.date().parse(input.day ?? kstDay(new Date()));
   const key =
     input.key ??
     (input.command === "daily"
       ? `daily:${period}`
-      : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
+      : input.command === "digest"
+        ? `digest:${day}`
+        : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
   const lease = store.acquire(key);
   const cancellation = new AbortController();
   // Leave five minutes for the Job to shut down before its 3000-second deadline.
@@ -65,10 +79,12 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
   let claimed = false;
   let attempt = 1;
   try {
-    const job = store.jobs.claim(lease, {
-      key,
-      kind: input.command === "daily" ? "daily" : "publish",
-    });
+    const kind = input.command === "daily" ? "daily" : "publish";
+    const previousJob = store.jobs.get(key);
+    if (previousJob?.kind === kind && previousJob.status === "failed") {
+      throw new PermanentJobFailure("job-already-failed");
+    }
+    const job = store.jobs.claim(lease, { key, kind });
     if (job.status === "succeeded") return job.result ?? "";
     claimed = true;
     attempt = job.attempt;
@@ -88,12 +104,19 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
         const id = ArticleIdSchema.parse(
           input.command === "daily" ? dailyId(period, input.key) : input.articleId,
         );
+        const previous = store.content.getArticle(id);
+        if (input.command === "refresh" && !previous) throw new WorkerError("article-not-found");
+        if (input.command === "daily" && previous) {
+          // Approval follows source validation and precedes WordPress. Resume publishing that
+          // exact revision: a source going stale or offline cannot undo completed validation.
+          checkPublicContent(previous, env);
+          result = String(await publishPost(previous, wordpress));
+          break;
+        }
         // A trend article keeps the news sources chosen for it, on retry and on refresh.
         let trend = trendPick(store, id);
         let config =
           trend?.config ?? SourcesSchema.parse(await Bun.file(env.SOURCE_CONFIG_PATH).json());
-        const previous = store.content.getArticle(id);
-        if (input.command === "refresh" && !previous) throw new WorkerError("article-not-found");
         // A refresh needs its own durable draft identity: the original article's
         // older draft cannot stand in for generation that failed before saving.
         const draftId =
@@ -180,6 +203,9 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
         result = String(await publishPost(article, wordpress));
         break;
       }
+      case "digest":
+        result = await publishDigest(day, wordpress);
+        break;
       case "migrate-existing": {
         // Publishes approved articles that have no recorded post; recorded ones are left alone.
         const id = input.articleId === undefined ? null : ArticleIdSchema.parse(input.articleId);
@@ -202,11 +228,13 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     store.jobs.finish(lease, key, { status: "succeeded", result });
     return result;
   } catch (error) {
-    if (claimed && !leaseFailure)
-      store.jobs.finish(lease, key, {
-        status: isRetryable(error, attempt) ? "retryable" : "failed",
-        error: failureCode(error),
-      });
+    if (claimed && !leaseFailure) {
+      const status = isRetryable(error, attempt) ? "retryable" : "failed";
+      const code = failureCode(error);
+      store.jobs.finish(lease, key, { status, error: code });
+      // Tell the CLI to stop pod retries only after the terminal outcome is durable.
+      if (status === "failed") throw new PermanentJobFailure(code, error);
+    }
     throw error;
   } finally {
     clearInterval(timer);
@@ -230,6 +258,8 @@ function isRetryable(error: unknown, attempt: number): boolean {
   const code = failureCode(error);
   return (
     code === "http-timeout-or-cancelled" ||
+    code === "storage-busy" ||
+    code === "storage-lease-lost" ||
     (OUTPUT_FAILURES.has(code) && attempt < MAX_OUTPUT_ATTEMPTS)
   );
 }

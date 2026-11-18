@@ -92,6 +92,9 @@ function blog_meta_description(): string {
 }
 
 // Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
+// The comments feed is dead (comments are closed); keep only the main feed link in <head>.
+remove_action('wp_head', 'feed_links_extra', 3);
+
 // BlogPosting on posts (Google article rich results), WebSite with a search action on the front page.
 add_action('wp_head', function () {
 	$front = is_front_page() || is_home();
@@ -106,6 +109,11 @@ add_action('wp_head', function () {
 	$url = $post !== null ? (string) get_permalink($post) : home_url('/');
 	$title = $post !== null ? blog_plain_text(get_the_title($post)) : $site;
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
+	if ($image === '' && $post === null) {
+		// Home and archives: preview with the latest post's featured image.
+		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'meta_key' => '_thumbnail_id', 'fields' => 'ids']);
+		$image = $latest ? (string) get_the_post_thumbnail_url((int) $latest[0], 'full') : '';
+	}
 	$published = $article ? (string) get_post_time('c', true, $post) : '';
 	$modified = $article ? (string) get_post_modified_time('c', true, $post) : '';
 

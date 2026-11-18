@@ -13,7 +13,7 @@ CronJobs), `ci/` (`blog-ci` runner), `infra/` (`blog-infra` Terraform state RBAC
 | Task                              | File                                          | Notes                                                            |
 | --------------------------------- | --------------------------------------------- | ---------------------------------------------------------------- |
 | Root resources, ConfigMaps, image | `kustomization.yaml`                          | `blog-env`, `wordpress-*` generators; `images:` = bot            |
-| Worker/backup schedules           | `jobs.yaml`                                   | `daily` hourly :10, `migrate-existing` suspended, `backup` 04:00 |
+| Worker/backup schedules           | `jobs.yaml`                                   | `daily` :10, `digest` 21:30, `migrate-existing` off, `backup` 04 |
 | WordPress Deployment / Service    | `wordpress.yaml`                              | 1 Recreate replica; Service `blog` keeps port 8080               |
 | Database / volumes                | `mariadb.yaml`, `storage.yaml`                | StatefulSet PVC `Retain`; local-path + `nfs-nas` (backup)        |
 | Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`     | PostSync; init `core.sh` copies pinned core first                |

@@ -46,6 +46,8 @@ configMapGenerator:
       - GOOGLE_NEWS_FALLBACK=true
       - GOOGLE_NEWS_BASE_URL=https://news.google.com
       - MAX_NEW_ARTICLES=1
+      # Safe trend candidates in this category are tried first (none keeps traffic order).
+      - TOPIC_PRIORITY=economy
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=2000
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
@@ -91,5 +93,6 @@ configMapGenerator:
       - wordpress/wp-setup.sh
       - wordpress/backup.sh
       - wordpress/page-about.html
+      - wordpress/page-subscribe.html
       - wordpress/page-contact.html
       - wordpress/page-privacy-policy.html

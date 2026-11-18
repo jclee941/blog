@@ -143,6 +143,7 @@ ensure_category economy "경제"
 ensure_category society "사회"
 ensure_category tech "IT·과학"
 ensure_category life "생활·문화"
+ensure_category digest "하루 정리"
 
 # Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
 # this script. A page is created when missing; one this script manages (meta _blog_managed) or the
@@ -169,6 +170,7 @@ ensure_page() {
 	fi
 }
 ensure_page about "소개"
+ensure_page subscribe "구독"
 ensure_page contact "문의" open
 ensure_page privacy-policy "개인정보처리방침"
 wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --name=privacy-policy --field=ID | head -n 1)" >/dev/null
@@ -206,6 +208,18 @@ blog_menu_item($main, [
 	'menu-item-title' => '홈',
 	'menu-item-url' => home_url('/'),
 ]);
+// The evening digest is the low-volume way to follow the blog: listed right after home, even
+// before its first post.
+$digest = get_category_by_slug('digest');
+if ($digest instanceof WP_Term) {
+	blog_menu_item($main, [
+		'object' => 'category',
+		'object_id' => (int) $digest->term_id,
+		'menu-item-type' => 'taxonomy',
+		'menu-item-object' => 'category',
+		'menu-item-object-id' => (int) $digest->term_id,
+	]);
+}
 $hidden = blog_nav_hidden_category_ids();
 foreach (wp_get_nav_menu_items($main) ?: [] as $existing) {
 	if ($existing->object === 'category' && in_array((int) $existing->object_id, $hidden, true)) {
@@ -222,8 +236,18 @@ foreach (is_array($terms) ? $terms : [] as $term) {
 		'menu-item-object-id' => (int) $term->term_id,
 	]);
 }
+$subscribe = get_page_by_path('subscribe');
+if ($subscribe instanceof WP_Post) {
+	blog_menu_item($main, [
+		'object' => 'page',
+		'object_id' => (int) $subscribe->ID,
+		'menu-item-type' => 'post_type',
+		'menu-item-object' => 'page',
+		'menu-item-object-id' => (int) $subscribe->ID,
+	]);
+}
 $footer = blog_menu('푸터', 'bm_footer');
-foreach (['about', 'contact', 'privacy-policy'] as $slug) {
+foreach (['about', 'subscribe', 'contact', 'privacy-policy'] as $slug) {
 	$page = get_page_by_path($slug);
 	if ($page instanceof WP_Post) {
 		blog_menu_item($footer, [

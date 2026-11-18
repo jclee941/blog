@@ -24,6 +24,15 @@ test("failed worker result takes precedence over Kubernetes generic failure", ()
   expect(fingerprint(failure, failure.codes[0] ?? "")).toBe("daily:http-302");
 });
 
+test("replaying a failed job creates no issue and is not a successful run", () => {
+  const replay = readRun(
+    { ...failed, reason: "PodFailurePolicy" },
+    '{"status":"failed","code":"job-already-failed"}',
+  );
+  expect(replay).toMatchObject({ succeeded: false, codes: [] });
+  expect(plans({ jobs: [replay], issues: [], now })).toEqual([]);
+});
+
 test.each([
   ["article-too-short", false],
   ["no-new-source-revisions", false],

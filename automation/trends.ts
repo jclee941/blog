@@ -142,7 +142,12 @@ export async function* chooseTopics(context: TrendContext, id: ArticleId) {
       env,
       signal,
     );
-    for (const topic of candidates.filter((t) => allowed.has(t.keyword))) {
+    // The priority category goes first; a stable sort keeps traffic/section order otherwise.
+    const rank = (t: Candidate) => (allowed.get(t.keyword) === env.TOPIC_PRIORITY ? 0 : 1);
+    const ordered = candidates
+      .filter((t) => allowed.has(t.keyword))
+      .toSorted((a, b) => rank(a) - rank(b));
+    for (const topic of ordered) {
       yield {
         keyword: topic.keyword,
         async prepare() {

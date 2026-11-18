@@ -20,6 +20,8 @@ export async function fixture() {
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     trendCategory: "life",
+    // Category of articles from the official source list; empty keeps the template's.
+    sourceCategory: "",
     markdown: "",
     revision: "first",
     slug: "cron-concurrency-guide",
@@ -31,6 +33,8 @@ export async function fixture() {
     generationStatus: {} as Record<string, number>,
     // Keywords the safety classifier denies; every other topic is allowed.
     modelDeny: [] as string[],
+    // Category the safety classifier suggests per keyword; omitted keywords get none.
+    modelCategories: {} as Record<string, string>,
     classifyCount: 0,
     // Body length: filler repeats in the first answer and in an answer to an expansion request.
     repeats: 1,
@@ -109,6 +113,7 @@ export async function fixture() {
           const decisions = topics.data.topics.map(({ keyword }) => ({
             keyword,
             allow: !state.modelDeny.includes(keyword),
+            ...(state.modelCategories[keyword] ? { category: state.modelCategories[keyword] } : {}),
           }));
           return completion({ decisions });
         }
@@ -148,7 +153,7 @@ export async function fixture() {
         const links = used.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
         const article = {
           ...template,
-          category: request.trend ? state.trendCategory : template.category,
+          category: request.trend ? state.trendCategory : state.sourceCategory || template.category,
           slug: state.slug,
           title: `자동화 실행 ${state.revision}`,
           description: "실제 출처를 바탕으로 예약 작업을 설명합니다.",

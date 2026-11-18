@@ -66,7 +66,7 @@ test("refresh updates the same post in place and keeps its slug", async () => {
   expect(f.wp.posts[0]?.content).toContain("second 예약 작업");
 });
 
-test("a lost create response is adopted by slug on retry instead of posting twice", async () => {
+test("a lost create response is adopted on retry even if a validated source goes offline", async () => {
   const f = await fixture();
   f.wp.loseNextCreateResponse = true;
   const error = await run({ command: "daily" }, f.env).then(
@@ -74,6 +74,7 @@ test("a lost create response is adopted by slug on retry instead of posting twic
     (e: unknown) => e,
   );
   expect(error).toMatchObject({ code: "http-500" });
+  f.state.source = "redirect";
   const retried = await run({ command: "daily" }, f.env);
   expect(f.wp.posts.map((p) => String(p.id))).toEqual([retried]);
   expect(f.state.generationCount).toBe(1);

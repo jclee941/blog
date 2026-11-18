@@ -12,7 +12,12 @@ failed Job without a result uses its Kubernetes condition reason. Backup uses
 the Job condition, never its logs. Running jobs and individual failed retry
 pods of an ultimately successful Job do not cause issues.
 
-Each failed result becomes `<kind>:<code>`. A successful skipped daily run
+The daily Job stops retrying when the worker exits `42` after recording a
+permanent failure. A `job-already-failed` result also stops retries; the watcher
+ignores that replay for both issue creation and recovery. Other failed results
+become `<kind>:<code>`. For `worker-operational-failure`, check the worker's
+stderr for the redacted diagnostic immediately before the JSON outcome.
+A successful skipped daily run
 only reports rejection codes beginning `http-`, `invalid-external-data`, or
 `stale-source`. Other rejection codes are normal editorial decisions, including
 `article-too-short` and `no-new-source-revisions`. Adding another operational

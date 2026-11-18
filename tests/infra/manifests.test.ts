@@ -419,16 +419,49 @@ describe("blog runtime", () => {
     expect(cronJobs.map((j) => j.metadata.name).toSorted()).toEqual([
       "backup",
       "daily",
+      "digest",
       "migrate-existing",
     ]);
-    expect(only(cronPod("daily").containers, "daily").command).toEqual(["bun", "run", "job:daily"]);
+    expect(only(cronPod("daily").containers, "daily").command).toEqual([
+      "bun",
+      "automation/cli.ts",
+      "daily",
+    ]);
     expect([
       named(cronJobs, "daily").spec.suspend,
       named(cronJobs, "daily").spec["successfulJobsHistoryLimit"],
     ]).toEqual([undefined, 6]);
     expect(named(cronJobs, "daily").spec["schedule"]).toBe("10 * * * *");
     expect(named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
+    expect(named(cronJobs, "daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
+    expect(named(cronJobs, "daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
+      rules: [
+        {
+          action: "FailJob",
+          onExitCodes: { containerName: "daily", operator: "In", values: [42] },
+        },
+      ],
+    });
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
+    expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("economy");
+    // The evening digest summarizes the Korean day after its last hourly posts.
+    expect(only(cronPod("digest").containers, "digest").command).toEqual([
+      "bun",
+      "automation/cli.ts",
+      "digest",
+    ]);
+    expect(named(cronJobs, "digest").spec.suspend).toBeUndefined();
+    expect(named(cronJobs, "digest").spec["schedule"]).toBe("30 21 * * *");
+    expect(named(cronJobs, "digest").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
+    expect(named(cronJobs, "digest").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
+      rules: [
+        {
+          action: "FailJob",
+          onExitCodes: { containerName: "digest", operator: "In", values: [42] },
+        },
+      ],
+    });
+    expect(only(cronPod("digest").initContainers, "wait").name).toBe("wait-network");
     // The migration is an operator one-off (kubectl create job --from), never scheduled.
     expect(named(cronJobs, "migrate-existing").spec.suspend).toBe(true);
     expect(only(cronPod("migrate-existing").containers, "migrate").command).toEqual([
@@ -459,15 +492,19 @@ describe("blog runtime", () => {
     expect(volumeNamed(pod.volumes, "backup").persistentVolumeClaim?.claimName).toBe("blog-backup");
   });
 
-  test("both writers require the model key and the publisher credential", () => {
-    for (const job of ["daily", "migrate-existing"]) {
+  test("writers require the publisher credential and only article writers get the model key", () => {
+    for (const job of ["daily", "digest", "migrate-existing"]) {
       const env = only(cronPod(job).containers, `${job} container`).env;
       const ref = (n: string) =>
         only(
           env.filter((e) => e.name === n),
           n,
         ).valueFrom?.secretKeyRef;
-      expect(ref("LLM_API_KEY")).toEqual({ name: "blog-llm", key: "LLM_API_KEY" });
+      if (job === "digest") {
+        expect(env.some((e) => e.name === "LLM_API_KEY")).toBe(false);
+      } else {
+        expect(ref("LLM_API_KEY")).toEqual({ name: "blog-llm", key: "LLM_API_KEY" });
+      }
       expect(ref("WP_USER")).toEqual({ name: "blog-wp-publisher", key: "WP_USER" });
       expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
     }
