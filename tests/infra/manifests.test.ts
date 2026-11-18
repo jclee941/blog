@@ -460,6 +460,7 @@ describe("blog runtime", () => {
       "daily",
       "digest",
       "migrate-existing",
+      "visitors",
     ]);
     expect(only(cronPod("daily").containers, "daily").command).toEqual([
       "bun",
@@ -517,6 +518,16 @@ describe("blog runtime", () => {
         "jclee-prd",
       );
     }
+  });
+
+  test("the visitor report runs PHP against WordPress and reads Telegram settings from files", () => {
+    const pod = cronPod("visitors");
+    const c = only(pod.containers, "visitors container");
+    expect(c.command).toEqual(["php", "/scripts/visitors.php"]);
+    expect(only(pod.initContainers, "core").command).toEqual(["/bin/sh", "/scripts/core.sh"]);
+    expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
+    expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
+    expect(configMap("wordpress-scripts").data?.["visitors.php"]).toContain("blog-telegram");
   });
 
   test("backup dumps with the database image and reads wp-content read-only", () => {
@@ -579,9 +590,12 @@ describe("blog runtime", () => {
     ]);
     expect(peers(policy("mariadb").ingress, 3306, "from")).toEqual([
       "backup",
+      "visitors",
       "wordpress",
       "wp-setup",
     ]);
+    expect(peers(policy("visitors").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("visitors").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
     expect(peers(policy("wordpress").egress, 3306, "to")).toEqual(["mariadb"]);
     expect(peers(policy("wordpress").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
     expect(peers(policy("cloudflared").egress, 80, "to")).toEqual(["wordpress"]);

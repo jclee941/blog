@@ -507,3 +507,143 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 64Mi
+---
+# Visitor report to the blog's Telegram topic (script: wordpress/visitors.php). Same pod shape as the
+# wp-setup hook: init "core" copies the pinned WordPress core and wp-config into an emptyDir, then the
+# pinned WP-CLI image runs PHP against it, so Site Kit reads GA4 with the site's own Google connection.
+# Telegram settings are the operator-created Secret "blog-telegram" (TELEGRAM_BOT_TOKEN,
+# TELEGRAM_CHAT_ID, TELEGRAM_THREAD_ID), mounted as files.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: visitors
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: visitors
+spec:
+  schedule: "0 22 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: visitors
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            fsGroup: 33
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: core
+              image: docker.io/library/wordpress:7.1.4-php8.5-apache@sha256:ad1f0968c4241a683a6ca827b2b584fb6a27aecc899641f5b2cac56ece8a8472
+              command: ["/bin/sh", "/scripts/core.sh"]
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 32Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: docroot
+                  mountPath: /var/www/html
+                - name: wp-content
+                  mountPath: /var/www/html/wp-content
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          containers:
+            - name: visitors
+              image: docker.io/library/wordpress:cli-2.12.0-php8.5@sha256:d16fa67b450f61a8e16d738e502f29dd30daa08c5e7d2bc39a1e32ec29815aed
+              command: ["php", "/scripts/visitors.php"]
+              envFrom:
+                - configMapRef:
+                    name: wordpress-env
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: docroot
+                  mountPath: /var/www/html
+                - name: wp-content
+                  mountPath: /var/www/html/wp-content
+                - name: mu-plugins
+                  mountPath: /var/www/html/wp-content/mu-plugins
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: db-secret
+                  mountPath: /run/secrets/blog-db
+                  readOnly: true
+                - name: wp-keys
+                  mountPath: /run/secrets/blog-wp-keys
+                  readOnly: true
+                - name: telegram
+                  mountPath: /run/secrets/blog-telegram
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: docroot
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: wp-content
+              persistentVolumeClaim:
+                claimName: wp-content
+            - name: mu-plugins
+              configMap:
+                name: wordpress-mu-plugins
+            - name: scripts
+              configMap:
+                name: wordpress-scripts
+            - name: db-secret
+              secret:
+                secretName: blog-db
+                defaultMode: 0440
+                items:
+                  - key: MARIADB_PASSWORD
+                    path: MARIADB_PASSWORD
+            - name: wp-keys
+              secret:
+                secretName: blog-wp-keys
+                defaultMode: 0440
+            - name: telegram
+              secret:
+                secretName: blog-telegram
+                defaultMode: 0440
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
