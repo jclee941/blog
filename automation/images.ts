@@ -18,8 +18,25 @@ const GeneratedSchema = z.object({
 type Media = z.infer<typeof MediaSchema>;
 export type ArticleImages = {
   readonly featured: Media;
-  readonly body: Media;
+  /** One figure before each section from the second on (render.ts), in order. */
+  readonly body: readonly Media[];
 };
+const MAX_BODY_IMAGES = 3;
+// The first body role keeps its original slug so earlier posts recover their uploaded figure.
+const BODY_ROLES = ["body", "body-2", "body-3"] as const;
+type Role = "featured" | (typeof BODY_ROLES)[number];
+const COMPOSITION: Record<Role, string> = {
+  featured: "wide cover with one visual metaphor",
+  body: "complementary detail illustration with a different arrangement",
+  "body-2": "close-up of one symbolic object on a plain ground",
+  "body-3": "open scene seen from above with a different color emphasis",
+};
+
+/** Body figures go before the second and later sections, so a post with n sections has n - 1. */
+export function bodyImageCount(markdown: string): number {
+  const sections = markdown.match(/^## /gm)?.length ?? 0;
+  return Math.min(MAX_BODY_IMAGES, Math.max(1, sections - 1));
+}
 export type ImageContext = {
   readonly env: Settings;
   readonly signal: AbortSignal;
@@ -34,7 +51,8 @@ export async function articleImages(
   let stage = "lookup";
   try {
     const images: Media[] = [];
-    for (const role of ["featured", "body"] as const) {
+    const roles: Role[] = ["featured", ...BODY_ROLES.slice(0, bodyImageCount(article.markdown))];
+    for (const role of roles) {
       stage = "lookup";
       const slug = `illustration-${digest(article.id).slice(0, 24)}-${role}`;
       const [existing] = z
@@ -55,8 +73,10 @@ export async function articleImages(
       form.set("caption", "AI로 생성한 이미지");
       images.push(MediaSchema.parse(await context.call("/media", form)));
     }
-    const [featured, body] = images;
-    if (!featured || !body) throw new WorkerError("article-image-incomplete");
+    const [featured, ...body] = images;
+    if (!featured || body.length !== roles.length - 1) {
+      throw new WorkerError("article-image-incomplete");
+    }
     return { featured, body };
   } catch (error) {
     // Image publication is an optional external boundary. Article publication still succeeds.
@@ -78,11 +98,7 @@ export async function articleImages(
   }
 }
 
-async function generateImage(
-  article: Article,
-  role: "featured" | "body",
-  context: ImageContext,
-): Promise<Blob> {
+async function generateImage(article: Article, role: Role, context: ImageContext): Promise<Blob> {
   const { env, signal } = context;
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const instructions = await Bun.file(
@@ -101,7 +117,7 @@ async function generateImage(
         model: "gpt-image-2.5",
         n: 1,
         size: "1536x1024",
-        prompt: `${instructions}\nComposition: ${role === "featured" ? "wide cover with one visual metaphor" : "complementary detail illustration with a different arrangement"}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,
+        prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,
       }),
     },
   );

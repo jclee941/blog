@@ -20,11 +20,16 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
     autolinks: false,
   });
   if (images) {
-    const figure = `<figure class="wp-block-image"><img src="${Bun.escapeHTML(images.body.source_url)}" alt="${Bun.escapeHTML(images.body.alt_text)}" loading="lazy" decoding="async"><figcaption>AI로 생성한 이미지</figcaption></figure>\n`;
-    // Insert before the second section, or at the end when the body has a single section.
+    // Figure i goes before section i + 2, or at the end when the body has a single section.
+    // Inserting from the last offset keeps the earlier offsets valid.
     const headings = [...body.matchAll(/<h2(?:\s[^>]*)?>/g)];
-    const offset = headings[1]?.index ?? body.length;
-    body = `${body.slice(0, offset)}${figure}${body.slice(offset)}`;
+    for (let i = images.body.length - 1; i >= 0; i--) {
+      const media = images.body[i];
+      if (!media) continue;
+      const figure = `<figure class="wp-block-image"><img src="${Bun.escapeHTML(media.source_url)}" alt="${Bun.escapeHTML(media.alt_text)}" loading="lazy" decoding="async"><figcaption>AI로 생성한 이미지</figcaption></figure>\n`;
+      const offset = headings[i + 1]?.index ?? body.length;
+      body = `${body.slice(0, offset)}${figure}${body.slice(offset)}`;
+    }
   }
   const references = article.sources
     .map(
