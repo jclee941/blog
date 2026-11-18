@@ -217,3 +217,11 @@ test("CLI logs a redacted error name and message before the final JSON line", as
   expect(outcome).toBe('{"status":"failed","code":"worker-operational-failure"}');
   expect(stderr.trimEnd().endsWith(outcome ?? "")).toBe(true);
 });
+
+test("LLM_STRICT_JSON=false asks for plain JSON mode and still publishes", async () => {
+  const f = await fixture();
+  await run({ command: "daily" }, { ...f.env, LLM_STRICT_JSON: false });
+  expect(f.wp.posts).toHaveLength(1);
+  expect(f.state.responseFormats.length).toBeGreaterThan(0);
+  expect(new Set(f.state.responseFormats)).toEqual(new Set(["json_object"]));
+});

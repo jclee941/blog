@@ -36,6 +36,8 @@ export async function fixture() {
     // Category the safety classifier suggests per keyword; omitted keywords get none.
     modelCategories: {} as Record<string, string>,
     classifyCount: 0,
+    // response_format.type of every model call, in order.
+    responseFormats: [] as string[],
     // Body length: filler repeats in the first answer and in an answer to an expansion request.
     repeats: 1,
     expandedRepeats: null as number | null,
@@ -102,25 +104,32 @@ export async function fixture() {
         });
       }
       if (path === "/chat/completions") {
-        // Every model call asks for strict structured output with the schema of its own reply.
+        // A model call asks for JSON: strict structured output with the schema of its own reply,
+        // or plain JSON mode when LLM_STRICT_JSON is off.
         const input = z
           .object({
             messages: z.array(z.object({ content: z.string() })),
-            response_format: z.object({
-              type: z.literal("json_schema"),
-              json_schema: z.object({
-                name: z.enum(["decisions", "article"]),
-                strict: z.literal(true),
-                schema: z.looseObject({ type: z.literal("object") }),
+            response_format: z.discriminatedUnion("type", [
+              z.object({
+                type: z.literal("json_schema"),
+                json_schema: z.object({
+                  name: z.enum(["decisions", "article"]),
+                  strict: z.literal(true),
+                  schema: z.looseObject({ type: z.literal("object") }),
+                }),
               }),
-            }),
+              z.object({ type: z.literal("json_object") }),
+            ]),
           })
           .parse(await req.json());
         const content = input.messages[1]?.content;
         if (!content) return new Response(null, { status: 400 });
         const topics = TopicsSchema.safeParse(JSON.parse(content));
-        const schemaName = input.response_format.json_schema.name;
-        if (schemaName !== (topics.success ? "decisions" : "article")) {
+        state.responseFormats.push(input.response_format.type);
+        if (
+          input.response_format.type === "json_schema" &&
+          input.response_format.json_schema.name !== (topics.success ? "decisions" : "article")
+        ) {
           return new Response("wrong schema", { status: 400 });
         }
         if (topics.success) {

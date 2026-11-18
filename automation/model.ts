@@ -80,14 +80,18 @@ async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<st
         model: env.LLM_MODEL,
         max_tokens: input.maxTokens,
         temperature: 0.2,
-        response_format: {
-          type: "json_schema",
-          json_schema: {
-            name: input.schema.name,
-            strict: true,
-            schema: z.toJSONSchema(input.schema.type, { io: "input", unrepresentable: "any" }),
-          },
-        },
+        // Some models stall on a large strict schema (gemini-app-4-carbon on 2026-11-18), so plain JSON
+        // mode stays available; the reply is validated either way.
+        response_format: env.LLM_STRICT_JSON
+          ? {
+              type: "json_schema",
+              json_schema: {
+                name: input.schema.name,
+                strict: true,
+                schema: z.toJSONSchema(input.schema.type, { io: "input", unrepresentable: "any" }),
+              },
+            }
+          : { type: "json_object" },
         messages: [
           { role: "system", content: system },
           { role: "user", content: JSON.stringify(input.user) },
