@@ -91,10 +91,12 @@ function blog_meta_description(): string {
 	return trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($raw)));
 }
 
-// Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
-// The comments feed is dead (comments are closed); keep only the main feed link in <head>.
-remove_action('wp_head', 'feed_links_extra', 3);
+// Comments are closed, so no comments feed is advertised in <head>. feed_links_extra stays: it
+// advertises each category's own feed on category archives.
+add_filter('feed_links_show_comments_feed', '__return_false');
+add_filter('feed_links_extra_show_post_comments_feed', '__return_false');
 
+// Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
 // BlogPosting on posts (Google article rich results), WebSite with a search action on the front page.
 add_action('wp_head', function () {
 	$front = is_front_page() || is_home();
