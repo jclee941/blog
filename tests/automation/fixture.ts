@@ -144,7 +144,11 @@ export async function fixture() {
         state.generationCount++;
         if (state.model === "rate") return new Response("limited", { status: 429 });
         if (state.model === "invalid") return Response.json({ choices: [] });
-        if (state.model === "timeout") {
+        // timeout-once: only the first generation request stalls, like a web-app model that drops one.
+        if (
+          state.model === "timeout" ||
+          (state.model === "timeout-once" && state.generationCount === 1)
+        ) {
           return new Response(
             new ReadableStream({
               start(controller) {
