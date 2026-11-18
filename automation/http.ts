@@ -18,7 +18,15 @@ export type RequestPolicy = {
   readonly redirects?: "same-domain";
 };
 export async function request(url: string, policy: RequestPolicy, init: RequestInit = {}) {
-  return new TextDecoder("utf-8", { fatal: true }).decode(await requestBytes(url, policy, init));
+  const bytes = await requestBytes(url, policy, init);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    // A body that is not UTF-8 (for example an EUC-KR news page) is bad external data for this
+    // request only; as a WorkerError it stays inside the per-candidate failure boundary.
+    if (error instanceof TypeError) throw new WorkerError("invalid-external-data");
+    throw error;
+  }
 }
 export async function requestBytes(url: string, policy: RequestPolicy, init: RequestInit = {}) {
   try {

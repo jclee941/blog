@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { fetchSource } from "../../automation/collect";
-import { request } from "../../automation/http";
+import { WorkerError, request } from "../../automation/http";
 import { settings } from "../../automation/config";
 
 const PAGE = `<article><p>${"예약 작업은 동시 실행을 제어해야 합니다. ".repeat(20)}</p></article>`;
@@ -61,4 +61,18 @@ test("a fourth redirect is refused without requesting its destination", async ()
   );
   expect(failure).toMatchObject({ code: "http-redirect-limit" });
   expect(f.visits).toEqual(["/0", "/1", "/2", "/3"]);
+});
+
+test("a body that is not UTF-8 is a candidate-local invalid-external-data error", async () => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    // "한국" in EUC-KR: invalid as UTF-8.
+    fetch: () => new Response(new Uint8Array([0xc7, 0xd1, 0xb1, 0xb9])),
+  });
+  onTestFinished(() => server.stop(true));
+  const policy = { timeout: 2000, maxBytes: 50000, signal: new AbortController().signal };
+  const error = await request(server.url.href, policy).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(WorkerError);
+  expect(error).toMatchObject({ code: "invalid-external-data", transient: false });
 });
