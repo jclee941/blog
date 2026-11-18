@@ -73,6 +73,7 @@ have_bun="$(docker run --rm --network none --entrypoint bun "$image" --version)"
 # an empty writable data volume owned by UID 1000. Without WordPress credentials the daily worker must
 # load every module, open its SQLite state, parse its configuration and then fail closed with exactly
 # "wordpress-not-configured" before any source or model request (nothing can be published from here).
+# Missing configuration is a permanent failure: exit 42, which the CronJob podFailurePolicy never retries.
 hardening=(--network none --read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --tmpfs "/tmp:rw,size=64m")
 data=(--tmpfs "/data:rw,uid=1000,gid=1000,mode=0700")
 want_failure='{"status":"failed","code":"wordpress-not-configured"}'
@@ -80,8 +81,8 @@ set +e
 failure="$(docker run --rm "${hardening[@]}" "${data[@]}" "$image" 2>&1 >/dev/null)"
 rc=$?
 set -e
-if [ "$rc" != 1 ] || ! printf '%s\n' "$failure" | grep -Fxq "$want_failure"; then
-  die "worker without credentials: rc $rc, stderr '$failure' (want rc 1 and a $want_failure line)"
+if [ "$rc" != 42 ] || ! printf '%s\n' "$failure" | grep -Fxq "$want_failure"; then
+  die "worker without credentials: rc $rc, stderr '$failure' (want rc 42 and a $want_failure line)"
 fi
 # shellcheck disable=SC2016 # shell source for the container, expanded there, not here
 docker run --rm "${hardening[@]}" "${data[@]}" --entrypoint sh "$image" -c '
