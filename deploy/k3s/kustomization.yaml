@@ -52,9 +52,10 @@ configMapGenerator:
       - MIN_ARTICLE_CHARS=2000
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
       - LLM_MODEL=gemini-app-4-carbon
-      - LLM_TIMEOUT_MS=600000
-      # gemini-app-4-carbon stalls on strict json_schema; plain JSON mode, replies still validated.
-      - LLM_STRICT_JSON=false
+      # Per model request; a stalled request is retried up to 3 times (automation/model.ts chat()).
+      - LLM_TIMEOUT_MS=300000
+      # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).
+      - LLM_STRICT_JSON=true
       # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).
       - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080
   # WordPress configuration shared by the Deployment and the setup Job. wp-config.php reads every

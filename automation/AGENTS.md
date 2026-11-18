@@ -42,6 +42,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   `too-few-articles`. Posts deleted in WordPress (404) are left out.
 - `classify` also returns a suggested category; `chooseTopics` tries `TOPIC_PRIORITY` (default
   `economy`) candidates first per provider, stable otherwise.
+- A model request that times out is sent again, up to 3 attempts (`chat()`), inside the run signal.
 - Daily trends run shares one 2700 s signal (Job deadline 3000 s) for every network call.
 - WordPress credentials are checked (`connect`) before any source or model call.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).

@@ -225,3 +225,11 @@ test("LLM_STRICT_JSON=false asks for plain JSON mode and still publishes", async
   expect(f.state.responseFormats.length).toBeGreaterThan(0);
   expect(new Set(f.state.responseFormats)).toEqual(new Set(["json_object"]));
 });
+
+test("a model request that never answers is retried and the post still publishes", async () => {
+  const f = await fixture();
+  f.state.model = "timeout-once";
+  await run({ command: "daily" }, { ...f.env, LLM_TIMEOUT_MS: 200 });
+  expect(f.state.generationCount).toBe(2);
+  expect(f.wp.posts).toHaveLength(1);
+});

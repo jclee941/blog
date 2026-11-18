@@ -64,7 +64,22 @@ const SLUG_PLACEHOLDER = "short-english-topic-slug";
 const MAX_QUOTE_CHARS = 2000;
 const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v5" } as const;
 
+// A web-app model sometimes never answers one request but answers the next; the run's own signal
+// still bounds the total.
+const MODEL_ATTEMPTS = 3;
+
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await chatOnce(input, env, signal);
+    } catch (error) {
+      const stalled = error instanceof WorkerError && error.code === "http-timeout-or-cancelled";
+      if (!stalled || signal.aborted || attempt === MODEL_ATTEMPTS) throw error;
+    }
+  }
+}
+
+async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
   const response = await request(
@@ -80,7 +95,7 @@ async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<st
         model: env.LLM_MODEL,
         max_tokens: input.maxTokens,
         temperature: 0.2,
-        // Some models stall on a large strict schema (gemini-app-4-carbon on 2026-11-18), so plain JSON
+        // Strict output is slower on some models (gemini-app-4-carbon on 2026-11-18), so plain JSON
         // mode stays available; the reply is validated either way.
         response_format: env.LLM_STRICT_JSON
           ? {
