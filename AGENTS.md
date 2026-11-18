@@ -20,9 +20,9 @@ blog/
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
 ├── config/          # sources.json allow-list, trends-deny.json keyword deny list
 ├── db/              # SQLite schema v1
-├── deploy/k3s/      # Kustomize roots blog / ci / infra + wordpress/ assets (own AGENTS.md)
-├── ops/             # namespaces + Argo CD apps (operator-applied once), validate.sh
-├── infra/cloudflare/# Terraform: tunnel + DNS; state in k8s (blog-infra)
+├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
+├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
+├── infra/cloudflare/# Terraform: tunnel + DNS; state in namespace blog
 ├── .cicd/           # CI gate, image identity/pin, runner, job-watch + fix-pr bots (own AGENTS.md)
 ├── docs/            # architecture.md, editorial-discovery.md, licenses/
 ├── tests/           # core, automation, ci, infra (manifest asserts), domain (terraform)
@@ -106,8 +106,10 @@ blog/
   A later PR may need `gh api -X PUT repos/jclee941/blog/pulls/<n>/update-branch` after a pin.
   Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
 - Every k8s object names its namespace explicitly (no namespace transformer).
-- Node CPU requests are full (6000m/6000m): long-running blog pods request 1m, Jobs 2m; limits are real.
-  A new pod only fits into requests another pod gives back. Pod Security `restricted`.
+- Node CPU requests are full (6000m/6000m): runtime Deployments and MariaDB request 1m; the runner
+  requests 2m. A new pod only fits into requests another pod gives back. Limits are real.
+- Namespace `blog` enforces Pod Security `privileged` for the runner's host Docker socket.
+  `tests/infra/manifests.test.ts` checks the restricted baseline on every other workload.
 - Worker job keys are idempotent: a succeeded key replays its result, never re-posts. Hourly keys
   are `daily:YYYY-MM-DDTHH` (UTC); no eligible trend ends `skipped` / `no-eligible-trend`.
 - New pods race kube-router: connections fail until the pod IP joins the NetworkPolicy sets, so

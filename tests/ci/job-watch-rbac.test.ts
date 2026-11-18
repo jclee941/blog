@@ -37,9 +37,7 @@ test("job monitoring grants only Jobs/pods listing and pod log reads to the blog
     { apiGroups: [""], resources: ["pods"], verbs: ["get", "list"] },
     { apiGroups: [""], resources: ["pods/log"], verbs: ["get"] },
   ]);
-  expect(binding.subjects).toEqual([
-    { kind: "ServiceAccount", name: "runner", namespace: "blog-ci" },
-  ]);
+  expect(binding.subjects).toEqual([{ kind: "ServiceAccount", name: "runner", namespace: "blog" }]);
   expect(binding.roleRef).toEqual({
     apiGroup: "rbac.authorization.k8s.io",
     kind: "Role",
@@ -52,6 +50,7 @@ test("existing Secret writers retain their named Secret boundaries", () => {
   expect(roles.map((r) => r.metadata.name).toSorted()).toEqual([
     "connector-token-writer",
     "job-watch",
+    "terraform-state",
     "wp-setup",
   ]);
   for (const [name, secret] of [

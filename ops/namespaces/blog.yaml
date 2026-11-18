@@ -4,8 +4,11 @@ metadata:
   name: blog
   labels:
     app.kubernetes.io/part-of: blog
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/enforce-version: latest
+    # The runner uses the host Docker socket. Manifest tests enforce the restricted
+    # workload baseline for all other pods; admission still warns and audits.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
   annotations:
     # Applied once by the operator; not managed or prunable by Argo CD.
-    blog.jclee.me/purpose: runtime (web, tunnel connector, scheduled workers)
+    blog.jclee.me/purpose: runtime, GitHub Actions runner, and Terraform state

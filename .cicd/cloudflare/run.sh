@@ -11,7 +11,9 @@ case "$mode" in plan | apply) ;; *) echo "usage: run.sh plan|apply" >&2; exit 64
 
 die() { echo "domain: refusing to run: $*" >&2; exit 2; }
 
-STATE_NS="${BLOG_STATE_NAMESPACE:-blog-infra}"
+STATE_NS="${BLOG_STATE_NAMESPACE:-blog}"
+STATE_SECRET="tfstate-default-cloudflare"
+STATE_LEASE="lock-$STATE_SECRET"
 CRED_SECRET="blog-cloudflare-credentials"
 HOSTNAME_ALLOWED="blog.jclee.me"
 APEX_ALLOWED="jclee.me"
@@ -25,12 +27,18 @@ case "${GITHUB_EVENT_NAME:-}" in push | workflow_dispatch) ;; *) die "event ${GI
 
 # 2. Tooling and in-cluster identity (no kubeconfig fallback).
 for c in terraform kubectl jq curl base64; do command -v "$c" >/dev/null || die "missing command: $c"; done
-[ -n "${KUBERNETES_SERVICE_HOST:-}" ] || die "not running inside the cluster (blog-ci/runner ServiceAccount required)"
+[ -n "${KUBERNETES_SERVICE_HOST:-}" ] || die "not running inside the cluster (blog/runner ServiceAccount required)"
 
 # 3. Backend access: Secret + Lease in the state namespace, nothing else assumed.
 can() { [ "$(kubectl auth can-i "$1" "$2" -n "$STATE_NS" 2>/dev/null || true)" = "yes" ]; }
-for v in get create update; do can "$v" secrets || die "no '$v secrets' in $STATE_NS"; done
-for v in get create update; do can "$v" leases.coordination.k8s.io || die "no '$v leases' in $STATE_NS"; done
+require_access() { can "$1" "$2" || die "no '$1 $2' in $STATE_NS"; }
+for v in get update; do
+  require_access "$v" "secrets/$STATE_SECRET"
+  require_access "$v" "leases.coordination.k8s.io/$STATE_LEASE"
+done
+require_access create secrets
+require_access list secrets
+require_access create leases.coordination.k8s.io
 
 # 4. Credentials from the in-cluster Secret, exported without echoing.
 cred_json="$(kubectl get secret "$CRED_SECRET" -n "$STATE_NS" -o json 2>/dev/null)" || die "cannot read Secret $STATE_NS/$CRED_SECRET"

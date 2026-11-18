@@ -2,41 +2,40 @@
 
 Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl ...`.
 
-| Path               | Namespace    | Argo CD Application | Contents                                                                                                                                                                       |
-| ------------------ | ------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `deploy/k3s`       | `blog`       | `blog`              | WordPress, MariaDB, wp-setup PostSync Job, tunnel connector, daily/backup CronJobs, suspended migrate-existing CronJob, PVCs, Service `blog` (ClusterIP 8080), NetworkPolicies |
-| `deploy/k3s/ci`    | `blog-ci`    | `blog-ci`           | runner for `jclee941/blog` only                                                                                                                                                |
-| `deploy/k3s/infra` | `blog-infra` | `blog-infra`        | Role/Binding for Terraform state; no workloads                                                                                                                                 |
-| `ops/namespaces`   | -            | none                | the three Namespaces, applied once by the operator                                                                                                                             |
-| `ops/argocd`       | `argocd`     | none                | three AppProjects and Applications, applied once by the operator                                                                                                               |
+| Path             | Namespace | Argo CD Application | Contents                                                                                                                                                                  |
+| ---------------- | --------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy/k3s`     | `blog`    | `blog`              | WordPress, MariaDB, wp-setup PostSync Job, tunnel, CronJobs, PVCs, Service `blog` (ClusterIP 8080), NetworkPolicies, runner for `jclee941/blog`, and Terraform state RBAC |
+| `ops/namespaces` | -         | none                | the `blog` Namespace, applied by the operator                                                                                                                             |
+| `ops/argocd`     | `argocd`  | none                | the `blog` AppProject and Application, applied by the operator                                                                                                            |
 
 ## Validate (no changes persisted)
 
-    ops/validate.sh             # render all roots
+    ops/validate.sh             # render deploy/k3s
     ops/validate.sh --server    # plus server-side dry-run through ssh youtube
     bun test --timeout 30000 ./tests/infra
 
 ## Operator-created Secrets (never in Git)
 
-| Namespace    | Secret                                                          | Keys                                                                                                                                                               | Needed by                                   |
-| ------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| `argocd`     | `repo-blog` (label `argocd.argoproj.io/secret-type=repository`) | `type=git`, `url=git@github.com:jclee941/blog.git`, `sshPrivateKey` (new read-only deploy key)                                                                     | Argo CD                                     |
-| `blog-ci`    | `blog-ci-runner-registration` (optional)                        | `registration_token` (1-hour token from `gh api -X POST repos/jclee941/blog/actions/runners/registration-token --jq .token`; first start only, delete afterwards)  | runner                                      |
-| `blog-infra` | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`) |
-| `blog-ci`    | `blog-ci-registry-auth`                                         | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                      |
-| `blog`       | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily, migrate-existing (required)          |
-| `blog`       | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                   |
-| `blog`       | `blog-db`                                                       | `MARIADB_ROOT_PASSWORD`, `MARIADB_PASSWORD` (random, no `"` or `\`; e.g. `openssl rand -hex 24`)                                                                   | MariaDB, WordPress, wp-setup, backup        |
-| `blog`       | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup                         |
-| `blog`       | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                    |
-| `blog`       | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, migrate-existing                     |
+| Namespace | Secret                                                          | Keys                                                                                                                                                               | Needed by                                   |
+| --------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `argocd`  | `repo-blog` (label `argocd.argoproj.io/secret-type=repository`) | `type=git`, `url=git@github.com:jclee941/blog.git`, `sshPrivateKey` (new read-only deploy key)                                                                     | Argo CD                                     |
+| `blog`    | `blog-runner-registration` (optional)                           | `registration_token` (1-hour token from `gh api -X POST repos/jclee941/blog/actions/runners/registration-token --jq .token`; first start only, delete afterwards)  | runner                                      |
+| `blog`    | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`) |
+| `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                      |
+| `blog`    | `tfstate-default-cloudflare`                                    | `tfstate` (written by Terraform; preserve the data, labels and annotations during migration)                                                                       | Terraform Kubernetes backend                |
+| `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily, migrate-existing (required)          |
+| `blog`    | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                   |
+| `blog`    | `blog-db`                                                       | `MARIADB_ROOT_PASSWORD`, `MARIADB_PASSWORD` (random, no `"` or `\`; e.g. `openssl rand -hex 24`)                                                                   | MariaDB, WordPress, wp-setup, backup        |
+| `blog`    | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup                         |
+| `blog`    | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                    |
+| `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, migrate-existing                     |
 
 Create each from a file or stdin so the value never appears in argv or shell history, for example
 `kubectl -n blog create secret generic blog-llm --from-file=LLM_API_KEY=/dev/stdin`.
 
 ## Runner image
 
-`deploy/k3s/ci/runner.yaml` uses
+`deploy/k3s/runner.yaml` uses
 `registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f`
 (tag from the sources in `.cicd/runner`, index digest from the one-time push on 2026-11-14). When the runner
 sources change, rebuild and push the new tag, then replace both tag and digest on that image line. The runner keeps its identity on the
@@ -57,14 +56,33 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
    It is idempotent (a succeeded run replays its result; an already-posted article is skipped).
    Search Console, Analytics and AdSense are connected by the site owner in wp-admin through Site Kit.
 
+## One-time namespace migration
+
+1. Pause the runner workflows and let active jobs finish, especially the Cloudflare workflow.
+   Confirm the old Terraform state is unlocked and take a protected backup.
+2. Copy `tfstate-default-cloudflare` and `blog-cloudflare-credentials` from `blog-infra` to `blog`.
+   Preserve the state Secret's data, labels and annotations, omitting server-generated metadata.
+   Do not copy the lock Lease. Recreate `blog-ci` Secret `blog-ci-registry-auth` as
+   `blog/blog-registry-auth`, preserving its data and type. Keep all values out of Git and logs.
+3. Apply `ops/namespaces/blog.yaml` to set `enforce: privileged`, then apply
+   `ops/argocd/applications.yaml`. Let the `blog` app sync the consolidated manifests.
+4. Scale `statefulset/blog-runner` in `blog-ci` to zero and wait until the pod has stopped to free
+   its CPU request. Remove its offline registration from GitHub so the new runner can use the
+   same name. Create `blog/blog-runner-registration` with a fresh token and restart the new pod
+   if it already started without the token. Verify it is online, then delete the registration Secret.
+5. Verify the domain workflow can plan against the copied state without recreating existing
+   resources. Resume runner workflows and delete the retired `blog-ci` and `blog-infra`
+   Applications, AppProjects and namespaces only after the new runner and state are verified.
+
 ## Known limits
 
 - The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new
   pod schedules only into requests a running pod gives back. Long-running blog pods (WordPress, MariaDB,
   connector) request 1m each and wp-setup 1m; the 2m daily/backup Jobs fit into that slack. Limits are real.
   Memory is not constrained.
-- WordPress and MariaDB run non-root under the namespace's `restricted` Pod Security level (Apache binds port 80
-  through the allowed sysctl `net.ipv4.ip_unprivileged_port_start=0`). Backups: `/backup/wordpress/<stamp>` on
+- Namespace Pod Security enforces `privileged` for the runner's host Docker socket and audits/warns
+  at `restricted`. Manifest tests check the restricted baseline for all other pods. WordPress and MariaDB
+  run non-root (Apache binds port 80 through `net.ipv4.ip_unprivileged_port_start=0`). Backups: `/backup/wordpress/<stamp>` on
   `blog-backup`, newest 7 kept; restore steps are in `deploy/k3s/wordpress/backup.sh`.
 - local-path reclaims with Delete. The PVCs carry `Prune=false,Delete=false`, but deleting the claim by
   hand still deletes the data.

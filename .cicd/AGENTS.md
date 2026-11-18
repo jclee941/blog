@@ -16,7 +16,7 @@ GitHub bots: `job-watch` (Job failures -> issues) and `job-fix-pr` (issues -> dr
 | Image tag / build / push           | `build.sh`                                      | `identity` needs no Docker; existing tags reused, never pushed over |
 | Pin image for Argo CD              | `release.sh`                                    | Rewrites only `images:` in `deploy/k3s`; exit 64/65/66              |
 | Runner image + bootstrap           | `runner/Dockerfile`, `runner/entrypoint.sh`     | One-time token -> identity on PVC; exit 78 on bad identity          |
-| Terraform plan/apply on runner     | `cloudflare/run.sh`                             | State Secret + Lease in `blog-infra`; fails closed                  |
+| Terraform plan/apply on runner     | `cloudflare/run.sh`                             | State Secret + Lease in `blog`; named RBAC preflight                |
 | Job scan entry (kubectl + GitHub)  | `job-watch.ts`                                  | kubectl bounded by a process timeout, not `--request-timeout`       |
 | Job parsing, `isBug`, fingerprint  | `job-watch-model.ts`                            | Reads last JSON line past bun's trailing exit line                  |
 | Issue create/reopen/close plan     | `job-watch-plan.ts`                             | Pure; occurrences from hidden comments                              |

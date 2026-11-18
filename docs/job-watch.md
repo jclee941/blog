@@ -41,9 +41,9 @@ are read for recovery evidence but do not create new failure reports.
 An unavailable API or logs request fails the watcher rather than treating
 missing evidence as recovery.
 
-The runner account `blog-ci/runner` needs Role `job-watch` in namespace `blog`:
-get/list Jobs and pods, plus get pods/log. The Role and binding live in the
-runtime Kustomize root because each Argo CD project owns one namespace.
-No write access to workloads or Secret read access is added.
+The runner account `blog/runner` needs Role `job-watch` in namespace `blog`:
+get/list Jobs and pods, plus get pods/log. The Role and binding live in
+`deploy/k3s/rbac.yaml`. This Role grants no workload writes or Secret reads;
+Terraform's runner grants are separate.
 After merge, the normal Argo CD runtime sync installs this grant and the
 retention change. No operator secret is needed for the watcher.
