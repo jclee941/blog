@@ -76,12 +76,13 @@ async function runs(): Promise<readonly Job[]> {
     );
     const pod = pods.find((p) => p.status.phase === (job.succeeded ? "Succeeded" : "Failed"));
     // Deadline failures can have no main-container logs (for example a failed init container).
-    if (!pod?.status.containerStatuses.some((c) => c.name === "daily" && c.state.terminated)) {
+    // Worker CronJobs name their main container after the CronJob (daily, digest).
+    if (!pod?.status.containerStatuses.some((c) => c.name === job.kind && c.state.terminated)) {
       result.push(readRun(job, ""));
       continue;
     }
     result.push(
-      readRun(job, await kubectl(["logs", pod.metadata.name, "-c", "daily", "--tail=20"])),
+      readRun(job, await kubectl(["logs", pod.metadata.name, "-c", job.kind, "--tail=20"])),
     );
   }
   return result;

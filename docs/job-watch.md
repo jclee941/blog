@@ -5,9 +5,9 @@ It uses only its workflow token and the trusted blog runner. One concurrency
 group serializes all scans, including manual runs.
 
 The watcher discovers terminal Jobs by CronJob ownership, not a name prefix.
-It reports `daily` and `backup` failures completed in the last three hours.
-For `daily`, it reads only the last line from the final attempt's main
-container; a missing result on a completed Job is `missing-result`, while a
+It reports `daily`, `digest` and `backup` failures completed in the last three
+hours. For the worker Jobs (`daily`, `digest`), it reads only the last JSON line
+from the final attempt's main container (named after the CronJob); a missing result on a completed Job is `missing-result`, while a
 failed Job without a result uses its Kubernetes condition reason. Backup uses
 the Job condition, never its logs. Running jobs and individual failed retry
 pods of an ultimately successful Job do not cause issues.
@@ -34,7 +34,8 @@ and a bounded reproduction command are included; raw logs and environment
 values are never published.
 
 Daily issues close after six later successful daily outcomes without that
-fingerprint. Successful skips count unless they repeat the same bug.
+fingerprint; digest issues, which run once a day, close after one later
+successful digest run. Successful skips count unless they repeat the same bug.
 The CronJob retains six successful Jobs so the evidence survives between scans.
 Backup issues close after 24 hours without recurrence. Retained older Jobs
 are read for recovery evidence but do not create new failure reports.

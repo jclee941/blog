@@ -137,7 +137,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 - No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
   `TOPIC_PRIORITY=economy` tries candidates the safety classifier labels economy first.
 - `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
-  `/subscribe/` page recommend `/category/digest/feed/`); job-watch does not watch it yet.
+  `/subscribe/` page recommend `/category/digest/feed/`); job-watch reports its failures too.
 - `job-watch` (:50 hourly) files deduplicated `job-failure` issues; `job-fix-pr` drafts one fix
   PR per occurrence, never merges. The worker's final JSON line is their contract.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
