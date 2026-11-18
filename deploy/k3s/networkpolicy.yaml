@@ -93,6 +93,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: backup
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: visitors
       ports:
         - { protocol: TCP, port: 3306 }
 ---
@@ -221,3 +224,28 @@ spec:
               app.kubernetes.io/component: mariadb
       ports:
         - { protocol: TCP, port: 3306 }
+---
+# The visitor report reads WordPress's database and calls Google (Site Kit) and Telegram over HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: visitors
+  namespace: blog
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: visitors
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: mariadb
+      ports:
+        - { protocol: TCP, port: 3306 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
