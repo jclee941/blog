@@ -51,7 +51,7 @@ configMapGenerator:
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=2000
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
-      - LLM_MODEL=gemini-app-4-hydrogen
+      - LLM_MODEL=gemini-app-4-carbon
       - LLM_TIMEOUT_MS=120000
       # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).
       - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080

@@ -22,7 +22,7 @@ GitHub bots: `job-watch` (Job failures -> issues) and `job-fix-pr` (issues -> dr
 | Issue create/reopen/close plan     | `job-watch-plan.ts`                             | Pure; occurrences from hidden comments                              |
 | Fix candidate, context, diff parse | `fix-context.ts`                                | `contextPaths` map = what the model may edit                        |
 | Fix attempt orchestration          | `fix-agent.ts`                                  | Injected `AgentIO`; one issue per run                               |
-| Fix entry (env, model, git, REST)  | `fix-pr.ts`                                     | `BLOG_LLM_API_KEY`, `gemini-app-4-hydrogen` via CPA                 |
+| Fix entry (env, model, git, REST)  | `fix-pr.ts`                                     | `BLOG_LLM_API_KEY`, `gemini-app-4-carbon` via CPA                   |
 | GitHub REST client                 | `github.ts`                                     | ky, repo-scoped endpoints, `retry: 0`                               |
 | Behavior specs                     | `../docs/job-watch.md`, `../docs/job-fix-pr.md` | Read before changing either bot                                     |
 
