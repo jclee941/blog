@@ -55,6 +55,8 @@ type Chat = {
   readonly prompt: "article.md" | "trend-article.md" | "trend-safety.md";
   readonly user: unknown;
   readonly maxTokens: number;
+  /** Sent as a strict JSON schema; the reply is still parsed and repaired as untrusted data. */
+  readonly schema: Readonly<{ name: string; type: z.ZodType }>;
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
@@ -78,7 +80,14 @@ async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<st
         model: env.LLM_MODEL,
         max_tokens: input.maxTokens,
         temperature: 0.2,
-        response_format: { type: "json_object" },
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: input.schema.name,
+            strict: true,
+            schema: z.toJSONSchema(input.schema.type, { io: "input", unrepresentable: "any" }),
+          },
+        },
         messages: [
           { role: "system", content: system },
           { role: "user", content: JSON.stringify(input.user) },
@@ -101,7 +110,12 @@ export async function classify(
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, string | null>> {
   const content = await chat(
-    { prompt: "trend-safety.md", user: { topics }, maxTokens: 2000 },
+    {
+      prompt: "trend-safety.md",
+      user: { topics },
+      maxTokens: 2000,
+      schema: { name: "decisions", type: DecisionsSchema },
+    },
     env,
     signal,
   );
@@ -202,7 +216,12 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     }),
   };
   const content = await chat(
-    { prompt: input.trend ? "trend-article.md" : "article.md", user, maxTokens: 12000 },
+    {
+      prompt: input.trend ? "trend-article.md" : "article.md",
+      user,
+      maxTokens: 12000,
+      schema: { name: "article", type: OutputSchema },
+    },
     env,
     signal,
   );

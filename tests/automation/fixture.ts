@@ -102,12 +102,27 @@ export async function fixture() {
         });
       }
       if (path === "/chat/completions") {
+        // Every model call asks for strict structured output with the schema of its own reply.
         const input = z
-          .object({ messages: z.array(z.object({ content: z.string() })) })
+          .object({
+            messages: z.array(z.object({ content: z.string() })),
+            response_format: z.object({
+              type: z.literal("json_schema"),
+              json_schema: z.object({
+                name: z.enum(["decisions", "article"]),
+                strict: z.literal(true),
+                schema: z.looseObject({ type: z.literal("object") }),
+              }),
+            }),
+          })
           .parse(await req.json());
         const content = input.messages[1]?.content;
         if (!content) return new Response(null, { status: 400 });
         const topics = TopicsSchema.safeParse(JSON.parse(content));
+        const schemaName = input.response_format.json_schema.name;
+        if (schemaName !== (topics.success ? "decisions" : "article")) {
+          return new Response("wrong schema", { status: 400 });
+        }
         if (topics.success) {
           state.classifyCount++;
           const decisions = topics.data.topics.map(({ keyword }) => ({
