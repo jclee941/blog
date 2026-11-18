@@ -31,24 +31,24 @@ blog/
 
 ## WHERE TO LOOK
 
-| Task                         | Location                                                                                       | Notes                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                |
-| Model output repair          | `automation/model.ts` `generate()`                                                             | sources restored from template; quotes filtered (see NOTES)               |
-| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | gpt-image-2.5, WebP, featured + one in-body figure; failures non-fatal    |
-| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                      |
-| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                   |
-| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                    |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *` KST |
-| Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call           |
-| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                 |
-| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, JSON-LD, IndexNow, Naver verification, ads.txt, sitemap scope         |
-| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                   |
-| Manifest constraints         | `tests/infra/manifests.test.ts`                                                                | fails on security/resource drift                                          |
-| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies       |
-| Job-failure issues, fix PRs  | `.cicd/job-watch*.ts`, `.cicd/fix-*.ts`                                                        | specs: `docs/job-watch.md`, `docs/job-fix-pr.md`                          |
-| Image tag / release          | `.cicd/build.sh`, `.cicd/release.sh`, `.github/workflows/release.yml`                          |                                                                           |
-| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                           |
+| Task                         | Location                                                                                       | Notes                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                      |
+| Model output repair          | `automation/model.ts` `generate()`                                                             | sources restored from template; quotes filtered (see NOTES)                                     |
+| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | gpt-image-2.5, WebP, featured + 1-3 in-body figures (one per later section); failures non-fatal |
+| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                            |
+| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                         |
+| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                          |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *` KST                       |
+| Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call                                 |
+| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                       |
+| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, JSON-LD, IndexNow, Naver verification, ads.txt, sitemap scope                               |
+| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                         |
+| Manifest constraints         | `tests/infra/manifests.test.ts`                                                                | fails on security/resource drift                                                                |
+| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                             |
+| Job-failure issues, fix PRs  | `.cicd/job-watch*.ts`, `.cicd/fix-*.ts`                                                        | specs: `docs/job-watch.md`, `docs/job-fix-pr.md`                                                |
+| Image tag / release          | `.cicd/build.sh`, `.cicd/release.sh`, `.github/workflows/release.yml`                          |                                                                                                 |
+| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                 |
 
 ## CODE MAP
 

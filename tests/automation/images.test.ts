@@ -30,6 +30,26 @@ test("publication uploads two compact illustrations and places the disclosed bod
   }
 });
 
+test("a post with four sections gets a figure before each of sections two to four", async () => {
+  const f = await fixture();
+  const src = `[출처](${f.server.url}source)`;
+  f.state.markdown = ["하나", "둘", "셋", "넷"]
+    .map((t) => `## ${t}\n${t} 설명 ${src}`)
+    .join("\n\n");
+  await run({ command: "daily" }, f.env);
+  const [featured, ...body] = f.wp.media;
+  const post = f.wp.posts[0];
+  expect({ media: f.wp.media.length, images: f.state.imageCount }).toEqual({ media: 4, images: 4 });
+  expect(post?.featured_media).toBe(featured?.id);
+  const figure = (url: string | undefined) => `<figure class="wp-block-image"><img src="${url}"`;
+  for (const [i, title] of ["둘", "셋", "넷"].entries()) {
+    const at = post?.content.indexOf(figure(body[i]?.source_url)) ?? -1;
+    expect(at, title).toBeGreaterThan(-1);
+    expect(post?.content.indexOf(`<h2>${title}</h2>`), title).toBeGreaterThan(at);
+  }
+  expect(post?.content.match(/<figure /g)?.length).toBe(3);
+});
+
 test.each(["generation", "upload"] as const)(
   "image %s failure publishes text and records a distinct warning",
   async (stage) => {
