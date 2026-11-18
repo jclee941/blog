@@ -26,8 +26,8 @@ labels:
 # instead of running something unintended.
 images:
   - name: registry.jclee.me/blog/app
-    newTag: src-45d50214b894cf4d
-    digest: sha256:470dc70de3c18fb0f392c244262bda96c35fd9f2118dbe8d58f6b093c46ac247
+    newTag: src-dfe5629ba421688b
+    digest: sha256:980af3a0db759386d5d73be27c65ca6d0dc5eb0340ac35277b983e8a9ab8accc
 configMapGenerator:
   # Non-secret worker environment (automation/config.ts). Credentials are Secrets. Search Console,
   # Analytics and AdSense are configured in WordPress through Site Kit, not here.
