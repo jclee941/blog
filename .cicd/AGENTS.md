@@ -30,7 +30,7 @@ GitHub bots: `job-watch` (Job failures -> issues) and `job-fix-pr` (issues -> dr
 
 - Bot logic is split pure (`*-model.ts`, `*-plan.ts`, `fix-context.ts`) vs I/O entry
   (`job-watch.ts`, `fix-pr.ts`); tests in `tests/ci` drive the pure parts and `AgentIO` fakes.
-- Only CronJob-owned `daily`/`backup` Jobs count; operator-created runs are ignored.
+- Only CronJob-owned `daily`/`digest`/`backup` Jobs count; operator-created runs are ignored.
 - A skipped daily run is a bug only for `http-*`, `invalid-external-data`, `stale-source`;
   a new operational skip class means editing `isBug` and its table test.
 - Issue identity is the hidden fingerprint marker; fix attempts are keyed

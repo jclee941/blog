@@ -20,7 +20,8 @@ export type Plan = Readonly<{
   state: "open" | "closed";
 }>;
 const marker = (o: Occurrence) => `<!-- occurrence: ${JSON.stringify(o)} -->`;
-const key = (body: string) => body.match(/<!-- fingerprint: ((?:daily|backup):[\w-]+) -->/)?.[1];
+const key = (body: string) =>
+  body.match(/<!-- fingerprint: ((?:daily|digest|backup):[\w-]+) -->/)?.[1];
 const safe = (text: string) => text.replace(/[<>&`@\\|[\]\r\n]/g, " ").slice(0, 200);
 
 function occurrences(text: string): readonly Occurrence[] {
@@ -96,16 +97,19 @@ export function plans(
         .filter((job) => job.codes.some((code) => fingerprint(job, code) === fp))
         .map((job) => Date.parse(job.at)),
     );
+    // Daily issues need six later healthy hourly runs; the once-a-day digest needs one.
+    const kind = fp.slice(0, fp.indexOf(":"));
+    const needed = kind === "digest" ? 1 : 6;
     const healthy = input.jobs.filter(
       (j) =>
-        j.kind === "daily" &&
+        j.kind === kind &&
         j.succeeded &&
         Date.parse(j.at) > last &&
         !j.codes.some((c) => fingerprint(j, c) === fp),
     );
     const close = fp.startsWith("backup:")
       ? input.now - last >= 24 * 3_600_000
-      : healthy.length >= 6;
+      : healthy.length >= needed;
     if (issue?.state === "open" && close && fresh.length === 0) {
       const recovery = `<!-- recovered: ${latest.job} -->`;
       result.push({
@@ -116,7 +120,7 @@ export function plans(
         comments: issue.comments.some((c) => c.includes(recovery))
           ? []
           : [
-              `${recovery}\nNo recurrence ${fp.startsWith("daily:") ? "in 6 successful daily runs" : "for 24 hours"}.`,
+              `${recovery}\nNo recurrence ${kind === "backup" ? "for 24 hours" : `in ${needed} successful ${kind} run${needed === 1 ? "" : "s"}`}.`,
             ],
       });
     } else if (fresh.length || (issue?.state === "open" && body !== issue.body)) {

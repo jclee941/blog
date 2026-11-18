@@ -36,7 +36,7 @@ export function candidate(
   )
     return undefined;
   const fingerprint = issue.body?.match(
-    /<!-- fingerprint: ((?:daily|backup):[a-zA-Z0-9-]{1,80}) -->/,
+    /<!-- fingerprint: ((?:daily|digest|backup):[a-zA-Z0-9-]{1,80}) -->/,
   )?.[1];
   const count = issue.body?.match(/^Occurrences: ([1-9]\d*)$/m)?.[1];
   if (!fingerprint || !count) return undefined;
@@ -62,6 +62,13 @@ export function existingPR(
 export function contextPaths(fingerprint: string): readonly string[] {
   const [kind, code = ""] = fingerprint.split(":");
   if (kind === "backup") return ["deploy/k3s/wordpress/backup.sh"];
+  if (kind === "digest")
+    return [
+      "automation/digest.ts",
+      "automation/wordpress.ts",
+      "automation/worker.ts",
+      "tests/automation/digest.test.ts",
+    ];
   if (code.startsWith("http-"))
     return [
       "automation/http.ts",

@@ -52,6 +52,15 @@ test("a recorded attempt blocks the same occurrence but permits a new occurrence
   ]).toEqual([undefined, "<!-- fix-attempt: 42-3 -->"]);
 });
 
+test("a digest failure qualifies and gets the digest files as context", () => {
+  const digest = {
+    ...issue,
+    body: "<!-- fingerprint: digest:wordpress-http-500 -->\nOccurrences: 1",
+  };
+  expect(candidate(digest, [])?.fingerprint).toBe("digest:wordpress-http-500");
+  expect(contextPaths("digest:wordpress-http-500")).toContain("automation/digest.ts");
+});
+
 test("an untrusted marker cannot supply a job identity or occurrence", () => {
   expect(
     candidate({ ...issue, body: "<!-- fingerprint: ../../secret -->\nOccurrences: 2" }, []),

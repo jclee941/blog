@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const Code = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,79}$/);
 export const JobName = z.string().regex(/^[a-z0-9][a-z0-9.-]{0,252}$/);
-export const Kind = z.enum(["daily", "backup"]);
+export const Kind = z.enum(["daily", "digest", "backup"]);
 const Rejection = z.object({ keyword: z.string().max(200), code: Code }).readonly();
 const Outcome = z.discriminatedUnion("status", [
   z.object({ status: z.literal("failed"), code: Code }),

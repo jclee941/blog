@@ -77,7 +77,7 @@ test.each([
   expect(job.codes).toEqual([code]);
 });
 
-test("only terminal Jobs owned by the two CronJobs are monitored", () => {
+test("only terminal Jobs owned by the watched CronJobs are monitored", () => {
   const item = (name: string, type: string) => ({
     metadata: {
       name: `${name}-123`,
@@ -91,6 +91,7 @@ test("only terminal Jobs owned by the two CronJobs are monitored", () => {
       items: [
         item("daily", "Complete"),
         item("backup", "Failed"),
+        item("digest", "Failed"),
         item("migrate-existing", "Failed"),
         item("daily", "FailureTarget"),
       ],
@@ -98,6 +99,7 @@ test("only terminal Jobs owned by the two CronJobs are monitored", () => {
   ).toEqual([
     ["daily", true],
     ["backup", false],
+    ["digest", false],
   ]);
 });
 
@@ -188,6 +190,31 @@ test.each([5, 6])("daily recovery requires six later successful runs: %i", (coun
   const result = plans({ jobs: healthy(count), issues: [issue()], now: now + 7 * 3_600_000 });
   expect(result.map((p) => p.state)).toEqual(count === 6 ? ["closed"] : []);
 });
+
+test.each([
+  ["digest", 1, ["closed"]],
+  ["daily", 6, []],
+] as const)(
+  "a digest issue recovers after one later %s success: %i runs",
+  (kind, count, states) => {
+    const digestFailure = readRun(
+      { ...failed, name: "digest-1", kind: "digest" },
+      '{"status":"failed","code":"wordpress-http-500"}',
+    );
+    expect(fingerprint(digestFailure, digestFailure.codes[0] ?? "")).toBe(
+      "digest:wordpress-http-500",
+    );
+    const [created] = plans({ jobs: [digestFailure], issues: [], now });
+    if (!created) throw new Error("expected creation");
+    const later = healthy(count).map((j) => ({ ...j, kind }));
+    const result = plans({
+      jobs: later,
+      issues: [{ number: 7, state: "open", body: created.body, comments: [] }],
+      now: now + 7 * 3_600_000,
+    });
+    expect(result.map((p) => p.state)).toEqual([...states]);
+  },
+);
 
 test("a recurring skipped bug resets recovery even though Kubernetes marks the job successful", () => {
   const [last] = healthy(1);
