@@ -1,13 +1,10 @@
 import { z } from "zod";
-import { github } from "./github";
+import { GithubEnvironment, github } from "./github";
 import { readRun, terminalJobs } from "./job-watch-model";
 import { Issue, plans } from "./job-watch-plan";
+import { capture } from "./process";
 import type { Job } from "./job-watch-model";
 
-const Environment = z.object({
-  GITHUB_TOKEN: z.string().min(1),
-  GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-});
 const Pods = z.object({
   items: z.array(
     z.object({
@@ -36,18 +33,7 @@ class KubectlError extends Error {
 async function kubectl(args: readonly string[]): Promise<string> {
   // No --request-timeout: any client override flag makes kubectl skip the in-cluster config and
   // dial localhost:8080. The process deadline bounds the call instead.
-  const process = Bun.spawn(["kubectl", "-n", "blog", ...args], {
-    timeout: 30_000,
-    env: globalThis.process.env,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, , code] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.exited,
-  ]);
+  const { out, code } = await capture(["kubectl", "-n", "blog", ...args], { timeout: 30_000 });
   if (code !== 0) throw new KubectlError(args[0] ?? "");
   return out;
 }
@@ -89,7 +75,7 @@ async function runs(): Promise<readonly Job[]> {
 }
 
 async function main(): Promise<void> {
-  const env = Environment.parse(process.env);
+  const env = GithubEnvironment.parse(process.env);
   const { api, endpoint, pages } = github(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN);
   // Listing all states avoids search-index lag and finds closed issues for reopening.
   const issues = z
