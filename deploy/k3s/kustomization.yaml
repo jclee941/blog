@@ -19,15 +19,15 @@ labels:
   - pairs:
       app.kubernetes.io/part-of: blog
     includeSelectors: false
-# The only lines a release may edit: the worker image (daily and migrate-existing CronJobs). Replace this whole entry with the
+# The only lines a release may edit: the worker image (daily and digest CronJobs). Replace this whole entry with the
 # immutable reference that was actually built and pushed, either
 #   newTag: <immutable tag>     or     digest: sha256:<64 hex>
 # Until an image is published the tag below does not exist, so pods stay in ImagePullBackOff
 # instead of running something unintended.
 images:
   - name: registry.jclee.me/blog/app
-    newTag: src-3d061ca05f690c04
-    digest: sha256:5c8e93c71985aa5342c22b57b690c58dd95bba19457ff2fed4373f55df1c470c
+    newTag: src-1276774e89dc76cd
+    digest: sha256:cad2989036ad25a31d1c8497f3804495378cb352a0d2eb97e884a3202ec85f43
 configMapGenerator:
   # Non-secret worker environment (automation/config.ts). Credentials are Secrets. Search Console,
   # Analytics and AdSense are configured in WordPress through Site Kit, not here.
@@ -51,7 +51,7 @@ configMapGenerator:
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=2000
       - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
-      - LLM_MODEL=gemini-app-4-carbon
+      - LLM_MODEL=gemini-app-4-hydrogen
       # Per model request; a stalled request is retried up to 3 times (automation/model.ts chat()).
       - LLM_TIMEOUT_MS=300000
       # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).

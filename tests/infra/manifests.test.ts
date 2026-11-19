@@ -459,7 +459,6 @@ describe("blog runtime", () => {
       "backup",
       "daily",
       "digest",
-      "migrate-existing",
       "visitors",
     ]);
     expect(only(cronPod("daily").containers, "daily").command).toEqual([
@@ -502,15 +501,6 @@ describe("blog runtime", () => {
       ],
     });
     expect(only(cronPod("digest").initContainers, "wait").name).toBe("wait-network");
-    // The migration is an operator one-off (kubectl create job --from), never scheduled.
-    expect(named(cronJobs, "migrate-existing").spec.suspend).toBe(true);
-    expect(only(cronPod("migrate-existing").containers, "migrate").command).toEqual([
-      "bun",
-      "run",
-      "job:migrate-existing",
-      "daily-2026-11-14",
-      "bun-cron-kubernetes-cronjob",
-    ]);
     for (const j of cronJobs) {
       expect(j.spec.concurrencyPolicy).toBe("Forbid");
       expect(j.spec.timeZone).toBe("Asia/Seoul");
@@ -543,7 +533,7 @@ describe("blog runtime", () => {
   });
 
   test("writers require the publisher credential and only article writers get the model key", () => {
-    for (const job of ["daily", "digest", "migrate-existing"]) {
+    for (const job of ["daily", "digest"]) {
       const env = only(cronPod(job).containers, `${job} container`).env;
       const ref = (n: string) =>
         only(

@@ -23,12 +23,12 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 | `blog`    | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`)    |
 | `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                         |
 | `blog`    | `tfstate-default-cloudflare`                                    | `tfstate` (written by Terraform; preserve the data, labels and annotations during migration)                                                                       | Terraform Kubernetes backend                   |
-| `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily, migrate-existing (required)             |
+| `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily (required)                               |
 | `blog`    | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                      |
 | `blog`    | `blog-db`                                                       | `MARIADB_ROOT_PASSWORD`, `MARIADB_PASSWORD` (random, no `"` or `\`; e.g. `openssl rand -hex 24`)                                                                   | MariaDB, WordPress, wp-setup, backup, visitors |
 | `blog`    | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup, visitors                  |
 | `blog`    | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                       |
-| `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, migrate-existing                        |
+| `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, digest                                  |
 | `blog`    | `blog-telegram`                                                 | `TELEGRAM_BOT_TOKEN` (blog-only bot from @BotFather), `TELEGRAM_CHAT_ID` (forum supergroup), `TELEGRAM_THREAD_ID` (blog topic; the bot needs Manage Topics)        | visitors                                       |
 
 Create each from a file or stdin so the value never appears in argv or shell history, for example
@@ -48,14 +48,7 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
 2. CI builds and pushes the image, then replaces the `images:` entry in `deploy/k3s/kustomization.yaml`
    with the real immutable tag or digest. Until then pods stay in ImagePullBackOff.
 3. After `blog` is Synced/Healthy, the domain workspace creates the tunnel and `blog-cloudflared-token`.
-4. Once `blog-wp-publisher` exists (written by the wp-setup PostSync hook) and the release has pinned the
-   worker image, move the article the retired static site published into WordPress, once:
-
-       kubectl -n blog create job --from=cronjob/migrate-existing migrate-existing-manual
-       kubectl -n blog logs -f job/migrate-existing-manual
-
-   It is idempotent (a succeeded run replays its result; an already-posted article is skipped).
-   Search Console, Analytics and AdSense are connected by the site owner in wp-admin through Site Kit.
+4. Search Console, Analytics and AdSense are connected by the site owner in wp-admin through Site Kit.
 
 ## One-time namespace migration
 
@@ -75,11 +68,23 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
    resources. Resume runner workflows and delete the retired `blog-ci` and `blog-infra`
    Applications, AppProjects and namespaces only after the new runner and state are verified.
 
+## Release and CI
+
+`main` is protected by the GitHub ruleset `main` (no direct push, force push or deletion; PR with
+checks `check` and `image`, squash merge). After `ci` succeeds on main, `release.yml` builds the
+image on the runner and pins it in `deploy/k3s/kustomization.yaml` with the `blog-release` deploy key
+(repository secret `RELEASE_DEPLOY_KEY`) over `ssh.github.com:443`, because runner egress is 443
+only. A later PR may need its branch updated after a pin commit. Rollback is a revert PR of the pin.
+
+Repository secret `BLOG_LLM_API_KEY` feeds `job-fix-pr`. The `job-watch` workflow (minute 50) is
+described in `docs/job-watch.md`.
+
 ## Known limits
 
 - The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new
   pod schedules only into requests a running pod gives back. Long-running blog pods (WordPress, MariaDB,
   connector) request 1m each and wp-setup 1m; the 2m daily/backup Jobs fit into that slack. Limits are real.
+  The backup Job also waits, bounded (60 pings), for MariaDB before dumping, since a new pod races kube-router.
   Memory is not constrained.
 - Namespace Pod Security enforces `privileged` for the runner's host Docker socket and audits/warns
   at `restricted`. Manifest tests check the restricted baseline for all other pods. WordPress and MariaDB
