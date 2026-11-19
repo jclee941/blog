@@ -376,9 +376,9 @@ describe("blog runtime", () => {
     expect(setup.metadata.name).toBe("wp-setup");
   });
 
-  test("WordPress is one Recreate replica on port 80 with probes and only the port sysctl", () => {
+  test("WordPress is one surge-rolled replica on port 80 with probes and only the port sysctl", () => {
     expect(wordpress.spec.replicas).toBe(1);
-    expect(wordpress.spec.strategy?.type).toBe("Recreate");
+    expect(wordpress.spec.strategy?.type).toBe("RollingUpdate");
     const pod = wordpress.spec.template.spec;
     const c = only(pod.containers, "wordpress container");
     expect(c.image).toStartWith("docker.io/library/wordpress:");
