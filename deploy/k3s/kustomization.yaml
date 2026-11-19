@@ -90,6 +90,10 @@ configMapGenerator:
     namespace: blog
     files:
       - wordpress/php.ini
+  - name: wordpress-apache
+    namespace: blog
+    files:
+      - wordpress/apache-servername.conf
   - name: wordpress-scripts
     namespace: blog
     files:

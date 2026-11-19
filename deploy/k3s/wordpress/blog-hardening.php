@@ -69,6 +69,19 @@ add_action('init', function () {
 	}
 }, 0);
 
+// WP-Cron's loopback request would leave through the public URL, Cloudflare and the tunnel, and it
+// drops the connection after 0.01 s by design, so cloudflared logs every one as "context canceled".
+// Apache in this pod answers it directly; wp-cron.php ignores the client hang-up and finishes.
+add_filter('cron_request', function ($request) {
+	$query = (string) parse_url((string) $request['url'], PHP_URL_QUERY);
+	$request['url'] = 'http://127.0.0.1/wp-cron.php' . ($query !== '' ? '?' . $query : '');
+	$request['args']['headers'] = ($request['args']['headers'] ?? []) + [
+		'Host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
+		'X-Forwarded-Proto' => 'https',
+	];
+	return $request;
+});
+
 // --- Search engines ------------------------------------------------------------------------------
 // No SEO plugin: the description, Open Graph tags and JSON-LD below are all a news blog needs.
 
