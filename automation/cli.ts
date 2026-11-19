@@ -29,7 +29,6 @@ try {
   const args = process.argv.filter((arg) => arg !== "--force-new");
   const command = CommandSchema.parse(args[2]);
   const articleId = args[3];
-  // migrate-existing <article-id> <wordpress-slug>; other commands take an operator job key.
   // digest [YYYY-MM-DD] [key]: the Korean day to summarize, today when omitted.
   // daily <ignored> <key> [--force-new]: --force-new writes a post despite this period's limit.
   const extra = args[4];
@@ -43,7 +42,7 @@ try {
     {
       command,
       ...(articleId ? (command === "digest" ? { day: articleId } : { articleId }) : {}),
-      ...(extra ? (command === "migrate-existing" ? { slug: extra } : { key: extra }) : {}),
+      ...(extra ? { key: extra } : {}),
       ...(forceNew ? { forceNew } : {}),
     },
     settings(),

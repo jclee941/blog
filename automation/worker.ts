@@ -1,17 +1,17 @@
 import { z } from "zod";
-import { ArticleIdSchema, BlogStore, SlugSchema, StorageError, digest } from "../src/core";
+import { ArticleIdSchema, BlogStore, StorageError, digest } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
 import { generateLongEnough } from "./model";
 import { checkPublicContent, validateArticle } from "./validate";
-import { connect, publishPost, publishedPost } from "./wordpress";
+import { connect, publishPost } from "./wordpress";
 import { rememberTrend, trendPick } from "./trends";
 import { selectArticle } from "./candidates";
 import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
 
-export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "migrate-existing"]);
+export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh"]);
 export class PermanentJobFailure extends WorkerError {
   constructor(
     code: string,
@@ -44,8 +44,6 @@ type RunInput = {
   readonly key?: string;
   /** daily only, with an operator key: write a new post even when this period's limit is used. */
   readonly forceNew?: boolean;
-  /** migrate-existing only: WordPress slug for an article whose stored slug is not reader-friendly. */
-  readonly slug?: string;
   /** digest only: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
   readonly day?: string;
 };
@@ -206,21 +204,6 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       case "digest":
         result = await publishDigest(day, wordpress);
         break;
-      case "migrate-existing": {
-        // Publishes approved articles that have no recorded post; recorded ones are left alone.
-        const id = input.articleId === undefined ? null : ArticleIdSchema.parse(input.articleId);
-        const slug = input.slug === undefined ? undefined : SlugSchema.parse(input.slug);
-        const articles = id ? [store.content.getArticle(id)] : store.content.listApproved();
-        const published: string[] = [];
-        for (const article of articles) {
-          if (!article) throw new WorkerError("article-not-found");
-          if (publishedPost(store, article.id) !== null) continue;
-          checkPublicContent(article, env);
-          published.push(`${article.id}:${await publishPost(article, wordpress, slug)}`);
-        }
-        result = JSON.stringify({ published, skipped: articles.length - published.length });
-        break;
-      }
       default:
         return assertNever(input.command);
     }

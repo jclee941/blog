@@ -2,11 +2,10 @@ import ky from "ky";
 import { z } from "zod";
 import { run } from "./fix-agent";
 import { Comment, FailureIssue, FixError } from "./fix-context";
-import { github } from "./github";
+import { GithubEnvironment, github } from "./github";
+import { capture } from "./process";
 
-const Environment = z.object({
-  GITHUB_TOKEN: z.string().min(1),
-  GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+const Environment = GithubEnvironment.extend({
   BLOG_LLM_API_KEY: z.string().min(1),
   LLM_BASE_URL: z.url().default("http://ytauto-cpa.youtube.svc.cluster.local:8317/v1"),
 });
@@ -28,22 +27,11 @@ async function command(
     env?: Readonly<Record<string, string | undefined>>;
   }>,
 ): Promise<string> {
-  const child = Bun.spawn([...input.args], {
-    env: input.env ?? process.env,
-    stdin: input.stdin === undefined ? "ignore" : "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+  const { out, code } = await capture(input.args, {
     timeout: 25 * 60_000,
+    ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+    ...(input.env ? { env: input.env } : {}),
   });
-  if (input.stdin !== undefined && child.stdin) {
-    await child.stdin.write(input.stdin);
-    await child.stdin.end();
-  }
-  const [out, , code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
   if (code !== 0) throw new FixError("command-failed");
   return out;
 }
@@ -78,7 +66,7 @@ async function main(): Promise<void> {
             retry: 0,
             timeout: 180_000,
             json: {
-              model: "gemini-app-4-carbon",
+              model: "gemini-app-4-hydrogen",
               temperature: 0.2,
               max_tokens: 16000,
               response_format: { type: "json_object" },

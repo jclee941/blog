@@ -1,35 +1,40 @@
 # Automated writer
 
-Collects configured official sources, generates one Korean post through the
-CPA (OpenAI-compatible) endpoint, validates it and publishes it to WordPress
-through the REST API. Run from the package root (`/app` in the container).
+Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then Google News),
+collects the news pages behind it, generates one Korean post through the CPA
+(OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
+the REST API. Production runs hourly (`PUBLISH_PERIOD=hour`). Run from the package
+root (`/app` in the container).
 
 ```sh
 bun run job:daily                                      # scheduled post for the configured UTC period
 bun run job:digest [YYYY-MM-DD] [job-key]              # the Korean day's digest post (no model call)
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
-bun run job:migrate-existing [<article-id> <wp-slug>]  # publish approved, never-posted articles
 bun test --timeout 30000 ./tests/automation
 ```
 
 ## Configuration
 
-| Variable                                                                                                               | Default / use                                                                                 |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`                                                                                                        | `/data`; SQLite job state, sources, drafts, approved articles                                 |
-| `SOURCE_CONFIG_PATH`                                                                                                   | `config/sources.json`                                                                         |
-| `LLM_BASE_URL`                                                                                                         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                         |
-| `LLM_MODEL`                                                                                                            | `gemini-app-4-carbon`                                                                         |
-| `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                   |
-| `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                |
-| `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                     |
-| `WP_USER`                                                                                                              | WordPress user that owns automated posts (Secret)                                             |
-| `WP_APP_PASSWORD`                                                                                                      | that user's application password (Secret)                                                     |
-| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `LLM_STRICT_JSON`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                        |
-| `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible   |
-| `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false` |
-| `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base              |
+| Variable                                                                                                               | Default / use                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`                                                                                                        | `/data`; SQLite job state, sources, drafts, approved articles                                                                                |
+| `SOURCE_CONFIG_PATH`                                                                                                   | `config/sources.json`                                                                                                                        |
+| `LLM_BASE_URL`                                                                                                         | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                                                                        |
+| `LLM_MODEL`                                                                                                            | `gemini-app-4-hydrogen`                                                                                                                      |
+| `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                                  |
+| `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                               |
+| `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                                                                    |
+| `WP_USER`                                                                                                              | WordPress user that owns automated posts (Secret)                                                                                            |
+| `WP_APP_PASSWORD`                                                                                                      | that user's application password (Secret)                                                                                                    |
+| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `LLM_STRICT_JSON`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                                                                       |
+| `TOPIC_MODE`                                                                                                           | `trends` (default) or `sources` (`config/sources.json`)                                                                                      |
+| `TRENDS_RSS_URL`, `TRENDS_DENY_PATH`, `TRENDS_MAX_CANDIDATES`                                                          | Trends feed (`https://trends.google.com/trending/rss?geo=KR`), keyword deny list (`config/trends-deny.json`), candidates per run (8, max 20) |
+| `TOPIC_PRIORITY`                                                                                                       | `economy`; safe candidates in this category go first, `none` keeps feed order                                                                |
+| `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (2000); news page size bound (3000000)                                                                           |
+| `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                                  |
+| `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                                |
+| `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base                                                             |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
 source or model call when the WordPress credentials are absent.
@@ -45,7 +50,7 @@ list of the cited sources is appended.
 
 News publication dates are read from `article:published_time`, `pubdate`,
 `datePublished` meta tags or JSON-LD and stored as UTC timestamps. Missing or
-unparsable dates stay `null`. A trend needs at least two fetchable pages that
+unparsable dates stay `null`. Dates without a UTC offset are read as KST. A trend needs at least two fetchable pages that
 are no older than `NEWS_MAX_AGE_HOURS` or have no known publication date.
 Generation receives the current Asia/Seoul date and time and each source's
 publication date so past events are described in the appropriate tense.
@@ -63,15 +68,16 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
-Each publication requests two editorial illustrations from `gpt-image-2.5` through
+Each publication requests editorial illustrations from `gpt-image-2.5` through
 `LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
-or environment variable is needed; both worker Jobs already receive these settings.
+or environment variable is needed; the `daily` Job already receives these settings.
 The image prompt lives in `prompts/article-image.md`: topics are untrusted data,
 and only abstract objects and scenery are allowed, with no people, likenesses,
 logos, trademarks or news photography. Bun converts generated PNGs to WebP at
 most 1600 pixels wide before uploading to the media library with Korean alt text.
-The cover is `featured_media`; a second image follows the first body section and
-visibly says `AI로 생성한 이미지`.
+The cover is `featured_media`. One to three body figures follow, one before each section
+from the second on (at the end when the body has a single section); each visibly says
+`AI로 생성한 이미지`.
 
 Image failures do not block text publication. A sanitized JSON warning reports
 `article-image-lookup-failed`, `article-image-generation-failed` or
@@ -142,6 +148,11 @@ The daily trends run shares a 2700-second cancellation budget across discovery,
 generation and publication, below the Job's 3000-second deadline.
 Set `GOOGLE_NEWS_FALLBACK=false` to retain Trends-only selection.
 
+The generate step also repairs gemini-app output quirks (bare URLs rewritten as
+`[url](url)`, restyled or whole-article quotes): sources are restored from the
+template and only verbatim quotes are kept. Bump `PROMPT_VERSIONS` in
+`model.ts` after a prompt change.
+
 Daily trends selection prepares, generates and validates each candidate inside
 one failure boundary. A candidate-local `WorkerError` rejects that topic and
 tries the next, including Google News clusters. Preparation errors are reported
@@ -172,7 +183,3 @@ last two labels, or three for common category/country suffixes such as `.co.kr`,
 `.or.kr`, `.go.kr`, `.co.uk` and `.com.au`. This is not full public-suffix or DNS
 private-address filtering; the existing HTTP(S)/credential checks remain intact.
 Other request paths, including the model and WordPress, keep manual redirects.
-
-`migrate-existing` publishes every approved article without a recorded post,
-once. Pass `<article-id> <wp-slug>` to give an older article (whose stored
-slug is `daily-YYYY-MM-DD`) a readable WordPress slug.

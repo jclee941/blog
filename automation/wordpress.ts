@@ -94,13 +94,9 @@ export function publishedPost(store: BlogStore, id: ArticleId): number | null {
  * Creates or updates the article's post. The post id is recorded as a succeeded job, so a
  * refresh updates the same post; an unrecorded create is found again by slug before posting.
  */
-export async function publishPost(
-  article: Article,
-  context: PublishContext,
-  slug: string = article.slug,
-): Promise<number> {
+export async function publishPost(article: Article, context: PublishContext): Promise<number> {
   const { call } = context;
-  const target = { key: postKey(article.id), slug, date: article.publishedAt };
+  const target = { key: postKey(article.id), slug: article.slug, date: article.publishedAt };
   return savePost(context, target, async () => {
     const tags: number[] = [];
     for (const tag of article.tags) tags.push(await tagId(call, tag));
