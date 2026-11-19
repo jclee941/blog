@@ -3,12 +3,10 @@ name: ci
 # Untrusted-safe gate for every pull request and every push to main. Runs only on GitHub-hosted
 # runners with a read-only token and no secrets: pull request code never reaches the self-hosted
 # blog runner, the registry or the cluster. A successful push run on main is what release.yml waits for.
-# merge-train dispatches it on a pull request branch it updated, since that push starts nothing.
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
