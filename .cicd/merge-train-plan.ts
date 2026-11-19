@@ -13,7 +13,7 @@ export type DropReason = "conflict" | "checks-failed" | "fork";
 export type Step =
   | { readonly kind: "drop"; readonly number: number; readonly reason: DropReason }
   | { readonly kind: "update"; readonly number: number }
-  | { readonly kind: "dispatch"; readonly number: number }
+  | { readonly kind: "approve"; readonly number: number }
   | { readonly kind: "wait"; readonly reason: string };
 
 /** The state of the required checks named by the ruleset, from one commit's check runs. */
@@ -66,7 +66,7 @@ export function plan(input: {
       return steps;
     }
     if (pr.checks === "missing") {
-      steps.push({ kind: "dispatch", number: pr.number });
+      steps.push({ kind: "approve", number: pr.number });
       return steps;
     }
     // Checks running or green: auto-merge itself finishes this one.

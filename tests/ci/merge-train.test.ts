@@ -38,7 +38,7 @@ test("unmergeable heads leave the queue and the next one moves in the same run",
 });
 
 test.each([
-  ["BLOCKED", "missing", { kind: "dispatch", number: 7 }],
+  ["BLOCKED", "missing", { kind: "approve", number: 7 }],
   ["BLOCKED", "pending", { kind: "wait", reason: "pr-7-blocked" }],
   ["CLEAN", "success", { kind: "wait", reason: "pr-7-clean" }],
 ] as const)("an up-to-date head in %s with %s checks", (mergeState, checks, step) => {

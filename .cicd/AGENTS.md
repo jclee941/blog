@@ -24,7 +24,7 @@ GitHub bots: `job-watch` (Job failures -> issues) and `job-fix-pr` (issues -> dr
 | Fix attempt orchestration          | `fix-agent.ts`                                  | Injected `AgentIO`; one issue per run                               |
 | Fix entry (env, model, git, REST)  | `fix-pr.ts`                                     | `BLOG_LLM_API_KEY`, `gemini-app-4-hydrogen` via CPA                 |
 | Merge queue decisions              | `merge-train-plan.ts`                           | Pure; queue = auto-merge PRs by enable time, head moves one step    |
-| Merge queue entry (REST + GraphQL) | `merge-train.ts`                                | Waits for main's release; update-branch then dispatches `ci`        |
+| Merge queue entry (REST + GraphQL) | `merge-train.ts`                                | Waits for main's release; update-branch, then approves its `ci` run |
 | GitHub REST client                 | `github.ts`                                     | ky, repo-scoped endpoints, `retry: 0`                               |
 | Behavior specs                     | `../docs/job-watch.md`, `../docs/job-fix-pr.md` | Read before changing either bot                                     |
 

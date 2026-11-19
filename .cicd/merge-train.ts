@@ -42,7 +42,9 @@ const CheckRuns = z.object({
 });
 const Commit = z.object({ sha: z.string(), commit: z.object({ message: z.string() }) });
 const Runs = z.object({
-  workflow_runs: z.array(z.object({ status: z.string(), conclusion: z.string().nullable() })),
+  workflow_runs: z.array(
+    z.object({ id: z.number(), status: z.string(), conclusion: z.string().nullable() }),
+  ),
 });
 const Pull = z.object({ head: z.object({ sha: z.string() }) });
 
@@ -51,7 +53,7 @@ const MESSAGES: Readonly<Record<DropReason, string>> = {
   "checks-failed": "a required check failed",
   fork: "its branch is in a fork, which the train cannot update",
 };
-// A branch update is asynchronous; its new head usually appears within seconds.
+// A branch update is asynchronous; its new head and that head's ci run usually appear within seconds.
 const UPDATE_DEADLINE_MS = 120_000;
 
 async function main(): Promise<void> {
@@ -145,13 +147,22 @@ async function main(): Promise<void> {
     });
     queue = queue.filter((q) => q.number !== number);
   };
-  // Workflow-token pushes start no workflows, so the train starts ci on the branch itself.
-  const dispatch = async (number: number) => {
-    const pr = byNumber.get(number);
-    if (!pr) return;
-    await api.post(endpoint("actions/workflows/ci.yml/dispatches"), {
-      json: { ref: pr.headRefName },
-    });
+  // A pull_request run started by the workflow token's branch update waits for approval
+  // (action_required); only that run reports checks the pull request counts.
+  const pendingRuns = async (sha: string) =>
+    Runs.parse(
+      await api
+        .get(endpoint("actions/runs"), {
+          searchParams: { head_sha: sha, event: "pull_request", per_page: 20 },
+        })
+        .json(),
+    ).workflow_runs;
+  const approve = async (sha: string) => {
+    for (const run of await pendingRuns(sha)) {
+      if (run.conclusion === "action_required") {
+        await api.post(endpoint(`actions/runs/${run.id}/approve`));
+      }
+    }
   };
   const update = async (number: number): Promise<boolean> => {
     const pr = byNumber.get(number);
@@ -165,13 +176,17 @@ async function main(): Promise<void> {
       throw error;
     }
     const deadline = Date.now() + UPDATE_DEADLINE_MS;
-    while (
-      Pull.parse(await api.get(endpoint(`pulls/${number}`)).json()).head.sha === pr.headRefOid
-    ) {
+    let sha = pr.headRefOid;
+    while (sha === pr.headRefOid) {
       if (Date.now() > deadline) throw new Error(`branch update of #${number} did not land`);
       await Bun.sleep(5_000);
+      sha = Pull.parse(await api.get(endpoint(`pulls/${number}`)).json()).head.sha;
     }
-    await dispatch(number);
+    while ((await pendingRuns(sha)).length === 0) {
+      if (Date.now() > deadline) return true;
+      await Bun.sleep(5_000);
+    }
+    await approve(sha);
     return true;
   };
 
@@ -192,8 +207,8 @@ async function main(): Promise<void> {
             continue;
           }
           break;
-        case "dispatch":
-          await dispatch(step.number);
+        case "approve":
+          await approve(byNumber.get(step.number)?.headRefOid ?? "");
           break;
         case "wait":
           break;
