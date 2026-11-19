@@ -193,7 +193,7 @@ Model, feed and storage failures retain their existing failure behavior.
 
 ## Model output repair
 
-The model proxy (`LLM_MODEL=gemini-app-4-carbon` via ytauto-cpa, the CLIProxyAPI gemini-web plugin
+The model proxy (`LLM_MODEL=gemini-app-4-hydrogen` via ytauto-cpa, the CLIProxyAPI gemini-web plugin
 shared with the YouTube automation) behaves like a chat app. It rewrites bare URLs as `[url](url)`,
 restyles quotes and sometimes pastes a whole article as one quote. `generate()` in
 `automation/model.ts` therefore restores the `sources` records from the template and keeps only
