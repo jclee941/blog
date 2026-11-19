@@ -1070,6 +1070,15 @@ body .grid-container {
   color: var(--bm-ink);
   text-decoration: none;
 }
+.bm-card__excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  margin: 0;
+  font-size: var(--bm-fs-sm);
+  color: var(--bm-ink-2);
+}
 
 /* Footer. */
 .site-info {

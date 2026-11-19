@@ -147,11 +147,16 @@ add_filter('post_class', function ($classes) {
 	return $classes;
 });
 
-function bm_cover(WP_Post $post, bool $linked, string $sizes): string {
+function bm_cover(WP_Post $post, bool $linked, string $sizes, bool $lcp = false): string {
 	$hash = crc32($post->post_name !== '' ? $post->post_name : (string) $post->ID);
 	$palette = $hash % BM_COVER_PALETTES;
 	if (has_post_thumbnail($post)) {
-		$attributes = ['decoding' => 'async', 'sizes' => $sizes];
+		// Only the largest-contentful image loads eagerly with high priority; every other cover waits
+		// until it nears the viewport so it does not compete with the LCP image for bandwidth.
+		$attributes = ['decoding' => 'async', 'sizes' => $sizes, 'loading' => $lcp ? 'eager' : 'lazy'];
+		if ($lcp) {
+			$attributes['fetchpriority'] = 'high';
+		}
 		if ($linked) {
 			$attributes['alt'] = '';
 		} elseif (get_post_meta(get_post_thumbnail_id($post), '_wp_attachment_image_alt', true) === '') {
@@ -181,14 +186,15 @@ add_action('wp', function () {
 add_action('generate_before_content', function () {
 	$post = get_post();
 	if ($post instanceof WP_Post && $post->post_type === 'post' && !is_singular()) {
-		echo bm_cover($post, true, bm_is_lead() ? BM_SIZES_LEAD : BM_SIZES_CARD); // phpcs:ignore -- escaped in bm_cover()
+		// The first card of a list is what the browser paints first; later cards are below the fold.
+		echo bm_cover($post, true, bm_is_lead() ? BM_SIZES_LEAD : BM_SIZES_CARD, $GLOBALS['wp_query']->current_post === 0); // phpcs:ignore -- escaped in bm_cover()
 	}
 });
 // A post: the cover sits between the headline block and the text.
 add_action('generate_after_entry_header', function () {
 	$post = get_post();
 	if ($post instanceof WP_Post && is_singular('post')) {
-		echo bm_cover($post, false, BM_SIZES_POST); // phpcs:ignore -- escaped in bm_cover()
+		echo bm_cover($post, false, BM_SIZES_POST, true); // phpcs:ignore -- escaped in bm_cover()
 	}
 });
 
@@ -316,27 +322,48 @@ add_action('generate_after_entry_content', function () {
 	echo '</div></aside>';
 }, 4);
 
-// Related posts: same category first, topped up with the latest posts, never the current one.
+// Related posts: shared tags first, then same-category posts closest in publish date (before and
+// after), then the latest posts; never the current one. Picking by date proximity instead of
+// "latest three" gives every post its own neighbors, so older posts keep receiving internal links.
+function bm_related_ids(int $current): array {
+	$time = (int) get_post_time('U', true, $current);
+	$distance = fn (int $id): int => abs((int) get_post_time('U', true, $id) - $time);
+	$ids = [];
+	$take = function (array $found) use (&$ids): void {
+		$ids = array_slice(array_values(array_unique(array_merge($ids, $found))), 0, 3);
+	};
+
+	$tags = wp_get_post_tags($current, ['fields' => 'ids']);
+	if (is_array($tags) && $tags) {
+		$tagged = get_posts(['numberposts' => 12, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => [$current], 'tag__in' => $tags]);
+		$shared = fn (int $id): int => count(array_intersect($tags, wp_get_post_tags($id, ['fields' => 'ids'])));
+		usort($tagged, fn ($a, $b) => [$shared($b), $distance($a)] <=> [$shared($a), $distance($b)]);
+		$take($tagged);
+	}
+
+	if (count($ids) < 3) {
+		$categories = wp_get_post_categories($current);
+		$base = ['numberposts' => 3, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids), 'category__in' => $categories];
+		$date = get_post_time('Y-m-d H:i:s', true, $current);
+		$older = get_posts($base + ['orderby' => 'date', 'order' => 'DESC', 'date_query' => [['column' => 'post_date_gmt', 'before' => $date]]]);
+		$newer = get_posts($base + ['orderby' => 'date', 'order' => 'ASC', 'date_query' => [['column' => 'post_date_gmt', 'after' => $date]]]);
+		$near = array_merge($older, $newer);
+		usort($near, fn ($a, $b) => $distance($a) <=> $distance($b));
+		$take($near);
+	}
+
+	if (count($ids) < 3) {
+		$take(get_posts(['numberposts' => 3, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids)]));
+	}
+	return $ids;
+}
+
+// Before the share bar and the subscribe block (priority 4), so the links sit higher on the page.
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
 		return;
 	}
-	$current = (int) get_queried_object_id();
-	$ids = get_posts([
-		'numberposts' => 3,
-		'post_type' => 'post',
-		'fields' => 'ids',
-		'exclude' => [$current],
-		'category__in' => wp_get_post_categories($current),
-	]);
-	if (count($ids) < 3) {
-		$ids = array_merge($ids, get_posts([
-			'numberposts' => 3 - count($ids),
-			'post_type' => 'post',
-			'fields' => 'ids',
-			'exclude' => array_merge([$current], $ids),
-		]));
-	}
+	$ids = bm_related_ids((int) get_queried_object_id());
 	if (!$ids) {
 		return;
 	}
@@ -347,18 +374,20 @@ add_action('generate_after_entry_content', function () {
 			continue;
 		}
 		$categories = get_the_category($id);
+		$excerpt = mb_strimwidth(trim(wp_strip_all_tags(get_the_excerpt($post))), 0, 90, '…', 'UTF-8');
 		printf(
-			'<article class="bm-card">%s<div class="bm-card__meta">%s<time datetime="%s">%s</time></div><h3 class="bm-card__title"><a href="%s">%s</a></h3></article>',
+			'<article class="bm-card">%s<div class="bm-card__meta">%s<time datetime="%s">%s</time></div><h3 class="bm-card__title"><a href="%s">%s</a></h3>%s</article>',
 			bm_cover($post, true, BM_SIZES_CARD), // phpcs:ignore -- escaped in bm_cover()
 			$categories ? '<span class="bm-card__cat">' . esc_html($categories[0]->name) . '</span>' : '',
 			esc_attr(get_the_date('c', $post)),
 			esc_html(get_the_date('', $post)),
 			esc_url(get_permalink($post)),
-			esc_html(get_the_title($post))
+			esc_html(get_the_title($post)),
+			$excerpt !== '' ? '<p class="bm-card__excerpt">' . esc_html($excerpt) . '</p>' : ''
 		);
 	}
 	echo '</div></aside>';
-}, 4);
+}, 3);
 
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
@@ -373,15 +402,41 @@ add_action('generate_after_entry_content', function () {
 
 // Coupang Partners dynamic banner (carousel, tracking code AF4097691) under each post, with the
 // disclosure the Fair Trade Commission requires next to affiliate links. Width 100% so the widget
-// fits phones; Coupang's script builds the iframe.
+// fits phones; Coupang's script builds the iframe. The script is a third-party render blocker, so it
+// is injected only when the banner nears the viewport (the reserved min-height keeps layout still).
+// Loaded late, g.js would place the widget before the document's last script tag, so the slot is
+// passed as its "container" option.
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
 		return;
 	}
 	?>
 <aside class="bm-partners" aria-label="쿠팡 추천 상품">
-	<script src="https://ads-partners.coupang.com/g.js"></script>
-	<script>new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":""});</script>
+	<div class="bm-partners__slot"></div>
+	<script>
+(function () {
+	var box = document.currentScript.parentNode;
+	var slot = box.querySelector('.bm-partners__slot');
+	function load() {
+		var script = document.createElement('script');
+		script.src = 'https://ads-partners.coupang.com/g.js';
+		script.onload = function () {
+			new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":"","container":slot});
+		};
+		document.head.appendChild(script);
+	}
+	if ('IntersectionObserver' in window) {
+		new IntersectionObserver(function (entries, observer) {
+			if (entries[0].isIntersecting) {
+				observer.disconnect();
+				load();
+			}
+		}, { rootMargin: '300px' }).observe(box);
+	} else {
+		load();
+	}
+})();
+	</script>
 	<p class="bm-partners__note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
 </aside>
 	<?php
