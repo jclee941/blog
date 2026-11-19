@@ -99,7 +99,7 @@ blog/
   merge -> `ci` success on main -> `release.yml` on self-hosted runner -> build/push -> pin commit
   `[skip ci]` pushed with the deploy key over `ssh.github.com:443` (runner egress is 443 only).
   Several PRs merge one at a time: `merge-train.yml` takes auto-merge PRs in enable order, waits
-  for main's release, updates the head's branch and dispatches `ci`; conflicts/failures leave the queue.
+  for main's release, updates the head's branch and approves its `ci` run; conflicts/failures leave the queue.
   Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
 - Node CPU requests are full (6000m/6000m): runtime Deployments and MariaDB request 1m; the runner
   requests 2m. A new pod only fits into requests another pod gives back. Limits are real.

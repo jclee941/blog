@@ -3,7 +3,7 @@ name: merge-train
 # Sequential merging without a merge queue (unavailable for a user-owned private repository).
 # The queue is every open pull request with auto-merge enabled, in enablement order. Each run moves
 # only the head: it waits while main's release is in flight, updates a branch that is behind main,
-# starts ci on it (workflow-token pushes trigger nothing), and removes conflicting or failing pull
+# approves the ci run that update leaves waiting for approval, and removes conflicting or failing pull
 # requests from the queue. Auto-merge itself does the squash merge. Trusted only: workflow_run and
 # schedule run this file from main and the job never checks out pull request code.
 on:
