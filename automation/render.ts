@@ -8,6 +8,24 @@ export type PostBody = {
   readonly featured_media?: number;
 };
 
+// Listings and meta descriptions show about this many characters before cutting mid-sentence.
+const EXCERPT_LIMIT = 155;
+
+/**
+ * An over-long description is trimmed, not rejected: rejecting would lose the whole hourly topic
+ * over a cosmetic limit. Prefer the last sentence end, then the last space, within the limit.
+ */
+function cutExcerpt(text: string): string {
+  if (text.length <= EXCERPT_LIMIT) return text;
+  const window = text.slice(0, EXCERPT_LIMIT + 1);
+  const sentence = [...window.matchAll(/[.!?](?=\s)/g)]
+    .filter((m) => m.index < EXCERPT_LIMIT)
+    .at(-1);
+  if (sentence) return window.slice(0, sentence.index + 1);
+  const space = window.lastIndexOf(" ");
+  return space > 0 ? window.slice(0, space).trimEnd() : text.slice(0, EXCERPT_LIMIT);
+}
+
 /**
  * Validated Markdown to WordPress post fields. Validation already rejects angle brackets,
  * images and unsafe schemes; the parser options additionally disable every raw HTML path.
@@ -39,7 +57,7 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
     .join("\n");
   return {
     title: Bun.escapeHTML(article.title),
-    excerpt: Bun.escapeHTML(article.description),
+    excerpt: Bun.escapeHTML(cutExcerpt(article.description)),
     content: `${body}\n<h2>참고 자료</h2>\n<ul>\n${references}\n</ul>\n`,
     ...(images && { featured_media: images.featured.id }),
   };

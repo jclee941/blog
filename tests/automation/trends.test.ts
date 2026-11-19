@@ -1,5 +1,6 @@
 import { expect, onTestFinished, setSystemTime, test } from "bun:test";
 import { BlogStore } from "../../src/core";
+import { retellsStory } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { dailyKey, fixture, swallow } from "./fixture";
 
@@ -210,12 +211,23 @@ test("hourly runs skip covered topics and succeed without a post when eligible t
   ]);
 });
 
-test("a new trend that reuses already published source revisions is skipped cleanly", async () => {
+test("a new trend linking a recent article's sources is covered, and after 48 h fails on reused revisions", async () => {
   const f = await trendsFixture();
   await run({ command: "daily" }, f.env);
   f.state.feed = f.state.feed.replaceAll("가을 단풍 명소", "가을 여행 안내");
   f.state.news["b1"] = 404;
-  const result = await run({ command: "daily", key: "shared-news", forceNew: true }, f.env);
+  const recent = await run({ command: "daily", key: "shared-news", forceNew: true }, f.env);
+  expect(JSON.parse(recent)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [
+      { keyword: "신형 스마트폰", code: "source-without-article-text" },
+      { keyword: "프로농구 개막", code: "http-404" },
+    ],
+  });
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date(Date.now() + 49 * 3_600_000));
+  const result = await run({ command: "daily", key: "shared-news-later", forceNew: true }, f.env);
   expect(JSON.parse(result)).toEqual({
     status: "skipped",
     code: "no-eligible-trend",
@@ -267,4 +279,145 @@ test("a publisher that may not create the topic category fails as forbidden, not
     error: "wordpress-forbidden",
   });
   expect(f.wp.posts).toEqual([]);
+});
+
+// Production posts of 2026-11-17..19 (WordPress ids in names): the later post's candidate as it was
+// picked (keyword, news in feed order) against the article published before it.
+const news = (...items: [string, string][]) => items.map(([title, url]) => ({ title, url }));
+const posted = (title: string, tags: string[], ...urls: string[]) => ({
+  title,
+  tags,
+  sources: urls.map((url) => ({ url })),
+});
+const JAVA_126 = posted(
+  "Java 보안 취약점 CVE-2026-114938 공개, 인증 없이 원격 코드 실행 위험",
+  ["cve 2026 114938", "Java4Shell", "OpenJDK", "사이버보안", "자바보안패치"],
+  "https://blog.qualys.com/vulnerabilities-threat-research/2026/11/17/java4shell",
+  "https://www.bbc.com/news/articles/cke89jevqm1vo",
+);
+const SPACEX_91 = posted(
+  "스페이스X(SPCX) 주가 137달러대 횡보, 앤트로픽과 1205억 달러 계약 부각",
+  ["spcx", "스페이스X", "앤트로픽", "나스닥", "미국주식"],
+  "https://finance.yahoo.com/markets/stocks/articles/prediction-spacex-stock-could-parabolic-202002590.html",
+);
+const TREASURY_75 = posted(
+  "미 국채 10년물 금리 5.1180% 하락, 엔비디아 실적 앞두고 안전자산 쏠림",
+  ["미 국채", "엔비디아", "AI 투자", "뉴욕증시", "코스피"],
+  "https://news.einfomax.co.kr/news/articleView.html?idxno=4445215",
+);
+const NVIDIA_103 = posted(
+  '엔비디아 3분기 매출 155조 원 돌파, 이사회 "젠슨 황 복귀 없다"',
+  ["AI 인프라", "반도체 실적", "엔비디아", "젠슨 황", "콜렛 크레스"],
+  "https://zdnet.co.kr/view/?no=20261118090852",
+);
+const MILITARY_121 = posted(
+  "병무청, 19일 수능일 전국 병역판정검사 중단…20일 재개",
+  ["2007년생", "대학수학능력시험", "병무청", "병역판정검사", "부산울산병무청"],
+  "https://www.news1.kr/diplomacy/defense-diplomacy/6357747",
+);
+const BRIEFING_187 = posted(
+  "2027학년도 수능 출제 브리핑, 영어 1등급 비율 안정 달성 예상",
+  ["2027학년도 수능", "대학수학능력시험", "수능 영어 난이도", "위급재난문자", "한국교육과정평가원"],
+  "https://www.korea.kr/briefing/policyBriefingView.do?newsId=156789851",
+);
+const JAVA_157 = {
+  kind: "google-news" as const,
+  keyword: "기반 프로그램 ‘자바’도 보안 취약점 - 경향신문",
+  news: news(
+    ["기반 프로그램 ‘자바’도 보안 취약점", "https://www.khan.co.kr/article/202611182039015"],
+    [
+      "[자바 취약점 비상] 중앙부처 시스템 89%가 쓰는데… ‘자바’ 긴급 보안 패치 배포에 공공·민간 점검 비상",
+      "https://www.boannews.com/news/articleView.html?idxno=147347",
+    ],
+  ),
+};
+const ANTHROPIC_94 = {
+  kind: "trends" as const,
+  keyword: "앤트로픽 상장",
+  news: news(
+    [
+      '"앤트로픽 매출 2026년 71조원→2030년 676조원 예상"',
+      "https://www.yna.co.kr/view/AKR20261118028500009",
+    ],
+    [
+      "앤트로픽 공모가, 희망범위 넘을 수도…상장 흥행 조짐 - 머니투데이",
+      "https://www.mt.co.kr/world/2026/11/18/2026111806252986659",
+    ],
+  ),
+};
+const NVIDIA_103_PICK = {
+  kind: "google-news" as const,
+  keyword: '젠슨 황 없는 엔비디아 3분기 매출 155조 원‥임시 CEO "로드맵 순조" - MBC 뉴스',
+  news: news(
+    [
+      "'깜짝 실적' 엔비디아 \"젠슨 황 복귀 없다...사업 정상 진행 중\"",
+      "https://zdnet.co.kr/view/?no=20261118090852",
+    ],
+    [
+      "엔비디아 호실적 약발 안 먹혀…닛케이 0.28%↓[Asia오전] - 머니투데이",
+      "https://www.mt.co.kr/world/2026/11/18/2026111811235176270",
+    ],
+  ),
+};
+const BRIEFING_187_PICK = {
+  kind: "trends" as const,
+  keyword: "한국교육과정평가원",
+  news: news(
+    [
+      "2027학년도 대학수학능력시험 출제 방향 브리핑",
+      "https://www.korea.kr/briefing/policyBriefingView.do?newsId=156789851",
+    ],
+    ["[연합뉴스 이 시각 헤드라인] - 10:30", "https://www.yna.co.kr/view/AKR20261119055500011"],
+  ),
+};
+const COMMUTE_203_PICK = {
+  kind: "trends" as const,
+  keyword: "주식시장",
+  news: news(
+    [
+      "수능일 증시 오전 10시 개장…정규장 4시반까지",
+      "https://www.yonhapnewstv.co.kr/news/MYH20261119094205rla",
+    ],
+    [
+      "“10시까지 출근 아니었어요?”…대기업 직장인이 수능날 지각한 까닭",
+      "https://www.mk.co.kr/news/business/12213210",
+    ],
+  ),
+};
+const SHINSEGAE_PICK = {
+  kind: "google-news" as const,
+  keyword: "신세계 3분기 실적, 어디 하나 빠진 곳이 없네 - 한국경제",
+  news: news(
+    ["신세계 3분기 실적, 어디 하나 빠진 곳이 없네", "https://www.hankyung.com/article/shinsegae"],
+    ["신세계 3분기 영업이익 증가", "https://www.yna.co.kr/view/shinsegae"],
+  ),
+};
+
+test("a candidate re-telling a recent story under another keyword is covered; other angles of the day are not", () => {
+  expect({
+    javaRce: retellsStory(JAVA_157, JAVA_126),
+    anthropicIpoAfterSpacexStock: retellsStory(ANTHROPIC_94, SPACEX_91),
+    nvidiaEarnings: retellsStory(NVIDIA_103_PICK, TREASURY_75),
+    csatBriefingAfterMilitaryExam: retellsStory(BRIEFING_187_PICK, MILITARY_121),
+    csatCommuteAfterMilitaryExam: retellsStory(COMMUTE_203_PICK, MILITARY_121),
+    csatCommuteAfterBriefing: retellsStory(COMMUTE_203_PICK, BRIEFING_187),
+    otherEarningsSameQuarter: retellsStory(SHINSEGAE_PICK, NVIDIA_103),
+  }).toEqual({
+    javaRce: true,
+    anthropicIpoAfterSpacexStock: false,
+    nvidiaEarnings: true,
+    csatBriefingAfterMilitaryExam: false,
+    csatCommuteAfterMilitaryExam: false,
+    csatCommuteAfterBriefing: false,
+    otherEarningsSameQuarter: false,
+  });
+});
+
+test("a candidate linking a page a recent article cites is covered whatever its words", () => {
+  const pick = {
+    kind: "trends" as const,
+    keyword: "무관한 검색어",
+    news: news(["전혀 다른 제목", "https://www.bbc.com/news/articles/cke89jevqm1vo"]),
+  };
+  expect(retellsStory(pick, JAVA_126)).toBe(true);
 });

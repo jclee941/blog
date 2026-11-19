@@ -14,6 +14,10 @@ How the post should read:
   specific person, event or product the chosen story is about; do not force
   an ambiguous trend keyword or repeat keywords. Keep essential names and
   qualifications even when that makes the title longer.
+  A title covers one story: never join two stories or events with "및", "와"
+  or "과". Lead with the name people actually search for (the product, person
+  or event), never with a code or number such as a CVE id or a ticket number;
+  those may follow in the body.
   Use a number only when it helps explain the news, with its unit and the
   period or comparison needed to understand it. Never add a list count,
   year, urgency or superlative just to attract clicks.
@@ -58,11 +62,15 @@ How the post should read:
   description and og:description. Make it understandable on its own when
   shared: name the subject and give the main supported fact first, then
   one useful detail the body explains (such as the date, scope or background).
-  Keep any uncertainty or qualification that changes the meaning. Do not
+  Write 80 to 150 Korean characters in total, including exactly one date or
+  other concrete fact, and end on that fact rather than a filler ending such
+  as "정리했습니다" or "살펴본다". Keep any uncertainty or qualification that changes the meaning. Do not
   just repeat the headline, list keywords, ask readers to click or share,
   or promise revelations or facts the article cannot deliver.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
-  describing the topic, 2-6 words, e.g. "autumn-foliage-spots". No dates and no
+  describing the topic, 2-6 words, e.g. "autumn-foliage-spots". Use common
+  English words a reader would type into a search box (for a proper name, its
+  usual English spelling); never an invented or merged coinage. No dates and no
   "daily". When the template already has a real slug, keep it.
 - Choose exactly one "category" from these stable slugs based on the article's
   main subject: entertainment (연예), sports (스포츠), economy (경제),

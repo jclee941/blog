@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
-import { BlogStore } from "../../src/core";
+import { ArticleSchema, BlogStore } from "../../src/core";
+import { renderPost } from "../../automation/render";
 import { run } from "../../automation/worker";
 import { dailyId, dailyKey, fixture, swallow } from "./fixture";
 
@@ -153,4 +154,39 @@ test("refresh retry reuses its generated draft after a transient link-check fail
   await run({ command: "refresh", articleId: dailyId(), key: "refresh-retry" }, f.env);
   expect(f.state.generationCount).toBe(2);
   expect(f.wp.posts.map((p) => p.title)).toEqual(["자동화 실행 second"]);
+});
+
+test("an over-long description is cut at a sentence end, else a space, within 155 characters", () => {
+  const hash = "a".repeat(64);
+  const article = (description: string) =>
+    ArticleSchema.parse({
+      id: "cut-1",
+      slug: "excerpt-cut",
+      title: "발췌 절단",
+      description,
+      category: "tech",
+      tags: ["절단"],
+      language: "ko",
+      publishedAt: "2026-11-19T00:00:00.000Z",
+      updatedAt: "2026-11-19T00:00:00.000Z",
+      markdown: "본문",
+      sources: [
+        {
+          sourceId: hash,
+          url: "https://example.com/a",
+          title: "출처",
+          fetchedAt: "2026-11-19T00:00:00.000Z",
+          contentHash: hash,
+        },
+      ],
+      evidence: [{ sourceId: hash, quote: "본문" }],
+      generation: { model: "m", promptVersion: "p", generatedAt: "2026-11-19T00:00:00.000Z" },
+    });
+  const sentence = `${"가".repeat(100)}했다.`;
+  const bySentence = renderPost(article(`${sentence} ${"나".repeat(80)}`)).excerpt;
+  expect(bySentence).toBe(sentence);
+  const bySpace = renderPost(article(`${"가".repeat(100)} ${"나".repeat(80)}`)).excerpt;
+  expect(bySpace).toBe("가".repeat(100));
+  const short = "짧은 설명입니다.";
+  expect(renderPost(article(short)).excerpt).toBe(short);
 });

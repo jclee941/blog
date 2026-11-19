@@ -45,6 +45,10 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - WordPress credentials are checked (`connect`) before any source or model call.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
 - Sources already cited by another approved article are ineligible (`no-new-source-revisions`).
+- Story-level dedup (`retellsStory`, 48 h after `publishedAt`): a candidate is skipped before the
+  safety call when a news URL is a recent article's source, its top headline shares
+  `MIN_SHARED_HEADLINE_TOKENS = 2` story tokens with the title+tags, or the whole Trends search term
+  equals a recent tag. Calibration and token rules: `docs/architecture.md` (trend selection).
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
 - `selectArticle` runs prepare -> write -> validate per candidate (Trends, then Google News when
   `GOOGLE_NEWS_FALLBACK`). A candidate-local `WorkerError` rejects it and tries the next; global

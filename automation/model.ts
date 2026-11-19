@@ -60,7 +60,7 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v5" } as const;
+const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v6" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
