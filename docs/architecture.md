@@ -117,6 +117,21 @@ only for undated sources. Model requests include the current Asia/Seoul date and
 time as `today`; `sourceData` includes each source's `publishedAt`. The trend prompt
 uses that clock to distinguish past events from upcoming ones.
 
+Coverage works at two levels. A keyword is covered for good once a trend under it was published
+(durable `trend:` job key), when an approved title contains it or a tag equals it. A story is
+covered for 48 hours after an approved article about it was published, whatever the keyword
+(`retellsStory`): a candidate news URL equals a cited source URL; or the candidate's top headline
+shares at least two story tokens with the article's title and tags; or, for Trends only, the whole
+search term equals one of the article's tags. Story tokens are NFKC-lowercased words split on
+space, punctuation and symbols, at least two characters long, and not starting with a digit
+(counts, dates and ordinals such as `3분기` recur across unrelated news). The two-token threshold
+was calibrated on every candidate/article pair within 48 hours in production posts of
+2026-11-17..19: the re-told Java RCE and Nvidia earnings stories shared two tokens, every other pair
+at most one (including three CSAT-day angles). A single shared word is not enough: the Anthropic IPO
+post (search term `앤트로픽 상장`) is a different story from the SpaceX stock post that carried
+`앤트로픽` as a tag, and a per-word tag match would block every story about that company. Google News
+links are redirect URLs until decoded, so the URL rule only matches Trends news links.
+
 Each candidate is prepared, generated and validated inside its own failure boundary: a
 candidate-local failure rejects that topic and the next one is tried. If every rejection was
 transient the job throws `all-candidates-transient` and stays retryable; otherwise exhaustion ends

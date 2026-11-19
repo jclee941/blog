@@ -14,6 +14,13 @@ import { many } from "./rss";
 const MIN_SOURCES = 2;
 const MAX_NEWS_PER_TREND = 5;
 const MULTIPLIERS: Readonly<Record<string, number>> = { "": 1, k: 1e3, m: 1e6, 천: 1e3, 만: 1e4 };
+// Trends and Google News keep naming one event under new keywords for about two days, so a story
+// counts as written for this long after its article is published, whatever the keyword.
+const STORY_WINDOW_MS = 48 * 3600000;
+// Calibrated on production posts of 2026-11-17..19: the two re-written stories (Java RCE, Nvidia
+// earnings) shared 2 headline tokens with the earlier title+tags; every other candidate headline
+// and article published within 48 h before it shared at most 1, including same-day CSAT angles.
+const MIN_SHARED_HEADLINE_TOKENS = 2;
 
 const TrafficSchema = z.string().transform((value, context) => {
   const match = /^([\d.]+)\s*([km천만]?)\+?$/i.exec(value.replaceAll(",", "").trim());
@@ -71,6 +78,41 @@ const normalize = (text: string) =>
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, "");
 
+/**
+ * Words that can identify a story. Counts, dates and ordinals ("3분기", "20일", "2027학년도") start
+ * with a digit and recur across unrelated news, and one-letter fragments are mostly particles.
+ */
+const storyTokens = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/[\s\p{P}\p{S}]+/u)
+    .filter((token) => /^(?!\p{Nd}).{2,}$/su.test(token));
+
+/**
+ * Whether a candidate re-tells the story of an article published within STORY_WINDOW_MS: it links
+ * a page the article cites, its top headline shares MIN_SHARED_HEADLINE_TOKENS words with the
+ * article's title and tags, or the whole Trends search term is one of the article's tags (a single
+ * shared word such as a company name would block that company's unrelated news). Google
+ * News keywords are whole headlines, so only the headline rule applies to them.
+ */
+export function retellsStory(
+  topic: Pick<Candidate, "kind" | "keyword" | "news">,
+  article: Pick<Article, "title" | "tags"> & {
+    readonly sources: readonly Pick<Article["sources"][number], "url">[];
+  },
+): boolean {
+  const urls = new Set(topic.news.map((n) => n.url));
+  const words = new Set([article.title, ...article.tags].flatMap(storyTokens));
+  const tags = new Set(article.tags.map(normalize));
+  const shared = new Set(storyTokens(topic.news[0]?.title ?? "")).intersection(words);
+  return (
+    article.sources.some((s) => urls.has(s.url)) ||
+    shared.size >= MIN_SHARED_HEADLINE_TOKENS ||
+    (topic.kind === "trends" && tags.has(normalize(topic.keyword)))
+  );
+}
+
 /** The trend an article was written about, or null for a post from the official source list. */
 export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
   const job = store.jobs.get(pickKey(id));
@@ -98,6 +140,7 @@ export async function* chooseTopics(context: TrendContext, id: ArticleId) {
     normalize,
   );
   const approved = store.content.listApproved();
+  const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
   for (const phase of ["trends", "google-news"] as const) {
     let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
@@ -123,6 +166,7 @@ export async function* chooseTopics(context: TrendContext, id: ArticleId) {
         keyword === "" ||
         seen.has(keyword) ||
         covered(store, approved, topic) ||
+        recent.some((a) => retellsStory(topic, a)) ||
         store.jobs.get(rejectedKey(id, topic.keyword))?.status === "succeeded" ||
         [topic.keyword, ...topic.news.map((n) => n.title)].some((text) =>
           deny.some((term) => normalize(text).includes(term)),
