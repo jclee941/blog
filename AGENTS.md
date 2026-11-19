@@ -98,7 +98,8 @@ blog/
 - Release = branch -> `gh pr create` -> `gh pr merge --squash --auto` -> `ci` green -> squash
   merge -> `ci` success on main -> `release.yml` on self-hosted runner -> build/push -> pin commit
   `[skip ci]` pushed with the deploy key over `ssh.github.com:443` (runner egress is 443 only).
-  A later PR may need `gh api -X PUT repos/jclee941/blog/pulls/<n>/update-branch` after a pin.
+  Several PRs merge one at a time: `merge-train.yml` takes auto-merge PRs in enable order, waits
+  for main's release, updates the head's branch and dispatches `ci`; conflicts/failures leave the queue.
   Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
 - Node CPU requests are full (6000m/6000m): runtime Deployments and MariaDB request 1m; the runner
   requests 2m. A new pod only fits into requests another pod gives back. Limits are real.
@@ -135,7 +136,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   PR per occurrence, never merges. The worker's final JSON line is their contract.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-app-4-carbon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
+- LLM: `LLM_MODEL=gemini-app-4-hydrogen` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
   the YouTube automation). gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
   whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
   A model switch also edits the hardcoded name in the post disclosure (`blog-magazine.php`).

@@ -114,6 +114,17 @@ test("release runs only after a successful push run of ci on main", () => {
   }
 });
 
+test("merge-train runs only from trusted main events and is serialized", () => {
+  const wf = byName.get("merge-train.yml");
+  expect(Object.keys(wf?.on ?? {}).toSorted()).toEqual([
+    "schedule",
+    "workflow_dispatch",
+    "workflow_run",
+  ]);
+  expect(wf?.concurrency).toEqual({ group: "blog-merge-train", "cancel-in-progress": false });
+  expect(wf?.jobs["advance"]?.if).toContain("github.ref == 'refs/heads/main'");
+});
+
 test("draft fixes follow trusted main job-watch completion with no dispatch privilege", () => {
   const wf = byName.get("job-fix-pr.yml");
   expect(wf?.on).toEqual({

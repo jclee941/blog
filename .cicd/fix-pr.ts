@@ -78,7 +78,7 @@ async function main(): Promise<void> {
             retry: 0,
             timeout: 180_000,
             json: {
-              model: "gemini-app-4-carbon",
+              model: "gemini-app-4-hydrogen",
               temperature: 0.2,
               max_tokens: 16000,
               response_format: { type: "json_object" },
