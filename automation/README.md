@@ -114,7 +114,7 @@ A succeeded key replays its result without another post or image upload.
 `MAX_NEW_ARTICLES=1` limits operator runs within the selected period; `0` disables
 creation even with `--force-new`.
 
-The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
+The deployed `daily` CronJob runs at minute 10 of every third hour (`10 */3 * * *`,
 `Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
 deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
 21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key

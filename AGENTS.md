@@ -39,7 +39,7 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                         |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                      |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                       |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *` KST                                                                                                    |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 */3 * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *` KST                                                                                                  |
 | Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call                                                                                                              |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                    |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, NewsArticle/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver endpoint), Naver verification, ads.txt, sitemap scope |
@@ -129,7 +129,8 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 ## NOTES
 
 - No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
-  `TOPIC_PRIORITY=economy` tries candidates the safety classifier labels economy first.
+  Deployed `TOPIC_PRIORITY=none` keeps the trend feed order (the code default `economy` would try
+  economy candidates first).
 - `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
   `/subscribe/` page recommend `/category/digest/feed/`); job-watch reports its failures too.
 - `job-watch` (:50 hourly) files deduplicated `job-failure` issues; `job-fix-pr` drafts one fix
