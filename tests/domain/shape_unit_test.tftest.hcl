@@ -119,6 +119,56 @@ run "connector_secret_stays_in_blog_namespace" {
   }
 }
 
+run "html_cache_rule_is_origin_driven_and_scoped_to_blog" {
+  command = apply
+
+  assert {
+    condition = (
+      cloudflare_ruleset.html_cache.zone_id == var.zone_id &&
+      cloudflare_ruleset.html_cache.kind == "zone" &&
+      cloudflare_ruleset.html_cache.phase == "http_request_cache_settings" &&
+      length(cloudflare_ruleset.html_cache.rules) == 1 &&
+      cloudflare_ruleset.html_cache.rules[0].action == "set_cache_settings"
+    )
+    error_message = "Exactly one set_cache_settings rule in the zone cache phase is expected"
+  }
+
+  assert {
+    condition     = startswith(cloudflare_ruleset.html_cache.rules[0].expression, "http.host eq \"blog.jclee.me\" and ")
+    error_message = "The cache rule must be pinned to blog.jclee.me so the apex is never cached"
+  }
+
+  assert {
+    condition = alltrue([
+      for fragment in [
+        "not starts_with(http.request.uri.path, \"/wp-content/\")",
+        "not starts_with(http.request.uri.path, \"/wp-includes/\")",
+        "not starts_with(http.request.uri.path, \"/wp-admin\")",
+        "http.request.uri.path ne \"/wp-login.php\"",
+        "not starts_with(http.request.uri.path, \"/wp-json\")",
+        "http.request.uri.path ne \"/wp-cron.php\"",
+        "not starts_with(http.request.uri.path, \"/xmlrpc\")",
+        "http.request.uri.query eq \"\"",
+        "http.cookie contains \"wordpress_logged_in_\"",
+        "http.cookie contains \"wp-postpass_\"",
+        "http.cookie contains \"comment_author_\"",
+        "http.cookie contains \"wordpress_sec_\"",
+      ] : strcontains(cloudflare_ruleset.html_cache.rules[0].expression, fragment)
+    ])
+    error_message = "Static files, admin paths, query strings and logged-in/password/commenter cookies must stay out of the rule"
+  }
+
+  assert {
+    condition = (
+      cloudflare_ruleset.html_cache.rules[0].action_parameters.cache == true &&
+      cloudflare_ruleset.html_cache.rules[0].action_parameters.edge_ttl.mode == "bypass_by_default" &&
+      cloudflare_ruleset.html_cache.rules[0].action_parameters.browser_ttl.mode == "respect_origin" &&
+      cloudflare_ruleset.html_cache.rules[0].action_parameters.serve_stale.disable_stale_while_updating == false
+    )
+    error_message = "Edge TTL must follow the origin Cache-Control (bypass_by_default) with stale serving enabled"
+  }
+}
+
 run "outputs_reference_secret_not_token" {
   command = apply
 
