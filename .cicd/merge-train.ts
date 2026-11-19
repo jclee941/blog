@@ -55,6 +55,7 @@ const MESSAGES: Readonly<Record<DropReason, string>> = {
 };
 // A branch update is asynchronous; its new head and that head's ci run usually appear within seconds.
 const UPDATE_DEADLINE_MS = 120_000;
+const UNKNOWN_DEADLINE_MS = 90_000;
 
 async function main(): Promise<void> {
   const env = Environment.parse(process.env);
@@ -83,30 +84,39 @@ async function main(): Promise<void> {
         ? (rule.parameters?.required_status_checks ?? []).map((c) => c.context)
         : [],
   );
-  const nodes = QueueResponse.parse(
-    await graphql(
-      `
-        query ($owner: String!, $name: String!) {
-          repository(owner: $owner, name: $name) {
-            pullRequests(states: OPEN, first: 100) {
-              nodes {
-                id
-                number
-                headRefName
-                headRefOid
-                isCrossRepository
-                mergeStateStatus
-                autoMergeRequest {
-                  enabledAt
+  const openQueue = async () =>
+    QueueResponse.parse(
+      await graphql(
+        `
+          query ($owner: String!, $name: String!) {
+            repository(owner: $owner, name: $name) {
+              pullRequests(states: OPEN, first: 100) {
+                nodes {
+                  id
+                  number
+                  headRefName
+                  headRefOid
+                  isCrossRepository
+                  mergeStateStatus
+                  autoMergeRequest {
+                    enabledAt
+                  }
                 }
               }
             }
           }
-        }
-      `,
-      { owner, name },
-    ),
-  ).data.repository.pullRequests.nodes.filter((pr) => pr.autoMergeRequest !== null);
+        `,
+        { owner, name },
+      ),
+    ).data.repository.pullRequests.nodes.filter((pr) => pr.autoMergeRequest !== null);
+  // Right after main moves GitHub reports UNKNOWN until it recomputes mergeability; a run that
+  // stopped there would leave the queue idle until the next trigger.
+  let nodes = await openQueue();
+  const settleBy = Date.now() + UNKNOWN_DEADLINE_MS;
+  while (nodes.some((pr) => pr.mergeStateStatus === "UNKNOWN") && Date.now() < settleBy) {
+    await Bun.sleep(5_000);
+    nodes = await openQueue();
+  }
   const byNumber = new Map(nodes.map((pr) => [pr.number, pr]));
   let queue: QueuedPR[] = await Promise.all(
     nodes.map(async (pr) => ({
