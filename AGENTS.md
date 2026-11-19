@@ -103,7 +103,8 @@ blog/
 - Release = branch -> `gh pr create` -> `gh pr merge --squash --auto` -> `ci` green -> squash
   merge -> `ci` success on main -> `release.yml` on self-hosted runner -> build/push -> pin commit
   `[skip ci]` pushed with the deploy key over `ssh.github.com:443` (runner egress is 443 only).
-  A later PR may need `gh api -X PUT repos/jclee941/blog/pulls/<n>/update-branch` after a pin.
+  Several PRs merge one at a time: `merge-train.yml` takes auto-merge PRs in enable order, waits
+  for main's release, updates the head's branch and dispatches `ci`; conflicts/failures leave the queue.
   Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
 - Every k8s object names its namespace explicitly (no namespace transformer).
 - Node CPU requests are full (6000m/6000m): runtime Deployments and MariaDB request 1m; the runner
