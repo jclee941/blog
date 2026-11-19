@@ -67,11 +67,14 @@ terraform validate >/dev/null
 terraform plan -input=false -lock-timeout=300s -out="$work/tfplan" -detailed-exitcode >"$work/plan.txt" && rc=0 || rc=$?
 [ "$rc" -ne 1 ] || { echo "domain: terraform plan failed" >&2; exit 1; }
 
-# 5. Plan guard: only the expected resources, no deletes, exact hostname only.
+# 5. Plan guard: only the expected resources, no deletes, exact hostname only. A ruleset may only
+# be the zone cache-settings phase (infra/cloudflare/cache.tf); WAF, redirect or transform phases
+# would change far more than the blog host.
 terraform show -json "$work/tfplan" >"$work/plan.json"
 jq -e --arg host "$HOSTNAME_ALLOWED" --arg apex "$APEX_ALLOWED" '
   [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])] as $ch
-  | ($ch | all(.type as $t | ["cloudflare_zero_trust_tunnel_cloudflared","cloudflare_zero_trust_tunnel_cloudflared_config","cloudflare_dns_record","kubernetes_secret_v1","random_id"] | index($t)))
+  | ($ch | all(.type as $t | ["cloudflare_zero_trust_tunnel_cloudflared","cloudflare_zero_trust_tunnel_cloudflared_config","cloudflare_dns_record","kubernetes_secret_v1","random_id","cloudflare_ruleset"] | index($t)))
+  and ([.resource_changes[]? | select(.type=="cloudflare_ruleset") | .change.after.phase] | all(. == "http_request_cache_settings"))
   and ($ch | all(.change.actions | index("delete") | not))
   and ([.resource_changes[]? | select(.type=="cloudflare_dns_record") | .change.after.name] | all(. == $host or . == $apex))
 ' "$work/plan.json" >/dev/null || die "plan contains unexpected resources, deletes or hostnames"
