@@ -1,14 +1,14 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-11-16
-**Commit:** cfe0b05 (updated 2026-11-18 for #17-#30)
+**Generated:** 2026-11-19
+**Commit:** 62a7118
 **Branch:** main
 
 ## OVERVIEW
 
 blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
-TypeScript worker that writes one grounded Korean article per hour via an LLM, with two generated
-illustrations, and publishes it through the WP REST API.
+TypeScript worker that writes one grounded Korean article per hour via an LLM, with a generated
+featured image and 1-3 in-body illustrations, and publishes it through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
 ## STRUCTURE
@@ -44,10 +44,8 @@ blog/
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                       |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, JSON-LD, IndexNow, Naver verification, ads.txt, sitemap scope                               |
 | WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                         |
-| Manifest constraints         | `tests/infra/manifests.test.ts`                                                                | fails on security/resource drift                                                                |
 | Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                             |
-| Job-failure issues, fix PRs  | `.cicd/job-watch*.ts`, `.cicd/fix-*.ts`                                                        | specs: `docs/job-watch.md`, `docs/job-fix-pr.md`                                                |
-| Image tag / release          | `.cicd/build.sh`, `.cicd/release.sh`, `.github/workflows/release.yml`                          |                                                                                                 |
+| CI, release, failure bots    | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                           |
 | DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                 |
 
 ## CODE MAP
@@ -58,10 +56,8 @@ blog/
 | `generate`      | fn    | automation/model.ts      | one LLM article + output repair |
 | `articleImages` | fn    | automation/images.ts     | generate/upload illustrations   |
 | `selectArticle` | fn    | automation/candidates.ts | try trend candidates in turn    |
-| `plans`         | fn    | .cicd/job-watch-plan.ts  | issue open/reopen/close plan    |
 | `BlogStore`     | class | src/core/store.ts        | lease + content + jobs facade   |
 | `StorageError`  | class | src/core/errors.ts       | typed storage failure           |
-| `digest`        | fn    | src/core/files.ts        | sha256 -> branded Hash          |
 | `ArticleSchema` | zod   | src/core/schema.ts       | article envelope contract       |
 | `settings`      | fn    | automation/config.ts     | env boundary parse              |
 
@@ -89,7 +85,6 @@ blog/
 - Secrets in Git, argv or logs. All credentials are operator-created Secrets (`ops/README.md`).
 - Hand-editing the `images:` entry in `deploy/k3s/kustomization.yaml`: only `release.sh` rewrites it.
 - Committing articles or source snapshots: content lives on the `blog-data` volume only.
-- Running pull-request code on the self-hosted runner: `ci.yml` is GitHub-hosted, no secrets.
 - Trusting model-echoed machine data (URLs, ids, quotes): restore or verify it in `generate()`.
 - Generated images with people, logos or text/numbers; article text that mentions the pipeline.
 
@@ -103,9 +98,9 @@ blog/
 - Release = branch -> `gh pr create` -> `gh pr merge --squash --auto` -> `ci` green -> squash
   merge -> `ci` success on main -> `release.yml` on self-hosted runner -> build/push -> pin commit
   `[skip ci]` pushed with the deploy key over `ssh.github.com:443` (runner egress is 443 only).
-  A later PR may need `gh api -X PUT repos/jclee941/blog/pulls/<n>/update-branch` after a pin.
+  Several PRs merge one at a time: `merge-train.yml` takes auto-merge PRs in enable order, waits
+  for main's release, updates the head's branch and dispatches `ci`; conflicts/failures leave the queue.
   Rollback = revert a pin commit via PR. `Release ...: pin app image` commits are bots.
-- Every k8s object names its namespace explicitly (no namespace transformer).
 - Node CPU requests are full (6000m/6000m): runtime Deployments and MariaDB request 1m; the runner
   requests 2m. A new pod only fits into requests another pod gives back. Limits are real.
 - Namespace `blog` enforces Pod Security `privileged` for the runner's host Docker socket.
@@ -121,8 +116,7 @@ blog/
 bun install --frozen-lockfile
 bun run check          # core types, then automation + its tests
 bun run check:types    # everything
-bun run lint
-bun run format:check
+bun run lint && bun run format:check
 bun run test           # all suites; needs kubectl (kustomize) + terraform 1.15.8
 .cicd/check.sh         # exactly what CI runs
 .cicd/build.sh identity   # print image tag, no Docker
@@ -142,15 +136,15 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   PR per occurrence, never merges. The worker's final JSON line is their contract.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-app-4-carbon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
+- LLM: `LLM_MODEL=gemini-app-4-hydrogen` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
   the YouTube automation). gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
   whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
+  A model switch also edits the hardcoded name in the post disclosure (`blog-magazine.php`).
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/daily` with an operator key.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`).
 - `blog-data` (worker state, post-id mapping) is NOT backed up; slug adoption prevents duplicates.
   WordPress DB + wp-content back up daily at 04:00 to the `blog-backup` claim (7 sets).
-- `db/001-initial.sql` keeps the retired static site's `releases` table; leave it.
 - NetworkPolicy enforcement on the cluster is unproven; don't rely on it as the only control.
 - GA4 via Site Kit REST in-pod needs the admin user set before plugins load (pre-seeded
   `$wp_filter['plugins_loaded']` calling `wp_set_current_user(1)`).

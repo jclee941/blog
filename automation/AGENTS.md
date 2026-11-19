@@ -10,26 +10,22 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## WHERE TO LOOK
 
-| Task                                  | File                                                   | Notes                                                                |
-| ------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------- |
-| CLI arg parsing, exit/JSON line       | `cli.ts`                                               | Prints one `{"status":...}` line; nonzero exit on failure            |
-| Orchestration, job keys, retry policy | `worker.ts`                                            | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`         |
-| Env contract                          | `config.ts`                                            | `EnvSchema` (all vars + defaults), `SourcesSchema`                   |
-| Bounded HTTP, `WorkerError`           | `http.ts`                                              | Timeouts, byte caps, typed error codes                               |
-| Source fetching / text extraction     | `collect.ts`                                           | formats `html`, `text`, `news`                                       |
-| Trend topic selection                 | `trends.ts`                                            | Google Trends KR RSS, deny list, safety classifier, remembered picks |
-| Candidate failure boundary            | `candidates.ts`                                        | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`   |
-| Google News fallback                  | `google-news.ts`                                       | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
-| Illustrations                         | `images.ts`                                            | gpt-image-2.5 -> WebP; failures are warnings, never block the post   |
-| RSS array helper                      | `rss.ts`                                               | `many()`: single-or-array XML items                                  |
-| LLM calls, length expansion           | `model.ts`                                             | `classify`, `generateLongEnough` (retries short bodies)              |
-| Visible body length                   | `length.ts`                                            | What `MIN_ARTICLE_CHARS` counts                                      |
-| Article validation                    | `validate.ts`                                          | `validateArticle`, `checkPublicContent`                              |
-| Markdown -> post HTML                 | `render.ts`                                            | Raw HTML disabled; appends `참고 자료`                               |
-| WordPress REST                        | `wordpress.ts`                                         | create/adopt/update post, categories, tags                           |
-| Evening digest post                   | `digest.ts`                                            | `publishDigest`: day's posts by category, no model call              |
-| Prompts                               | `../prompts/*.md`                                      | `article`, `trend-article`, `trend-safety`, `article-image`          |
-| Config data                           | `../config/sources.json`, `../config/trends-deny.json` |                                                                      |
+| Task                                  | File             | Notes                                                                |
+| ------------------------------------- | ---------------- | -------------------------------------------------------------------- |
+| CLI arg parsing, exit/JSON line       | `cli.ts`         | Prints one `{"status":...}` line; nonzero exit on failure            |
+| Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`         |
+| Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                   |
+| Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                               |
+| Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                       |
+| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, deny list, safety classifier, remembered picks |
+| Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`   |
+| Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
+| Illustrations                         | `images.ts`      | gpt-image-2.5 -> WebP; failures are warnings, never block the post   |
+| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (retries short bodies)              |
+| Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                      |
+| Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                              |
+| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; appends `참고 자료`                               |
+| WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                           |
 
 ## FLOW FACTS
 
@@ -43,6 +39,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `classify` also returns a suggested category; `chooseTopics` tries `TOPIC_PRIORITY` (default
   `economy`) candidates first per provider, stable otherwise.
 - A model request that times out is sent again, up to 3 attempts (`chat()`), inside the run signal.
+  `LLM_STRICT_JSON=true` (default, deployed) sends each reply schema as strict `json_schema`;
+  `false` falls back to `json_object` for models that stall on schemas. Replies are Zod-checked.
 - Daily trends run shares one 2700 s signal (Job deadline 3000 s) for every network call.
 - WordPress credentials are checked (`connect`) before any source or model call.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
@@ -67,7 +65,6 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   `invalid-external-data`, anything else -> `worker-operational-failure`.
 - Network/model/REST calls happen outside SQLite transactions, with `cancellation.signal`.
 - External text (sources, headlines, model output) is untrusted data: parse with Zod at the edge.
-- `blog/no-em-dash-copy` lint rule applies here: no U+2014 in string literals.
 
 ## ANTI-PATTERNS
 
