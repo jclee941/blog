@@ -136,7 +136,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   PR per occurrence, never merges. The worker's final JSON line is their contract.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-app-4-hydrogen` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
+- LLM: `LLM_MODEL=gemini-app-4-neon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
   the YouTube automation). gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
   whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
   A model switch also edits the hardcoded name in the post disclosure (`blog-magazine.php`).
