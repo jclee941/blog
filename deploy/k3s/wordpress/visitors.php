@@ -1,8 +1,8 @@
 <?php
 // Visitor report to the blog's Telegram topic (CronJob "visitors", deploy/k3s/jobs.yaml).
-// Reads GA4 through Site Kit's REST routes inside WordPress, so it needs no Google credential of its
-// own. Site Kit checks capabilities while plugins load, so the admin user is set on plugins_loaded
-// before wp-load.php runs. Telegram settings come from Secret "blog-telegram" mounted as files; the
+// Reads GA4 through blog_visitor_stats() (mu-plugin blog-analytics.php, Site Kit inside WordPress),
+// so it needs no Google credential of its own. Site Kit checks capabilities while plugins load, so
+// the admin user is set on plugins_loaded before wp-load.php runs. Telegram settings come from Secret "blog-telegram" mounted as files; the
 // token is never printed. Any failure exits non-zero.
 declare(strict_types=1);
 
@@ -27,42 +27,22 @@ $GLOBALS['wp_filter'] = ['plugins_loaded' => [0 => [[
 ]]]];
 require '/var/www/html/wp-load.php';
 
-function blog_ga4(array $query): array {
-	$request = new WP_REST_Request('GET', '/google-site-kit/v1/modules/analytics-4/data/report');
-	$request->set_query_params($query);
-	$response = rest_do_request($request);
-	// Site Kit returns the Google client's response object; a JSON round trip gives plain arrays.
-	$data = json_decode((string) wp_json_encode($response->get_data()), true);
-	if ($response->is_error() || !is_array($data)) {
-		fwrite(STDERR, 'visitors: GA4 report failed (' . $response->get_status() . ")\n");
-		exit(3);
-	}
-	return $data['rows'] ?? [];
-}
-
 $zone = new DateTimeZone('Asia/Seoul');
 $today = (new DateTimeImmutable('now', $zone))->format('Y-m-d');
 $yesterday = (new DateTimeImmutable('yesterday', $zone))->format('Y-m-d');
-$metrics = [['name' => 'totalUsers'], ['name' => 'sessions'], ['name' => 'screenPageViews']];
-
-$totals = [$today => [0, 0, 0], $yesterday => [0, 0, 0]];
-foreach (blog_ga4(['startDate' => $yesterday, 'endDate' => $today, 'metrics' => $metrics, 'dimensions' => [['name' => 'date']]]) as $row) {
-	$day = DateTimeImmutable::createFromFormat('Ymd', (string) $row['dimensionValues'][0]['value'], $zone);
-	if ($day) {
-		$totals[$day->format('Y-m-d')] = array_map('intval', array_column($row['metricValues'], 'value'));
+$stats = blog_visitor_stats($today, $today);
+$before = blog_visitor_stats($yesterday, $yesterday);
+foreach ([$stats, $before] as $result) {
+	if (is_wp_error($result)) {
+		fwrite(STDERR, 'visitors: GA4 report failed (' . ($result->get_error_data()['upstream'] ?? '-') . ")\n");
+		exit(3);
 	}
 }
-$channels = [];
-foreach (blog_ga4(['startDate' => $today, 'endDate' => $today, 'metrics' => [['name' => 'sessions']], 'dimensions' => [['name' => 'sessionDefaultChannelGroup']]]) as $row) {
-	$channels[] = $row['dimensionValues'][0]['value'] . ' ' . $row['metricValues'][0]['value'];
-}
-$pages = [];
-foreach (blog_ga4(['startDate' => $today, 'endDate' => $today, 'metrics' => [['name' => 'screenPageViews']], 'dimensions' => [['name' => 'pageTitle']], 'orderby' => [['metric' => ['metricName' => 'screenPageViews'], 'desc' => true]], 'limit' => 5]) as $row) {
-	$pages[] = '- ' . $row['dimensionValues'][0]['value'] . ' (' . $row['metricValues'][0]['value'] . ')';
-}
+$channels = array_map(static fn (array $c): string => $c['channel'] . ' ' . $c['sessions'], $stats['channels']);
+$pages = array_map(static fn (array $p): string => '- ' . $p['title'] . ' (' . $p['views'] . ')', $stats['pages']);
 
-[$users, $sessions, $views] = $totals[$today];
-[$usersBefore] = $totals[$yesterday];
+['users' => $users, 'sessions' => $sessions, 'views' => $views] = $stats['totals'];
+$usersBefore = $before['totals']['users'];
 $lines = [
 	"오늘의 온도 방문자 ($today, KST " . (new DateTimeImmutable('now', $zone))->format('H:i') . ')',
 	"방문자 {$users}명 (어제 {$usersBefore}명) · 세션 {$sessions} · 페이지뷰 {$views}",
