@@ -61,33 +61,33 @@ A successful idempotent replay returns the original job result without creating 
 
 ## Environment contract (worker)
 
-| Variable                | Default / meaning                                                                               |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`         | `/data`; local persistent storage root                                                          |
-| `SOURCE_CONFIG_PATH`    | `/app/config/sources.json`; source allow-list                                                   |
-| `HTTP_TIMEOUT_MS`       | `15000`; bounded source and REST requests                                                       |
-| `SOURCE_MAX_BYTES`      | `500000`; bounded source response body                                                          |
-| `SOURCE_MAX_AGE_HOURS`  | `168`; publication freshness policy                                                             |
-| `MIN_ARTICLE_CHARS`     | `2000`; minimum visible body characters per article                                             |
-| `TOPIC_MODE`            | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                       |
-| `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                    |
-| `TRENDS_DENY_PATH`      | `config/trends-deny.json`; keyword deny list                                                    |
-| `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                              |
-| `TOPIC_PRIORITY`        | `economy`; safe candidates in this category are tried first, `none` disables                    |
-| `NEWS_MAX_BYTES`        | `3000000`; bounded news page body (only extracted text is stored)                               |
-| `NEWS_MAX_AGE_HOURS`    | `72`; maximum known news age during trend selection; undated pages remain eligible              |
-| `GOOGLE_NEWS_FALLBACK`  | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted               |
-| `GOOGLE_NEWS_BASE_URL`  | `https://news.google.com`; Google News feed and decoding endpoint base                          |
-| `MAX_NEW_ARTICLES`      | `1`; creation limit per configured period (`0` blocks creation)                                 |
-| `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                       |
-| `LLM_BASE_URL`          | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                           |
-| `LLM_MODEL`             | `gemini-app-4-neon`                                                                             |
-| `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                      |
-| `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                                 |
-| `LLM_STRICT_JSON`       | `true`: strict `json_schema` per reply; `false` (deployed, carbon stalls on schemas): JSON mode |
-| `WP_BASE_URL`           | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect                       |
-| `WP_USER`               | WordPress user of the application password; Secret `blog-wp-publisher`                          |
-| `WP_APP_PASSWORD`       | Application password; Secret `blog-wp-publisher` (written by wp-setup)                          |
+| Variable                | Default / meaning                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`         | `/data`; local persistent storage root                                                      |
+| `SOURCE_CONFIG_PATH`    | `/app/config/sources.json`; source allow-list                                               |
+| `HTTP_TIMEOUT_MS`       | `15000`; bounded source and REST requests                                                   |
+| `SOURCE_MAX_BYTES`      | `500000`; bounded source response body                                                      |
+| `SOURCE_MAX_AGE_HOURS`  | `168`; publication freshness policy                                                         |
+| `MIN_ARTICLE_CHARS`     | `2000`; minimum visible body characters per article                                         |
+| `TOPIC_MODE`            | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                   |
+| `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                |
+| `TRENDS_DENY_PATH`      | `config/trends-deny.json`; keyword deny list                                                |
+| `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                          |
+| `TOPIC_PRIORITY`        | `economy`; safe candidates in this category are tried first, `none` disables                |
+| `NEWS_MAX_BYTES`        | `3000000`; bounded news page body (only extracted text is stored)                           |
+| `NEWS_MAX_AGE_HOURS`    | `72`; maximum known news age during trend selection; undated pages remain eligible          |
+| `GOOGLE_NEWS_FALLBACK`  | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted           |
+| `GOOGLE_NEWS_BASE_URL`  | `https://news.google.com`; Google News feed and decoding endpoint base                      |
+| `MAX_NEW_ARTICLES`      | `1`; creation limit per configured period (`0` blocks creation)                             |
+| `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                   |
+| `LLM_BASE_URL`          | `http://ytauto-cpa.youtube.svc.cluster.local:8317/v1`                                       |
+| `LLM_MODEL`             | `gemini-app-4-neon`                                                                         |
+| `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                  |
+| `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                             |
+| `LLM_STRICT_JSON`       | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall |
+| `WP_BASE_URL`           | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect                   |
+| `WP_USER`               | WordPress user of the application password; Secret `blog-wp-publisher`                      |
+| `WP_APP_PASSWORD`       | Application password; Secret `blog-wp-publisher` (written by wp-setup)                      |
 
 `automation/config.ts` parses these at the boundary and rejects invalid values; configuration
 objects containing secrets are never printed.
