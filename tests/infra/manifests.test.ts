@@ -518,6 +518,8 @@ describe("blog runtime", () => {
     expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
     expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
     expect(configMap("wordpress-scripts").data?.["visitors.php"]).toContain("blog-telegram");
+    // The report's GA4 query and the admin REST route live in a mu-plugin the job also mounts.
+    expect(configMap("wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain("blog/v1");
   });
 
   test("backup dumps with the database image and reads wp-content read-only", () => {

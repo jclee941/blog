@@ -82,6 +82,7 @@ configMapGenerator:
   - name: wordpress-mu-plugins
     namespace: blog
     files:
+      - wordpress/blog-analytics.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
       - wordpress/blog-magazine.css
