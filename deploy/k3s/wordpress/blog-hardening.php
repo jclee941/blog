@@ -287,6 +287,18 @@ add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
 	return $taxonomies;
 });
 
+// The evening digest repeats the day's article descriptions, so it is a thin near-duplicate: it
+// stays out of the index and out of both sitemaps. Its own feed (/category/digest/feed/) is how
+// readers subscribe and is left alone. Empty when the category does not exist yet.
+function blog_digest_exclusion(): array {
+	$digest = get_category_by_slug('digest');
+	return $digest instanceof WP_Term ? ['category__not_in' => [$digest->term_id]] : [];
+}
+
+add_filter('wp_sitemaps_posts_query_args', function ($args, $post_type) {
+	return $post_type === 'post' ? $args + blog_digest_exclusion() : $args;
+}, 10, 2);
+
 // Google News sitemap (served by the 'init' hook above): posts of the last 48 hours, the window
 // Google News reads, newest first and at most the 1000 URLs one news sitemap may hold. An empty
 // window is still a valid, empty urlset.
@@ -301,7 +313,7 @@ function blog_news_sitemap(): string {
 		'order' => 'DESC',
 		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
 		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
-	]);
+	] + blog_digest_exclusion());
 	$site = $xml(blog_plain_text((string) get_bloginfo('name')));
 	$out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		. "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:news=\"http://www.google.com/schemas/sitemap-news/0.9\">\n";
@@ -322,6 +334,36 @@ add_filter('robots_txt', function ($output, $public) {
 	return $public ? $output . 'Sitemap: ' . esc_url_raw(home_url('/news-sitemap.xml')) . "\n" : $output;
 }, 10, 2);
 
+// Cache headers for crawlers and the Cloudflare edge. HTML otherwise carries none and is always a
+// miss; the short s-maxage keeps a new post visible within minutes while the edge absorbs bursts,
+// and stale-if-error keeps pages up through an origin restart. wp_headers runs after core has chosen
+// the nocache headers for logged-in users, so those are never overridden: signed-in requests are
+// skipped. Search, tag, 404 and anything with a query string are not cached.
+add_filter('wp_headers', function ($headers) {
+	if (is_user_logged_in() || !in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'HEAD'], true)) {
+		return $headers;
+	}
+	if (is_feed()) {
+		// Only the main feed; category feeds (including the digest subscription) keep core's behavior.
+		if (!is_archive() && !is_search() && !is_singular() && !is_comment_feed()) {
+			$headers['Cache-Control'] = 'public, max-age=300';
+		}
+		return $headers;
+	}
+	if (($_SERVER['QUERY_STRING'] ?? '') !== '' || is_404() || is_search() || post_password_required()) {
+		return $headers;
+	}
+	if (is_front_page() || is_home() || is_category() || is_singular('post')) {
+		$headers['Cache-Control'] = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400';
+	}
+	return $headers;
+});
+
+// Cloudflare would otherwise keep robots.txt for its 4 hour default, hiding a changed Sitemap line.
+add_action('do_robotstxt', function () {
+	header('Cache-Control: public, max-age=3600');
+});
+
 // On a single-author blog the author archive repeats the front page and exposes the login slug
 // (also reachable as /?author=1), so it is sent home.
 add_action('template_redirect', function () {
@@ -331,9 +373,9 @@ add_action('template_redirect', function () {
 	}
 });
 
-// Thin listings stay out of the index; their links are still followed.
+// Thin listings and the digest post stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if (is_tag() || is_search() || is_404()) {
+	if (is_tag() || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
