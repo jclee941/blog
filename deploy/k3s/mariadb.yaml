@@ -80,6 +80,10 @@ spec:
             - --collation-server=utf8mb4_unicode_ci
             - --innodb-buffer-pool-size=128M
             - --skip-name-resolve
+            # The node forbids io_uring (kernel.io_uring_disabled), so every start logged an EPERM
+            # warning before InnoDB fell back to libaio. Synchronous I/O is ample for this database
+            # and never touches io_uring.
+            - --innodb-use-native-aio=0
           ports:
             - name: mysql
               containerPort: 3306

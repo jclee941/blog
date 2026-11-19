@@ -93,7 +93,7 @@ configMapGenerator:
   - name: wordpress-apache
     namespace: blog
     files:
-      - wordpress/apache-servername.conf
+      - wordpress/apache-blog.conf
   - name: wordpress-scripts
     namespace: blog
     files:

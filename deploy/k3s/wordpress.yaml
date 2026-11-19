@@ -16,10 +16,15 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: wordpress
 spec:
-  # One replica only: wp-content is ReadWriteOnce local-path on this node.
+  # One replica: wp-content is ReadWriteOnce local-path on this node. ReadWriteOnce is per node and
+  # the pod is pinned to that node, so a rollout starts the new pod beside the old one and switches
+  # the Service only once it is ready: no 502/504 window while init copies core and Apache starts.
   replicas: 1
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   revisionHistoryLimit: 2
   selector:
     matchLabels:
@@ -136,8 +141,8 @@ spec:
               subPath: php.ini
               readOnly: true
             - name: apache-conf
-              mountPath: /etc/apache2/conf-enabled/zz-servername.conf
-              subPath: apache-servername.conf
+              mountPath: /etc/apache2/conf-enabled/zz-blog.conf
+              subPath: apache-blog.conf
               readOnly: true
             - name: db-secret
               mountPath: /run/secrets/blog-db
