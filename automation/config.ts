@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 import { HttpUrlSchema, TopicCategorySchema } from "../src/core";
 
 const positive = z.coerce.number().int().positive();
+// The LLM proxy was serving again about 15 s after it restarted (2026-11-19); half a minute
+// outlasts that, so the next attempt lands on a proxy that is back.
+const LLM_NETWORK_RETRY_DELAY_MS = 30_000;
 const optionalSecret = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().min(1).optional(),
@@ -24,6 +27,8 @@ const EnvSchema = z.object({
   LLM_MODEL: z.string().min(1).max(120).default("gemini-app-4-neon"),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
+  // Wait before a model request is sent again after a dropped connection.
+  LLM_NETWORK_RETRY_MS: positive.max(300000).default(LLM_NETWORK_RETRY_DELAY_MS),
   // true: strict json_schema per reply; false: plain JSON mode for models that stall on schemas.
   LLM_STRICT_JSON: z
     .enum(["true", "false"])
