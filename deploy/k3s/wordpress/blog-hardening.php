@@ -159,7 +159,9 @@ add_action('wp_head', function () {
 		$url = blog_category_url($category);
 		$title = sprintf('%s - %s', blog_plain_text($category->name), $site);
 	} else {
-		$url = $home;
+		// Page 2 and later of the front page list different posts, so each is its own canonical URL.
+		$paged = max(1, (int) get_query_var('paged'));
+		$url = $paged > 1 ? get_pagenum_link($paged) : $home;
 		$title = $site;
 	}
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
@@ -175,8 +177,17 @@ add_action('wp_head', function () {
 	if ($description !== '') {
 		printf("<meta name=\"description\" content=\"%s\">\n", esc_attr($description));
 	}
-	if ($category !== null) {
+	// Core prints rel=canonical only for singular views, so archives and the posts index get theirs
+	// here; a static front page is singular and already has core's, which must stay the only one.
+	if ($category !== null || ($front && !is_singular())) {
 		printf("<link rel=\"canonical\" href=\"%s\">\n", esc_url($url));
+	}
+	// Size and alt text let crawlers and link previews lay out the image without fetching it first.
+	$thumbnail = $post !== null && has_post_thumbnail($post) ? wp_get_attachment_image_src((int) get_post_thumbnail_id($post), 'full') : false;
+	$imageAlt = '';
+	if ($thumbnail) {
+		$imageAlt = trim((string) get_post_meta((int) get_post_thumbnail_id($post), '_wp_attachment_image_alt', true));
+		$imageAlt = $imageAlt !== '' ? $imageAlt : $title;
 	}
 	$properties = [
 		'og:locale' => 'ko_KR',
@@ -187,6 +198,9 @@ add_action('wp_head', function () {
 		'og:description' => $description,
 		// Pages and posts without a featured image still preview with the site icon (blog-magazine.php).
 		'og:image' => $image !== '' ? $image : home_url('/apple-touch-icon.png'),
+		'og:image:width' => $thumbnail ? (string) $thumbnail[1] : '',
+		'og:image:height' => $thumbnail ? (string) $thumbnail[2] : '',
+		'og:image:alt' => $imageAlt,
 		'article:published_time' => $published,
 		'article:modified_time' => $modified,
 	];
@@ -198,6 +212,11 @@ add_action('wp_head', function () {
 	printf("<meta name=\"twitter:card\" content=\"%s\">\n", $image !== '' ? 'summary_large_image' : 'summary');
 
 	$owner = ['@type' => 'Organization', 'name' => $site, 'url' => $home];
+	// Article rich results want a publisher logo; the author points at the About page, which says who
+	// writes the blog (no url when the page does not exist).
+	$publisher = $owner + ['logo' => ['@type' => 'ImageObject', 'url' => home_url('/apple-touch-icon.png')]];
+	$about = get_page_by_path('about');
+	$author = $about instanceof WP_Post ? ['url' => (string) get_permalink($about)] + $owner : $owner;
 	if ($article) {
 		$categories = get_the_category($post->ID);
 		$section = $categories ? [[blog_plain_text($categories[0]->name), (string) get_term_link($categories[0])]] : [];
@@ -211,8 +230,8 @@ add_action('wp_head', function () {
 				'datePublished' => $published,
 				'dateModified' => $modified,
 				'inLanguage' => 'ko-KR',
-				'author' => $owner,
-				'publisher' => $owner,
+				'author' => $author,
+				'publisher' => $publisher,
 				'articleSection' => wp_list_pluck($categories, 'name'),
 			] + ($image !== '' ? ['image' => [$image]] : []),
 			blog_breadcrumbs(array_merge([['홈', $home]], $section, [[$title, $url]])),
@@ -227,7 +246,7 @@ add_action('wp_head', function () {
 				'url' => $url,
 				'inLanguage' => 'ko-KR',
 				'isPartOf' => ['@type' => 'WebSite', 'name' => $site, 'url' => $home],
-				'publisher' => $owner,
+				'publisher' => $publisher,
 			],
 			blog_breadcrumbs([['홈', $home], [$name, (string) get_term_link($category)]]),
 		];
@@ -239,7 +258,7 @@ add_action('wp_head', function () {
 				'description' => $description,
 				'url' => $home,
 				'inLanguage' => 'ko-KR',
-				'publisher' => $owner,
+				'publisher' => $publisher,
 				'potentialAction' => [
 					'@type' => 'SearchAction',
 					'target' => home_url('/?s={search_term_string}'),
@@ -341,18 +360,23 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 			$urls[] = (string) get_term_link($term);
 		}
 	}
-	$response = wp_remote_post('https://api.indexnow.org/indexnow', [
-		'timeout' => 5,
-		'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
-		'body' => wp_json_encode([
-			'host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
-			'key' => BLOG_INDEXNOW_KEY,
-			'keyLocation' => home_url('/' . BLOG_INDEXNOW_KEY . '.txt'),
-			'urlList' => $urls,
-		]),
+	$body = wp_json_encode([
+		'host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
+		'key' => BLOG_INDEXNOW_KEY,
+		'keyLocation' => home_url('/' . BLOG_INDEXNOW_KEY . '.txt'),
+		'urlList' => $urls,
 	]);
-	$code = is_wp_error($response) ? $response->get_error_message() : wp_remote_retrieve_response_code($response);
-	if (!in_array($code, [200, 202], true)) {
-		error_log(sprintf('blog: IndexNow ping for post %d failed: %s', $post->ID, (string) $code));
+	// The shared endpoint forwards to the participating engines, but Naver documents its own endpoint
+	// (searchadvisor.naver.com/guide/indexnow-request), so both get the same body.
+	foreach (['https://api.indexnow.org/indexnow', 'https://searchadvisor.naver.com/indexnow'] as $endpoint) {
+		$response = wp_remote_post($endpoint, [
+			'timeout' => 5,
+			'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
+			'body' => $body,
+		]);
+		$code = is_wp_error($response) ? $response->get_error_message() : wp_remote_retrieve_response_code($response);
+		if (!in_array($code, [200, 202], true)) {
+			error_log(sprintf('blog: IndexNow ping to %s for post %d failed: %s', wp_parse_url($endpoint, PHP_URL_HOST), $post->ID, (string) $code));
+		}
 	}
 }, 10, 2);

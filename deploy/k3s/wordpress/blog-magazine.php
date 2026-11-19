@@ -151,7 +151,13 @@ function bm_cover(WP_Post $post, bool $linked, string $sizes): string {
 	$hash = crc32($post->post_name !== '' ? $post->post_name : (string) $post->ID);
 	$palette = $hash % BM_COVER_PALETTES;
 	if (has_post_thumbnail($post)) {
-		$inner = get_the_post_thumbnail($post, 'large', ['alt' => '', 'decoding' => 'async', 'sizes' => $sizes]);
+		$attributes = ['decoding' => 'async', 'sizes' => $sizes];
+		if ($linked) {
+			$attributes['alt'] = '';
+		} elseif (get_post_meta(get_post_thumbnail_id($post), '_wp_attachment_image_alt', true) === '') {
+			$attributes['alt'] = get_the_title($post);
+		}
+		$inner = get_the_post_thumbnail($post, 'large', $attributes);
 		$class = 'bm-cover bm-cover--photo';
 	} else {
 		$categories = get_the_category($post->ID);
@@ -160,10 +166,10 @@ function bm_cover(WP_Post $post, bool $linked, string $sizes): string {
 			. '<span class="bm-cover__kw">' . esc_html(bm_cover_keyword(get_the_title($post))) . '</span>';
 		$class = 'bm-cover bm-cover--' . $palette;
 	}
-	// The cover repeats the title link next to it, so it stays out of the tab order and the tree.
+	// List covers repeat the title link and stay decorative; a single-post photo is the article's lead image.
 	return $linked
 		? sprintf('<a class="%s" href="%s" tabindex="-1" aria-hidden="true">%s</a>', $class, esc_url(get_permalink($post)), $inner)
-		: sprintf('<div class="%s" aria-hidden="true">%s</div>', $class, $inner);
+		: sprintf('<div class="%s"%s>%s</div>', $class, has_post_thumbnail($post) ? '' : ' aria-hidden="true"', $inner);
 }
 
 // List cards: the cover leads the article. GeneratePress's own thumbnail output is replaced.
