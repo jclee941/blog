@@ -68,11 +68,23 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
    resources. Resume runner workflows and delete the retired `blog-ci` and `blog-infra`
    Applications, AppProjects and namespaces only after the new runner and state are verified.
 
+## Release and CI
+
+`main` is protected by the GitHub ruleset `main` (no direct push, force push or deletion; PR with
+checks `check` and `image`, squash merge). After `ci` succeeds on main, `release.yml` builds the
+image on the runner and pins it in `deploy/k3s/kustomization.yaml` with the `blog-release` deploy key
+(repository secret `RELEASE_DEPLOY_KEY`) over `ssh.github.com:443`, because runner egress is 443
+only. A later PR may need its branch updated after a pin commit. Rollback is a revert PR of the pin.
+
+Repository secret `BLOG_LLM_API_KEY` feeds `job-fix-pr`. The `job-watch` workflow (minute 50) is
+described in `docs/job-watch.md`.
+
 ## Known limits
 
 - The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new
   pod schedules only into requests a running pod gives back. Long-running blog pods (WordPress, MariaDB,
   connector) request 1m each and wp-setup 1m; the 2m daily/backup Jobs fit into that slack. Limits are real.
+  The backup Job also waits, bounded (60 pings), for MariaDB before dumping, since a new pod races kube-router.
   Memory is not constrained.
 - Namespace Pod Security enforces `privileged` for the runner's host Docker socket and audits/warns
   at `restricted`. Manifest tests check the restricted baseline for all other pods. WordPress and MariaDB
