@@ -9,7 +9,6 @@ bun run job:daily                                      # scheduled post for the 
 bun run job:digest [YYYY-MM-DD] [job-key]              # the Korean day's digest post (no model call)
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
-bun run job:migrate-existing [<article-id> <wp-slug>]  # publish approved, never-posted articles
 bun test --timeout 30000 ./tests/automation
 ```
 
@@ -172,7 +171,3 @@ last two labels, or three for common category/country suffixes such as `.co.kr`,
 `.or.kr`, `.go.kr`, `.co.uk` and `.com.au`. This is not full public-suffix or DNS
 private-address filtering; the existing HTTP(S)/credential checks remain intact.
 Other request paths, including the model and WordPress, keep manual redirects.
-
-`migrate-existing` publishes every approved article without a recorded post,
-once. Pass `<article-id> <wp-slug>` to give an older article (whose stored
-slug is `daily-YYYY-MM-DD`) a readable WordPress slug.

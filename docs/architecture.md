@@ -32,20 +32,19 @@ WordPress, WP-CLI and MariaDB images are pinned by digest in `deploy/k3s`.
 
 Run from the repository root or `/app` in the image:
 
-| Command                                              | Behavior                                                             |
-| ---------------------------------------------------- | -------------------------------------------------------------------- |
-| `bun install --frozen-lockfile`                      | Reproducible dependency installation                                 |
-| `bun run check`                                      | Strict types of core + core tests, then automation + its tests       |
-| `bun run check:core`                                 | Core and core-test strict type checking                              |
-| `bun run check:types`                                | All TypeScript in the repository                                     |
-| `bun run lint`                                       | Type-aware oxlint, warnings treated as failures                      |
-| `bun run format:check`                               | Bun formatter, using `.oxfmtrc.json`                                 |
-| `bun run test`                                       | Every test suite (core, automation, CI, infra, domain)               |
-| `bun run job:daily`                                  | Collect, generate, validate, approve and publish at most one article |
-| `bun run job:digest [YYYY-MM-DD]`                    | Publish the Korean day's digest post (today when omitted)            |
-| `bun run worker publish <article-id> [key]`          | Validate and publish a stored draft                                  |
-| `bun run worker refresh <article-id> <key>`          | Regenerate an existing article from current sources, same post       |
-| `bun run job:migrate-existing [<article-id> <slug>]` | Publish approved articles that have no recorded WordPress post       |
+| Command                                     | Behavior                                                             |
+| ------------------------------------------- | -------------------------------------------------------------------- |
+| `bun install --frozen-lockfile`             | Reproducible dependency installation                                 |
+| `bun run check`                             | Strict types of core + core tests, then automation + its tests       |
+| `bun run check:core`                        | Core and core-test strict type checking                              |
+| `bun run check:types`                       | All TypeScript in the repository                                     |
+| `bun run lint`                              | Type-aware oxlint, warnings treated as failures                      |
+| `bun run format:check`                      | Bun formatter, using `.oxfmtrc.json`                                 |
+| `bun run test`                              | Every test suite (core, automation, CI, infra, domain)               |
+| `bun run job:daily`                         | Collect, generate, validate, approve and publish at most one article |
+| `bun run job:digest [YYYY-MM-DD]`           | Publish the Korean day's digest post (today when omitted)            |
+| `bun run worker publish <article-id> [key]` | Validate and publish a stored draft                                  |
+| `bun run worker refresh <article-id> <key>` | Regenerate an existing article from current sources, same post       |
 
 `.cicd/check.sh` runs check, check:types, lint, format:check and test; `.cicd/build.sh` builds and
 smoke-tests the worker image (`automation/README.md` documents worker configuration and failures).
@@ -267,7 +266,7 @@ the day's articles grouped by category (largest group first), each with its link
 description, and the featured image of the most searched one as cover. Fewer than three
 published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
 The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
-The image also runs the suspended one-off CronJob `migrate-existing` and contains `/app/src`, `/app/automation`,
+The image contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production
 `node_modules`. `/app` stays read-only; workers need writable `/data` and `/tmp`.
 
