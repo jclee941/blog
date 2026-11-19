@@ -286,6 +286,17 @@ add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
 	unset($taxonomies['post_tag']);
 	return $taxonomies;
 });
+// Googlebot keeps fetching the users and tag sitemaps it saw in an older sitemap index. 410 says
+// they are gone for good, so crawlers drop them sooner than they drop a 404.
+add_action('init', function () {
+	$path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+	if (preg_match('#^/wp-sitemap-(users|taxonomies-post_tag)-\d+\.xml$#', $path)) {
+		status_header(410);
+		header('Content-Type: text/plain; charset=utf-8');
+		echo "Gone\n";
+		exit;
+	}
+}, 0);
 
 // The evening digest repeats the day's article descriptions, so it is a thin near-duplicate: it
 // stays out of the index and out of both sitemaps. Its own feed (/category/digest/feed/) is how
