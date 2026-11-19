@@ -34,6 +34,15 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 Create each from a file or stdin so the value never appears in argv or shell history, for example
 `kubectl -n blog create secret generic blog-llm --from-file=LLM_API_KEY=/dev/stdin`.
 
+The `CLOUDFLARE_API_TOKEN` in `blog-cloudflare-credentials` needs these permissions:
+
+- Zone / Zone: Read and Zone / DNS: Edit on `jclee.me` (the proxied `blog` and apex CNAMEs).
+- Account / Cloudflare Tunnel: Edit (the blog tunnel, its config and connector token).
+- Zone / Cache Settings: Edit (`infra/cloudflare/cache.tf` manages the zone's
+  `http_request_cache_settings` ruleset, which caches anonymous HTML per origin `Cache-Control`).
+- Zone / Cache Purge: Purge (clear the edge after a bad cache rule or a WordPress header change;
+  Terraform does not call it, so the operator can purge without a broader token).
+
 ## Runner image
 
 `deploy/k3s/runner.yaml` uses
