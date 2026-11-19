@@ -374,7 +374,7 @@ spec:
 # wp-setup hook: init "core" copies the pinned WordPress core and wp-config into an emptyDir, then the
 # pinned WP-CLI image runs PHP against it, so Site Kit reads GA4 with the site's own Google connection.
 # Telegram settings are the operator-created Secret "blog-telegram" (TELEGRAM_BOT_TOKEN,
-# TELEGRAM_CHAT_ID, TELEGRAM_THREAD_ID), mounted as files.
+# TELEGRAM_CHAT_ID, optional TELEGRAM_THREAD_ID), mounted as files.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
