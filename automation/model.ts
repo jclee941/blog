@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ArticleSchema, TopicCategorySchema } from "../src/core";
+import { ArticleSchema, MAX_EVIDENCE_QUOTE_CHARS, TopicCategorySchema } from "../src/core";
 import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
@@ -34,15 +34,15 @@ const DecisionsSchema = z.strictObject({
     .readonly(),
 });
 /** The search trend a post explains; absent for posts written from the official source list. */
-export type TrendTopic = {
+type TrendTopic = {
   readonly keyword: string;
   readonly traffic: number | null;
 };
-export type TopicSummary = {
+type TopicSummary = {
   readonly keyword: string;
   readonly headlines: readonly string[];
 };
-export type Generation = {
+type Generation = {
   readonly id: string;
   readonly sources: readonly Source[];
   readonly previous: Article | null;
@@ -60,8 +60,6 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-// ArticleSchema's limit for one evidence quote.
-const MAX_QUOTE_CHARS = 2000;
 const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v5" } as const;
 
 // A web-app model sometimes never answers one request but answers the next; the run's own signal
@@ -270,7 +268,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       (e) =>
         cited.has(e.sourceId) &&
         e.quote.trim().length > 0 &&
-        e.quote.length <= MAX_QUOTE_CHARS &&
+        e.quote.length <= MAX_EVIDENCE_QUOTE_CHARS &&
         contents.get(e.sourceId)?.includes(e.quote),
     );
   for (const fallback of template.evidence.filter((e) => cited.has(e.sourceId))) {

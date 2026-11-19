@@ -61,6 +61,7 @@ export const CitationSchema = z
     contentHash: HashSchema,
   })
   .readonly();
+export const MAX_EVIDENCE_QUOTE_CHARS = 2000;
 export const ArticleSchema = z
   .strictObject({
     id: ArticleIdSchema,
@@ -79,7 +80,7 @@ export const ArticleSchema = z
         z
           .strictObject({
             sourceId: SourceIdSchema,
-            quote: z.string().trim().min(1).max(2000),
+            quote: z.string().trim().min(1).max(MAX_EVIDENCE_QUOTE_CHARS),
           })
           .readonly(),
       )
