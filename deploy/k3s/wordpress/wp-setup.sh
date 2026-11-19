@@ -127,23 +127,32 @@ esac
 # never published on its own.
 wp option update comment_moderation 1 >/dev/null
 
+# The optional third argument is the category description: search engines and link previews show it
+# for the category archive (blog-hardening.php), and the theme prints it under the archive title.
+# It is rewritten only when it differs, so the repository owns the text of the visible categories.
 ensure_category() {
 	if ! wp term get category "$1" --by=slug --field=term_id >/dev/null 2>&1; then
 		wp term create category "$2" --slug="$1" --porcelain >/dev/null
 		log "created category $1"
+	fi
+	[ -n "${3:-}" ] || return 0
+	if [ "$(wp term get category "$1" --by=slug --field=description)" != "$3" ]; then
+		wp term update category "$(wp term get category "$1" --by=slug --field=term_id)" \
+			--description="$3" >/dev/null
+		log "updated description of category $1"
 	fi
 }
 ensure_category developer-tools "개발 도구"
 ensure_category server-operation "서버 운영"
 ensure_category automation "작업 자동화"
 ensure_category trends "트렌드"
-ensure_category entertainment "연예"
-ensure_category sports "스포츠"
-ensure_category economy "경제"
-ensure_category society "사회"
-ensure_category tech "IT·과학"
-ensure_category life "생활·문화"
-ensure_category digest "하루 정리"
+ensure_category entertainment "연예" "화제가 된 방송, 영화, 음악과 연예계 소식을 배경부터 차분하게 정리합니다."
+ensure_category sports "스포츠" "경기 결과와 이적, 대회 소식을 맥락과 함께 알기 쉽게 정리합니다."
+ensure_category economy "경제" "물가와 금리, 기업과 시장 소식이 우리 생활에 어떤 의미인지 쉽게 풀어 설명합니다."
+ensure_category society "사회" "사건과 정책, 제도 변화 같은 사회 이슈를 사실 중심으로 차분하게 정리합니다."
+ensure_category tech "IT·과학" "새로운 기술과 서비스, 과학 연구 소식을 어렵지 않게 풀어 정리합니다."
+ensure_category life "생활·문화" "날씨, 여행, 음식, 문화 행사처럼 일상과 맞닿은 이야기를 정리합니다."
+ensure_category digest "하루 정리" "하루 동안 올라온 글을 저녁마다 한 편으로 묶어 정리합니다."
 
 # Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
 # this script. A page is created when missing; one this script manages (meta _blog_managed) or the
