@@ -297,7 +297,7 @@ add_action('generate_after_entry_content', function () {
 	<?php
 }, 4);
 
-// Subscribe block: full feed, the post's own category feed (calmer, the site posts about hourly),
+// Subscribe block: full feed, the post's own category feed (calmer, the site posts several times a day),
 // and the /subscribe/ page that explains feed readers. Above the AI disclosure and the banner.
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
@@ -306,7 +306,7 @@ add_action('generate_after_entry_content', function () {
 	$categories = get_the_category();
 	$category = $categories ? $categories[0] : null;
 	echo '<aside class="bm-subscribe" aria-labelledby="bm-subscribe-title"><h2 id="bm-subscribe-title">구독하기</h2>',
-		'<p>새 글은 거의 매시간 올라옵니다. 피드 리더(RSS)에 등록하면 새 글을 놓치지 않고 모아 볼 수 있습니다.</p><div class="bm-subscribe__links">',
+		'<p>새 글은 하루 여러 번 올라옵니다. 피드 리더(RSS)에 등록하면 새 글을 놓치지 않고 모아 볼 수 있습니다.</p><div class="bm-subscribe__links">',
 		'<a class="bm-subscribe__primary" href="', esc_url(get_feed_link()), '">전체 글 RSS 구독</a>';
 	if ($category instanceof WP_Term) {
 		printf(

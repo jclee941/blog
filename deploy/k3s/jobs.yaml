@@ -13,7 +13,9 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: worker
 spec:
-  schedule: "10 * * * *"
+  # Every three hours (8 posts a day, the last at 21:10 before the 21:30 digest): while search
+  # engines are still discovering the site, fewer and stronger posts beat one per hour.
+  schedule: "10 */3 * * *"
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
