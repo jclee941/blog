@@ -79,6 +79,34 @@ test("approval verifies actual quoted text in the cited stored snapshot", () => 
   ).toThrow("Evidence must quote");
 });
 
+test.each(["duplicate citation", "uncited evidence"] as const)(
+  "approval rejects %s even when every snapshot and quote exists",
+  (change) => {
+    const { store } = fixture();
+    const lease = store.acquire("editor");
+    const source = store.content.saveSource(lease, sourceInput);
+    const other = store.content.saveSource(lease, {
+      ...sourceInput,
+      url: "https://example.com/another-release",
+    });
+    const draft = article(source);
+    const input =
+      change === "duplicate citation"
+        ? { ...draft, sources: [...draft.sources, ...draft.sources] }
+        : {
+            ...draft,
+            evidence: [{ sourceId: other.id, quote: "runs one task at a time" }],
+          };
+
+    expect(() => store.content.approve(lease, input)).toThrow(
+      change === "duplicate citation"
+        ? "Citation does not match a unique stored source"
+        : "Evidence must quote a cited snapshot verbatim",
+    );
+    expect(store.content.listApproved()).toEqual([]);
+  },
+);
+
 test("approval refuses snapshot corruption even when metadata still matches", () => {
   const { root, store } = fixture();
   const lease = store.acquire("editor");

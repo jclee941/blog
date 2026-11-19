@@ -37,7 +37,7 @@ export function bodyImageCount(markdown: string): number {
   const sections = markdown.match(/^## /gm)?.length ?? 0;
   return Math.min(MAX_BODY_IMAGES, Math.max(1, sections - 1));
 }
-export type ImageContext = {
+type ImageContext = {
   readonly env: Settings;
   readonly signal: AbortSignal;
   readonly call: WordPressCall;

@@ -39,7 +39,7 @@ type PostTarget = { readonly key: string; readonly slug: string; readonly date: 
 const POST_STATUSES = "publish,future,draft,pending,private";
 const MAX_RESPONSE_BYTES = 5_000_000;
 
-/** One authenticated WordPress REST call: GET without a body, POST with a JSON body. */
+/** One authenticated REST call: GET without a body, POST with JSON or multipart form data. */
 export type WordPressCall = (path: string, body?: unknown) => Promise<unknown>;
 export type PublishContext = {
   readonly store: BlogStore;

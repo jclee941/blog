@@ -127,7 +127,7 @@ export class ContentStore {
         "Raw HTML, images and unsafe URL schemes are forbidden",
       );
     }
-    const citations = new Set<SourceId>();
+    const citations = new Map<SourceId, Source>();
     for (const citation of article.sources) {
       const source = this.getSource(citation.sourceId);
       if (
@@ -140,16 +140,12 @@ export class ContentStore {
       ) {
         throw new StorageError("provenance", "Citation does not match a unique stored source");
       }
-      citations.add(source.id);
+      citations.set(source.id, source);
     }
     const evidenced = new Set<SourceId>();
     for (const evidence of article.evidence) {
-      const source = this.getSource(evidence.sourceId);
-      if (
-        !source ||
-        !citations.has(evidence.sourceId) ||
-        !source.content.includes(evidence.quote)
-      ) {
+      const source = citations.get(evidence.sourceId);
+      if (!source || !source.content.includes(evidence.quote)) {
         throw new StorageError("provenance", "Evidence must quote a cited snapshot verbatim");
       }
       evidenced.add(evidence.sourceId);
