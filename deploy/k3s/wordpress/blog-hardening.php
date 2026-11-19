@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog hardening and Korean polish (managed in deploy/k3s, read-only mount)
- * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt and the IndexNow key; sets the Korean tagline fallback; search engine metadata (description, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
+ * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt, the IndexNow key and the Google News sitemap; sets the Korean tagline fallback; search engine metadata (description, canonical, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
  */
 
 // xmlrpc.php defines XMLRPC_REQUEST before loading WordPress, so the endpoint is refused outright.
@@ -42,6 +42,7 @@ const BLOG_INDEXNOW_KEY = '6f87051abf76bb4467826beced697995';
 // files, so Apache hands the request to WordPress and it is answered before routing would turn it
 // into a 404. The zone apex is routed here too (infra/cloudflare) because AdSense verifies jclee.me:
 // it gets these files, every other apex request is sent permanently to the same path on the blog host.
+// /news-sitemap.xml is answered here as well, after the apex redirect, so only the blog host serves it.
 add_action('init', function () {
 	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 	$path = parse_url($uri, PHP_URL_PATH);
@@ -49,17 +50,23 @@ add_action('init', function () {
 		'/ads.txt' => sprintf("google.com, %s, DIRECT, f08c47fec0942fa0\n", substr(BLOG_ADSENSE_CLIENT, strlen('ca-'))),
 		'/' . BLOG_INDEXNOW_KEY . '.txt' => BLOG_INDEXNOW_KEY,
 	];
-	if (!isset($files[$path])) {
-		if (strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')) === 'jclee.me') {
-			header('Location: https://blog.jclee.me' . (str_starts_with($uri, '/') ? $uri : '/'), true, 301);
-			exit;
-		}
-		return;
+	if (isset($files[$path])) {
+		header('Content-Type: text/plain; charset=utf-8');
+		header('Cache-Control: public, max-age=86400');
+		echo $files[$path];
+		exit;
 	}
-	header('Content-Type: text/plain; charset=utf-8');
-	header('Cache-Control: public, max-age=86400');
-	echo $files[$path];
-	exit;
+	if (strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')) === 'jclee.me') {
+		header('Location: https://blog.jclee.me' . (str_starts_with($uri, '/') ? $uri : '/'), true, 301);
+		exit;
+	}
+	if ($path === '/news-sitemap.xml') {
+		// A new post appears within minutes; the short cache keeps Cloudflare from hiding it longer.
+		header('Content-Type: application/xml; charset=UTF-8');
+		header('Cache-Control: public, max-age=300');
+		echo blog_news_sitemap();
+		exit;
+	}
 }, 0);
 
 // --- Search engines ------------------------------------------------------------------------------
@@ -79,6 +86,16 @@ function blog_plain_text(string $html): string {
 function blog_meta_description(): string {
 	if (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
+	} elseif (is_category()) {
+		$term = get_queried_object();
+		if (!$term instanceof WP_Term) {
+			return '';
+		}
+		// wp-setup.sh gives every visible category a description; one created later by the writer has
+		// none yet and still gets a sentence of its own instead of a shared or empty one.
+		$raw = trim($term->description) !== ''
+			? $term->description
+			: sprintf('%s에서 %s 소식을 알기 쉽게 정리한 글을 모았습니다.', get_bloginfo('name'), $term->name);
 	} else {
 		$post = is_singular() ? get_queried_object() : null;
 		if (!$post instanceof WP_Post) {
@@ -91,29 +108,65 @@ function blog_meta_description(): string {
 	return trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($raw)));
 }
 
+// Address of the current category archive page. Core prints rel=canonical only on singular views;
+// page 2 and later list different posts, so each page is its own canonical URL.
+function blog_category_url(WP_Term $term): string {
+	global $wp_rewrite;
+	$url = (string) get_term_link($term);
+	$paged = max(1, (int) get_query_var('paged'));
+	if ($paged === 1) {
+		return $url;
+	}
+	return $wp_rewrite->using_permalinks()
+		? user_trailingslashit(trailingslashit($url) . $wp_rewrite->pagination_base . '/' . $paged, 'paged')
+		: add_query_arg('paged', $paged, $url);
+}
+
+// schema.org BreadcrumbList from [name, url] pairs, outermost first.
+function blog_breadcrumbs(array $trail): array {
+	$items = [];
+	foreach (array_values($trail) as $index => [$name, $url]) {
+		$items[] = ['@type' => 'ListItem', 'position' => $index + 1, 'name' => $name, 'item' => $url];
+	}
+	return ['@type' => 'BreadcrumbList', 'itemListElement' => $items];
+}
+
 // Comments are closed, so no comments feed is advertised in <head>. feed_links_extra stays: it
 // advertises each category's own feed on category archives.
 add_filter('feed_links_show_comments_feed', '__return_false');
 add_filter('feed_links_extra_show_post_comments_feed', '__return_false');
 
 // Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
-// BlogPosting on posts (Google article rich results), WebSite with a search action on the front page.
+// NewsArticle with its breadcrumb on posts (every post explains a current news topic; Google article
+// rich results), CollectionPage with its breadcrumb and a canonical link on category archives, WebSite
+// with a search action on the front page.
 add_action('wp_head', function () {
 	$front = is_front_page() || is_home();
-	$queried = is_singular() ? get_queried_object() : null;
-	$post = $queried instanceof WP_Post ? $queried : null;
-	if (!$front && $post === null) {
+	$queried = get_queried_object();
+	$post = is_singular() && $queried instanceof WP_Post ? $queried : null;
+	$category = !$front && is_category() && $queried instanceof WP_Term ? $queried : null;
+	if (!$front && $post === null && $category === null) {
 		return;
 	}
 	$site = (string) get_bloginfo('name');
+	$home = home_url('/');
 	$description = blog_meta_description();
 	$article = $post !== null && $post->post_type === 'post';
-	$url = $post !== null ? (string) get_permalink($post) : home_url('/');
-	$title = $post !== null ? blog_plain_text(get_the_title($post)) : $site;
+	if ($post !== null) {
+		$url = (string) get_permalink($post);
+		$title = blog_plain_text(get_the_title($post));
+	} elseif ($category !== null) {
+		$url = blog_category_url($category);
+		$title = sprintf('%s - %s', blog_plain_text($category->name), $site);
+	} else {
+		$url = $home;
+		$title = $site;
+	}
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
 	if ($image === '' && $post === null) {
-		// Home and archives: preview with the latest post's featured image.
-		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'meta_key' => '_thumbnail_id', 'fields' => 'ids']);
+		// Home and category archives: preview with the latest featured image they list.
+		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'meta_key' => '_thumbnail_id', 'fields' => 'ids']
+			+ ($category !== null ? ['cat' => $category->term_id] : []));
 		$image = $latest ? (string) get_the_post_thumbnail_url((int) $latest[0], 'full') : '';
 	}
 	$published = $article ? (string) get_post_time('c', true, $post) : '';
@@ -121,6 +174,9 @@ add_action('wp_head', function () {
 
 	if ($description !== '') {
 		printf("<meta name=\"description\" content=\"%s\">\n", esc_attr($description));
+	}
+	if ($category !== null) {
+		printf("<link rel=\"canonical\" href=\"%s\">\n", esc_url($url));
 	}
 	$properties = [
 		'og:locale' => 'ko_KR',
@@ -141,43 +197,60 @@ add_action('wp_head', function () {
 	}
 	printf("<meta name=\"twitter:card\" content=\"%s\">\n", $image !== '' ? 'summary_large_image' : 'summary');
 
-	$owner = ['@type' => 'Organization', 'name' => $site, 'url' => home_url('/')];
+	$owner = ['@type' => 'Organization', 'name' => $site, 'url' => $home];
 	if ($article) {
-		$data = [
-			'@context' => 'https://schema.org',
-			'@type' => 'BlogPosting',
-			'headline' => $title,
-			'description' => $description,
-			'url' => $url,
-			'mainEntityOfPage' => $url,
-			'datePublished' => $published,
-			'dateModified' => $modified,
-			'inLanguage' => 'ko-KR',
-			'author' => $owner,
-			'publisher' => $owner,
-			'articleSection' => wp_list_pluck(get_the_category($post->ID), 'name'),
-		] + ($image !== '' ? ['image' => [$image]] : []);
-	} elseif ($front) {
-		$data = [
-			'@context' => 'https://schema.org',
-			'@type' => 'WebSite',
-			'name' => $site,
-			'description' => $description,
-			'url' => home_url('/'),
-			'inLanguage' => 'ko-KR',
-			'publisher' => $owner,
-			'potentialAction' => [
-				'@type' => 'SearchAction',
-				'target' => home_url('/?s={search_term_string}'),
-				'query-input' => 'required name=search_term_string',
+		$categories = get_the_category($post->ID);
+		$section = $categories ? [[blog_plain_text($categories[0]->name), (string) get_term_link($categories[0])]] : [];
+		$graph = [
+			[
+				'@type' => 'NewsArticle',
+				'headline' => $title,
+				'description' => $description,
+				'url' => $url,
+				'mainEntityOfPage' => $url,
+				'datePublished' => $published,
+				'dateModified' => $modified,
+				'inLanguage' => 'ko-KR',
+				'author' => $owner,
+				'publisher' => $owner,
+				'articleSection' => wp_list_pluck($categories, 'name'),
+			] + ($image !== '' ? ['image' => [$image]] : []),
+			blog_breadcrumbs(array_merge([['홈', $home]], $section, [[$title, $url]])),
+		];
+	} elseif ($category !== null) {
+		$name = blog_plain_text($category->name);
+		$graph = [
+			[
+				'@type' => 'CollectionPage',
+				'name' => $title,
+				'description' => $description,
+				'url' => $url,
+				'inLanguage' => 'ko-KR',
+				'isPartOf' => ['@type' => 'WebSite', 'name' => $site, 'url' => $home],
+				'publisher' => $owner,
 			],
+			blog_breadcrumbs([['홈', $home], [$name, (string) get_term_link($category)]]),
 		];
 	} else {
-		return;
+		$graph = [
+			[
+				'@type' => 'WebSite',
+				'name' => $site,
+				'description' => $description,
+				'url' => $home,
+				'inLanguage' => 'ko-KR',
+				'publisher' => $owner,
+				'potentialAction' => [
+					'@type' => 'SearchAction',
+					'target' => home_url('/?s={search_term_string}'),
+					'query-input' => 'required name=search_term_string',
+				],
+			],
+		];
 	}
 	printf(
 		"<script type=\"application/ld+json\">%s</script>\n",
-		wp_json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG)
+		wp_json_encode(['@context' => 'https://schema.org', '@graph' => $graph], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG)
 	);
 }, 1);
 
@@ -194,6 +267,41 @@ add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
 	unset($taxonomies['post_tag']);
 	return $taxonomies;
 });
+
+// Google News sitemap (served by the 'init' hook above): posts of the last 48 hours, the window
+// Google News reads, newest first and at most the 1000 URLs one news sitemap may hold. An empty
+// window is still a valid, empty urlset.
+function blog_news_sitemap(): string {
+	$xml = static fn(string $text): string => htmlspecialchars($text, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+	$posts = get_posts([
+		'post_type' => 'post',
+		'post_status' => 'publish',
+		'has_password' => false,
+		'numberposts' => 1000,
+		'orderby' => 'date',
+		'order' => 'DESC',
+		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
+		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
+	]);
+	$site = $xml(blog_plain_text((string) get_bloginfo('name')));
+	$out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		. "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:news=\"http://www.google.com/schemas/sitemap-news/0.9\">\n";
+	foreach ($posts as $post) {
+		$out .= sprintf(
+			"<url><loc>%s</loc><news:news><news:publication><news:name>%s</news:name><news:language>ko</news:language></news:publication><news:publication_date>%s</news:publication_date><news:title>%s</news:title></news:news></url>\n",
+			$xml((string) get_permalink($post)),
+			$site,
+			$xml((string) get_post_time('c', false, $post)),
+			$xml(blog_plain_text(get_the_title($post)))
+		);
+	}
+	return $out . "</urlset>\n";
+}
+
+// robots.txt keeps core's sitemap index line and adds the news sitemap, which is not part of it.
+add_filter('robots_txt', function ($output, $public) {
+	return $public ? $output . 'Sitemap: ' . esc_url_raw(home_url('/news-sitemap.xml')) . "\n" : $output;
+}, 10, 2);
 
 // On a single-author blog the author archive repeats the front page and exposes the login slug
 // (also reachable as /?author=1), so it is sent home.
@@ -214,15 +322,24 @@ add_filter('wp_robots', function ($robots) {
 });
 
 // A post that becomes or stays published (the writer publishes and refreshes through REST) is
-// announced to IndexNow at once instead of waiting for the next crawl. A failed ping only delays
-// discovery, so it is logged and the save goes on.
-add_action('transition_post_status', function ($new_status, $old_status, $post) {
-	if ($new_status !== 'publish' || !$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
+// announced to IndexNow at once instead of waiting for the next crawl, together with the listings it
+// changed: the front page and its category archives. wp_after_insert_post runs after REST has saved
+// the categories (transition_post_status still sees the default category on a new post). A failed
+// ping only delays discovery, so it is logged and the save goes on.
+add_action('wp_after_insert_post', function ($post_id, $post) {
+	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
 		return;
 	}
 	// Only the public host owns the key; a local or staging copy must not announce its URLs.
 	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
 		return;
+	}
+	$urls = [(string) get_permalink($post)];
+	if ($post->post_type === 'post') {
+		$urls[] = home_url('/');
+		foreach (get_the_category($post->ID) as $term) {
+			$urls[] = (string) get_term_link($term);
+		}
 	}
 	$response = wp_remote_post('https://api.indexnow.org/indexnow', [
 		'timeout' => 5,
@@ -231,11 +348,11 @@ add_action('transition_post_status', function ($new_status, $old_status, $post) 
 			'host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
 			'key' => BLOG_INDEXNOW_KEY,
 			'keyLocation' => home_url('/' . BLOG_INDEXNOW_KEY . '.txt'),
-			'urlList' => [(string) get_permalink($post)],
+			'urlList' => $urls,
 		]),
 	]);
 	$code = is_wp_error($response) ? $response->get_error_message() : wp_remote_retrieve_response_code($response);
 	if (!in_array($code, [200, 202], true)) {
 		error_log(sprintf('blog: IndexNow ping for post %d failed: %s', $post->ID, (string) $code));
 	}
-}, 10, 3);
+}, 10, 2);
