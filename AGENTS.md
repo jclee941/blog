@@ -121,7 +121,7 @@ bun run test           # all suites; needs kubectl (kustomize) + terraform 1.15.
 .cicd/check.sh         # exactly what CI runs
 .cicd/build.sh identity   # print image tag, no Docker
 ops/validate.sh [--server]
-bun run job:daily | bun run worker publish|refresh <id> [key] | bun run job:migrate-existing
+bun run job:daily | bun run worker publish|refresh <id> [key]
 bun run job:digest [YYYY-MM-DD]   # the Korean day's digest post; <3 articles -> skipped
 bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this period
 ```

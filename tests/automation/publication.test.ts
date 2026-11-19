@@ -117,24 +117,6 @@ test("rejected WordPress credentials fail the job instead of reporting success",
   expect(f.wp.posts).toEqual([]);
 });
 
-test("migrate-existing publishes an approved unposted article once with a chosen slug", async () => {
-  const f = await fixture();
-  f.wp.authorized = false;
-  await run({ command: "daily" }, f.env).catch(swallow);
-  f.wp.authorized = true;
-  const migrate = () =>
-    run({ command: "migrate-existing", articleId: dailyId(), slug: "bun-cron-guide" }, f.env);
-  const first = await migrate();
-  const second = await run({ command: "migrate-existing" }, f.env);
-  expect(JSON.parse(second)).toEqual({ published: [], skipped: 1 });
-  expect(f.wp.posts.map((p) => p.slug)).toEqual(["bun-cron-guide"]);
-  expect(JSON.parse(first)).toEqual({
-    published: [`${dailyId()}:${f.wp.posts[0]?.id}`],
-    skipped: 0,
-  });
-  expect(f.state.generationCount).toBe(1);
-});
-
 test("failed refresh with unsafe Markdown leaves the published post unchanged", async () => {
   const f = await fixture();
   await run({ command: "daily" }, f.env);
