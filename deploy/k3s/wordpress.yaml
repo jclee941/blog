@@ -135,6 +135,10 @@ spec:
               mountPath: /usr/local/etc/php/conf.d/zz-blog.ini
               subPath: php.ini
               readOnly: true
+            - name: apache-conf
+              mountPath: /etc/apache2/conf-enabled/zz-servername.conf
+              subPath: apache-servername.conf
+              readOnly: true
             - name: db-secret
               mountPath: /run/secrets/blog-db
               readOnly: true
@@ -160,6 +164,9 @@ spec:
         - name: php-ini
           configMap:
             name: wordpress-php
+        - name: apache-conf
+          configMap:
+            name: wordpress-apache
         - name: scripts
           configMap:
             name: wordpress-scripts
