@@ -30,7 +30,7 @@ context is capped at 48,000 characters. Paths come only from the map in
 | Backup                                   | Backup script                                                         |
 
 The proxy receives this data and a strict JSON request for `diff` and
-`explanation`, using model `gemini-app-4-hydrogen`. The parser accepts outer JSON
+`explanation`, using model `gemini-app-4-neon`. The parser accepts outer JSON
 or diff fences and removes the proxy's identical-URL Markdown wrappers.
 It rejects extra JSON fields, oversized output, changes outside the context,
 file creation/deletion, renames, mode changes and binary diffs. Git still
