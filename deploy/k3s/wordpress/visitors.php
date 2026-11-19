@@ -17,7 +17,9 @@ $read = static function (string $key) use ($secrets): string {
 };
 $token = $read('TELEGRAM_BOT_TOKEN');
 $chat = $read('TELEGRAM_CHAT_ID');
-$thread = $read('TELEGRAM_THREAD_ID');
+// A forum topic is optional: without TELEGRAM_THREAD_ID the report goes to the chat itself (a direct
+// chat with the bot, or a group without topics).
+$thread = trim((string) @file_get_contents("$secrets/TELEGRAM_THREAD_ID"));
 
 $GLOBALS['wp_filter'] = ['plugins_loaded' => [0 => [[
 	'function' => static function (): void {
@@ -58,10 +60,9 @@ $response = wp_remote_post("https://api.telegram.org/bot$token/sendMessage", [
 	'timeout' => 20,
 	'body' => [
 		'chat_id' => $chat,
-		'message_thread_id' => $thread,
 		'text' => implode("\n", $lines),
 		'disable_web_page_preview' => 'true',
-	],
+	] + ($thread !== '' ? ['message_thread_id' => $thread] : []),
 ]);
 $body = is_wp_error($response) ? null : json_decode((string) wp_remote_retrieve_body($response), true);
 if (!is_array($body) || ($body['ok'] ?? false) !== true) {
