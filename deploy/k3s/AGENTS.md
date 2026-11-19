@@ -20,7 +20,7 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 | Namespace RBAC                    | `rbac.yaml`                                       | Terraform state, connector token, `wp-setup`, `job-watch`             |
 | Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml` | default deny both ways; shared DNS and explicit flows                 |
 | Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`        | mounted as mu-plugins / scripts ConfigMaps                            |
-| Visitor stats (GA4 via Site Kit)  | `wordpress/blog-analytics.php`                    | admin-only `GET /wp-json/blog/v1/visitors?days=N`; `visitors.php` too |
+| Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                    | admin-only `GET /wp-json/blog/v1/visitors?days=N`; `visitors.php` too |
 | Backups                           | `wordpress/backup.sh`                             | DB dump with the MariaDB image, wp-content read-only                  |
 | Runner pod                        | `runner.yaml`                                     | Documented exception: host Docker socket, root                        |
 
