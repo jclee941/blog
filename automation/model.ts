@@ -62,8 +62,9 @@ type Chat = {
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
 const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v5" } as const;
 
-// A web-app model sometimes never answers one request but answers the next; the run's own signal
-// still bounds the total.
+// A web-app model sometimes never answers one request but answers the next (resend at once); a
+// proxy restart drops the connection and refuses new ones for a while (resend after a pause).
+// The run's own signal still bounds the total.
 const MODEL_ATTEMPTS = 3;
 
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
@@ -71,10 +72,30 @@ async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<st
     try {
       return await chatOnce(input, env, signal);
     } catch (error) {
-      const stalled = error instanceof WorkerError && error.code === "http-timeout-or-cancelled";
-      if (!stalled || signal.aborted || attempt === MODEL_ATTEMPTS) throw error;
+      const code = error instanceof WorkerError ? error.code : null;
+      const retryable = code === "http-timeout-or-cancelled" || code === "http-network-or-redirect";
+      if (!retryable || signal.aborted || attempt === MODEL_ATTEMPTS) throw error;
+      if (code === "http-network-or-redirect") {
+        const resumed = await pause(env.LLM_NETWORK_RETRY_MS, signal);
+        if (!resumed) throw error;
+      }
     }
   }
+}
+
+/** Waits `ms`; false when the signal aborts first. */
+function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {

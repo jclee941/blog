@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { createServer, connect } from "node:net";
+import { expect, onTestFinished, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { run } from "../../automation/worker";
 import { dailyKey, fixture, swallow } from "./fixture";
@@ -232,4 +233,42 @@ test("a model request that never answers is retried and the post still publishes
   await run({ command: "daily" }, { ...f.env, LLM_TIMEOUT_MS: 200 });
   expect(f.state.generationCount).toBe(2);
   expect(f.wp.posts).toHaveLength(1);
+});
+
+test("a model connection dropped by a restarting proxy is retried after a pause and publishes", async () => {
+  const f = await fixture();
+  // The first connection is reset like a proxy mid-restart; later ones reach the fixture server.
+  let connections = 0;
+  const proxy = createServer((socket) => {
+    if (++connections === 1) {
+      socket.destroy();
+      return;
+    }
+    const upstream = connect(f.server.port ?? 0, "127.0.0.1");
+    socket.pipe(upstream).pipe(socket);
+    socket.on("error", () => upstream.destroy());
+    upstream.on("error", () => socket.destroy());
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => void proxy.close());
+  const address = proxy.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  await run(
+    { command: "daily" },
+    { ...f.env, LLM_BASE_URL: `http://127.0.0.1:${port}`, LLM_NETWORK_RETRY_MS: 20 },
+  );
+  expect(connections).toBeGreaterThan(1);
+  expect(f.wp.posts).toHaveLength(1);
+});
+
+test("a model 400 fails at once without a retry", async () => {
+  const f = await fixture();
+  f.state.generationStatus[""] = 400;
+  const error = await run({ command: "daily" }, { ...f.env, LLM_NETWORK_RETRY_MS: 20 }).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(f.state.generationCount).toBe(1);
+  expect(f.wp.posts).toEqual([]);
 });
