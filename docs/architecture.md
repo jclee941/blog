@@ -341,10 +341,6 @@ builds and pushes the image and commits the pin to `deploy/k3s/kustomization.yam
 runner's egress is 443 only. Argo CD then rolls the new image out. Rollback is a revert PR of a pin
 commit.
 
-Two workflows watch the hourly job. `job-watch` (minute 50) opens deduplicated `job-failure`
-issues; `job-fix-pr` follows it and drafts pull requests with the model (secret
-`BLOG_LLM_API_KEY`) and never merges. See `docs/job-watch.md` and `docs/job-fix-pr.md`.
-
 ## Backups
 
 CronJob `backup` dumps the WordPress database and archives wp-content to `blog-backup`
