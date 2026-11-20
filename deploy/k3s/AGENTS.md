@@ -17,7 +17,7 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 | WordPress Deployment / Service    | `wordpress.yaml`                                  | 1 replica, surge rollout; Service `blog` keeps port 8080              |
 | Database / volumes                | `mariadb.yaml`, `storage.yaml`                    | StatefulSet PVC `Retain`; local-path + `nfs-nas` (backup)             |
 | Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`         | PostSync; init `core.sh` copies pinned core first                     |
-| Namespace RBAC                    | `rbac.yaml`                                       | Terraform state, connector token, `wp-setup`, `job-watch`             |
+| Namespace RBAC                    | `rbac.yaml`                                       | Terraform state, connector token, `wp-setup`                          |
 | Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml` | default deny both ways; shared DNS and explicit flows                 |
 | Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`        | mounted as mu-plugins / scripts ConfigMaps                            |
 | Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                    | admin-only `GET /wp-json/blog/v1/visitors?days=N`; `visitors.php` too |
@@ -32,7 +32,6 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   `privileged` for the runner; manifest tests assert restricted settings for the other pods.
 - Every CronJob: `concurrencyPolicy: Forbid` + `kubernetes.io/hostname: jclee-prd`. Worker
   CronJobs wait in a bounded `wait-network` init container; `backup` waits inside `backup.sh`.
-- `daily` keeps `successfulJobsHistoryLimit: 6`: job-watch closes issues from that evidence.
 - Secrets appear only as `secretKeyRef` or `/run/secrets/...` files; `*_FILE` env vars for WP.
 - The per-post AI disclosure in `wordpress/blog-magazine.php` names the model as literal text
   (`GEMINI-4-NEON`); a `LLM_MODEL` switch in `kustomization.yaml` must update it too.
@@ -41,8 +40,7 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 
 - Cluster-scoped kinds or Namespace objects in any root (Namespaces live in `ops/namespaces`).
 - A namespace transformer: resources and RoleBinding subjects declare `blog` explicitly.
-- Widening `job-watch` beyond get/list Jobs+pods and get pods/log, or any Secret read.
-- Runner egress to cluster ranges beyond the `youtube` cpa-core pods on TCP 8317.
+- Runner egress to cluster pod/service ranges (it needs only the API server and public 443/5051).
 - Pull-request workflows targeting the runner labels `self-hosted, blog, k3s, docker`.
 
 ## VERIFY

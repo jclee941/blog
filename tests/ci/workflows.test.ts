@@ -84,19 +84,6 @@ test("ci has a read-only token", () => {
   expect(byName.get("ci.yml")?.permissions).toEqual({ contents: "read" });
 });
 
-test("job-watch is serialized on trusted main with only issue write permission", () => {
-  const wf = byName.get("job-watch.yml");
-  expect(wf?.permissions).toEqual({ contents: "read", issues: "write" });
-  expect(wf?.on).toEqual({ schedule: [{ cron: "50 * * * *" }], workflow_dispatch: null });
-  expect(wf?.jobs["watch"]?.if).toContain("github.ref == 'refs/heads/main'");
-  const parsed = z
-    .object({
-      concurrency: z.object({ group: z.string(), "cancel-in-progress": z.boolean() }),
-    })
-    .parse(Bun.YAML.parse(readFileSync(join(dir, "job-watch.yml"), "utf8")));
-  expect(parsed.concurrency).toEqual({ group: "blog-job-watch", "cancel-in-progress": false });
-});
-
 test("release runs only after a successful push run of ci on main", () => {
   const wf = byName.get("release.yml");
   expect(wf?.on["workflow_run"]).toEqual({
@@ -123,20 +110,4 @@ test("merge-train runs only from trusted main events and is serialized", () => {
   ]);
   expect(wf?.concurrency).toEqual({ group: "blog-merge-train", "cancel-in-progress": false });
   expect(wf?.jobs["advance"]?.if).toContain("github.ref == 'refs/heads/main'");
-});
-
-test("draft fixes follow trusted main job-watch completion with no dispatch privilege", () => {
-  const wf = byName.get("job-fix-pr.yml");
-  expect(wf?.on).toEqual({
-    workflow_run: { workflows: ["job-watch"], types: ["completed"], branches: ["main"] },
-    workflow_dispatch: null,
-  });
-  expect(wf?.permissions).toEqual({ contents: "write", "pull-requests": "write", issues: "write" });
-  expect(wf?.concurrency).toEqual({ group: "blog-job-fix-pr", "cancel-in-progress": false });
-  for (const clause of [
-    "github.ref == 'refs/heads/main'",
-    "github.event.workflow_run.conclusion == 'success'",
-    "github.event.workflow_run.head_repository.full_name == github.repository",
-  ])
-    expect(wf?.jobs["fix"]?.if).toContain(clause);
 });

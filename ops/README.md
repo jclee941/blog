@@ -85,9 +85,6 @@ image on the runner and pins it in `deploy/k3s/kustomization.yaml` with the `blo
 (repository secret `RELEASE_DEPLOY_KEY`) over `ssh.github.com:443`, because runner egress is 443
 only. A later PR may need its branch updated after a pin commit. Rollback is a revert PR of the pin.
 
-Repository secret `BLOG_LLM_API_KEY` feeds `job-fix-pr`. The `job-watch` workflow (minute 50) is
-described in `docs/job-watch.md`.
-
 ## Known limits
 
 - The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new

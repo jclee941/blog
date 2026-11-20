@@ -1,7 +1,6 @@
 # Nothing may connect to the runner. DNS comes from the shared allow-dns policy. The runner can call the API
 # (Terraform state and the tunnel Secret), and reach GitHub / registries over the network; cluster
-# pod and service ranges are excluded from public egress. The model proxy is the sole explicit
-# cross-namespace workload exception for trusted draft-fix automation.
+# pod and service ranges are excluded from public egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,16 +18,6 @@ spec:
             cidr: 192.168.50.220/32
       ports:
         - { protocol: TCP, port: 6443 }
-    # Model proxy for trusted draft-fix automation.
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: youtube
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: cpa-core
-      ports:
-        - { protocol: TCP, port: 8317 }
     # GitHub, npm and Cloudflare over HTTPS; the LAN registry on 443 and 5051.
     - to:
         - ipBlock:

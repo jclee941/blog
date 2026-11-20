@@ -104,35 +104,3 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: wp-setup
----
-# job-watch.yml reads terminal jobs and their final daily-container result.
-# This Role grants no Secret access; the runner's Terraform grants are separate.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: job-watch
-  namespace: blog
-rules:
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: [get, list]
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [get, list]
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: job-watch
-  namespace: blog
-subjects:
-  - kind: ServiceAccount
-    name: runner
-    namespace: blog
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: job-watch

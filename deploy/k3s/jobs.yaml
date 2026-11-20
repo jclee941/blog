@@ -19,7 +19,6 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
-  # Six complete outcomes are needed to prove job-watch recovery.
   successfulJobsHistoryLimit: 6
   failedJobsHistoryLimit: 5
   jobTemplate:

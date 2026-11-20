@@ -23,7 +23,7 @@ blog/
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
 ├── infra/cloudflare/# Terraform: tunnel + DNS; state in namespace blog
-├── .cicd/           # CI gate, image identity/pin, runner, job-watch + fix-pr bots (own AGENTS.md)
+├── .cicd/           # CI gate, image identity/pin, runner, merge train (own AGENTS.md)
 ├── docs/            # architecture.md, editorial-discovery.md, licenses/
 ├── tests/           # core, automation, ci, infra (manifest asserts), domain (terraform)
 └── oxlint-plugin.ts # local lint rules
@@ -45,7 +45,7 @@ blog/
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, NewsArticle/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver endpoint), Naver verification, ads.txt, sitemap scope |
 | WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                      |
 | Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                          |
-| CI, release, failure bots    | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                        |
+| CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                        |
 | DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                              |
 
 ## CODE MAP
@@ -132,9 +132,9 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   Deployed `TOPIC_PRIORITY=none` keeps the trend feed order (the code default `economy` would try
   economy candidates first).
 - `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
-  `/subscribe/` page recommend `/category/digest/feed/`); job-watch reports its failures too.
-- `job-watch` (:50 hourly) files deduplicated `job-failure` issues; `job-fix-pr` drafts one fix
-  PR per occurrence, never merges. The worker's final JSON line is their contract.
+  `/subscribe/` page recommend `/category/digest/feed/`).
+- Job failures are not filed as GitHub issues; read them with
+  `ssh youtube kubectl -n blog get jobs` and the worker's final JSON line in the pod log.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
 - LLM: `LLM_MODEL=gemini-app-4-neon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with

@@ -55,7 +55,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   codes, model 401/403/404/405/415 during generation, non-WorkerErrors and aborts propagate.
 - Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
   `all-candidates-transient`; otherwise exhaustion succeeds as `skipped` / `no-eligible-trend`
-  with a `rejected` list that `.cicd/job-watch` parses: keep its JSON shape.
+  with a `rejected` list.
 - News pages and citation checks follow <=3 same-registrable-domain redirects; model and
   WordPress requests never follow redirects.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
