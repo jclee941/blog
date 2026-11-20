@@ -1,7 +1,7 @@
 # src/core - storage kernel
 
-**Why this file:** score 11 (index.ts module boundary, ~40 exports, `BlogStore` referenced 41x across
-13 files). Distinct domain: fenced SQLite state + immutable content-addressed files.
+**Why this file:** score 11 (index.ts module boundary: 6 named exports + `export * from "./schema"`,
+`BlogStore` referenced 67x across 18 files). Distinct domain: fenced SQLite state + immutable content-addressed files.
 
 ## OVERVIEW
 
