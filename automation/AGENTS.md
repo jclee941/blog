@@ -1,8 +1,7 @@
 # automation - publication worker
 
-**Why this file:** score 10 (~35 exports, `run` referenced 112x, own README). Distinct domain:
-network side of the system (sources, Google Trends, LLM, WordPress REST). `README.md` here is
-the operator contract; this file is the code map.
+**Why this file:** score 10 (16 modules, `WorkerError` in 12 files). Distinct domain: the network
+side (sources, Trends, LLM, WordPress REST). `README.md` is the operator contract; this is the map.
 
 ## OVERVIEW
 
@@ -19,6 +18,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                       |
 | Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, deny list, safety classifier, remembered picks |
 | Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`   |
+| Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call  |
+| RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)   |
 | Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
 | Illustrations                         | `images.ts`      | gpt-image-2.5 -> WebP; failures are warnings, never block the post   |
 | LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (retries short bodies)              |
@@ -29,20 +30,16 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## FLOW FACTS
 
-- `TOPIC_MODE` defaults to `trends`; test fixture defaults to `sources`, trend tests opt in.
 - Keys: `PUBLISH_PERIOD=hour` (deployed) -> `daily:YYYY-MM-DDTHH`, id `daily-YYYY-MM-DD-HH`; `day`
   keeps `daily:YYYY-MM-DD`. Operator keys get their own id (`-<digest12>` suffix) and hit
   `daily-limit-reached` unless `--force-new`. `refresh` drafts under `refresh-<digest(key)>`.
 - `digest` key `digest:YYYY-MM-DD` (Korean day, `kstDay`); slug `digest-YYYY-MM-DD`, category
   `digest`. Not an `Article`: no sources, no `MAX_NEW_ARTICLES` count. <3 posts -> `skipped` /
   `too-few-articles`. Posts deleted in WordPress (404) are left out.
-- `classify` also returns a suggested category; `chooseTopics` tries `TOPIC_PRIORITY` (default
-  `economy`) candidates first per provider, stable otherwise.
-- A model request that times out is sent again, up to 3 attempts (`chat()`), inside the run signal.
-  `LLM_STRICT_JSON=true` (default, deployed) sends each reply schema as strict `json_schema`;
-  `false` falls back to `json_object` for models that stall on schemas. Replies are Zod-checked.
-- Daily trends run shares one 2700 s signal (Job deadline 3000 s) for every network call.
-- WordPress credentials are checked (`connect`) before any source or model call.
+- `chooseTopics` tries `TOPIC_PRIORITY` candidates first per provider; `classify` suggests a category.
+- `chat()` resends a timed-out request (3 attempts, inside the run signal). `LLM_STRICT_JSON=true`
+  sends strict `json_schema`; `false` -> `json_object` for models that stall. Replies Zod-checked.
+- One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
 - Sources already cited by another approved article are ineligible (`no-new-source-revisions`).
 - Story-level dedup (`retellsStory`, 48 h after `publishedAt`): a candidate is skipped before the
@@ -54,8 +51,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   `GOOGLE_NEWS_FALLBACK`). A candidate-local `WorkerError` rejects it and tries the next; global
   codes, model 401/403/404/405/415 during generation, non-WorkerErrors and aborts propagate.
 - Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
-  `all-candidates-transient`; otherwise exhaustion succeeds as `skipped` / `no-eligible-trend`
-  with a `rejected` list.
+  `all-candidates-transient`; else `skipped` / `no-eligible-trend` with a `rejected` list.
 - News pages and citation checks follow <=3 same-registrable-domain redirects; model and
   WordPress requests never follow redirects.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
@@ -81,4 +77,4 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 `bun test --timeout 30000 ./tests/automation` - drives `run()` against `tests/automation/
 wordpress-fixture.ts` (wire-level REST) and a loopback model/source server (`fixture.ts`).
-Type check: `bun check --no-script --project tests/automation/tsconfig.json`.
+The fixture defaults `TOPIC_MODE=sources`; trend tests opt in.

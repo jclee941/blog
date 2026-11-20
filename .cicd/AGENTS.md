@@ -1,7 +1,7 @@
 # .cicd - CI gate, release and merge train
 
 **Why this file:** distinct domain: trusted automation on the self-hosted runner, not the worker
-image (3 TS modules with own Zod boundaries, 4 workflows call in).
+image (3 TS modules, Zod at the GitHub API edge; all 4 workflows in `.github/workflows` call in).
 
 ## OVERVIEW
 
