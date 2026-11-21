@@ -7,7 +7,7 @@
 ## OVERVIEW
 
 blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
-TypeScript worker that writes one grounded Korean article every six hours via an LLM, with a generated
+TypeScript worker that writes one grounded Korean article every hour via an LLM, with a generated
 featured image and 1-3 in-body illustrations, and publishes it through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
@@ -39,7 +39,7 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                         |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                      |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                       |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 */6 * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *`, `backup` `0 4 * * *` KST                                                                            |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *`, `backup` `0 4 * * *` KST                                                                              |
 | Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call                                                                                                              |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                    |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, NewsArticle/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver endpoint), Naver verification, ads.txt, sitemap scope |
