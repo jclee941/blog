@@ -208,8 +208,24 @@ add_action('generate_after_entry_title', function () {
 	}
 	$text = wp_strip_all_tags(explode('<h2>참고 자료</h2>', (string) get_post_field('post_content'))[0]);
 	$characters = mb_strlen((string) preg_replace('/\s+/u', '', $text), 'UTF-8');
-	printf('<p class="bm-readtime">읽는 시간 약 %d분</p>', max(1, (int) ceil($characters / 500)));
+	$zone = new DateTimeZone('Asia/Seoul');
+	$published = (int) get_post_time('U', true);
+	$modified = (int) get_post_modified_time('U', true);
+	$stamp = fn (int $time, string $format): string => wp_date($format, $time, $zone);
+	$times = sprintf('<time class="bm-published" datetime="%s">%s 입력</time>', esc_attr($stamp($published, 'c')), esc_html($stamp($published, 'n월 j일 H:i')));
+	// A fix within ten minutes of publishing is part of publishing; later edits are shown.
+	if ($modified - $published >= 600) {
+		$sameDay = $stamp($published, 'Y-m-d') === $stamp($modified, 'Y-m-d');
+		$times .= sprintf(' · <time class="bm-updated" datetime="%s">%s 수정</time>', esc_attr($stamp($modified, 'c')), esc_html($stamp($modified, $sameDay ? 'H:i' : 'n월 j일 H:i')));
+	}
+	printf('<p class="bm-readtime">%s · 읽는 시간 약 %d분</p>', $times, max(1, (int) ceil($characters / 500))); // phpcs:ignore -- escaped above
 });
+
+// Tag archive heading: the tag name and how many posts it holds.
+add_filter('get_the_archive_title', function ($title) {
+	$tag = get_queried_object();
+	return is_tag() && $tag instanceof WP_Term ? sprintf('%s · 글 %d편', esc_html($tag->name), $tag->count) : $title;
+}, 20);
 
 // The source list gets its own classes so the stylesheet can mute it.
 add_filter('the_content', function ($content) {
@@ -218,6 +234,36 @@ add_filter('the_content', function ($content) {
 	}
 	return str_replace("<h2>참고 자료</h2>\n<ul>", "<h2 class=\"bm-sources__title\">참고 자료</h2>\n<ul class=\"bm-sources\">", $content);
 });
+
+// Contents list for long posts: four or more sections (the source list does not count) get ids on
+// their headings and a list of links after the key-points box, or after the first paragraph. Runs
+// after wpautop so the paragraph ends are in the markup. Plain anchors, no script.
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query()) {
+		return $content;
+	}
+	$items = [];
+	$content = (string) preg_replace_callback('/<h2\b([^>]*)>(.*?)<\/h2>/su', function ($match) use (&$items) {
+		$label = trim(wp_strip_all_tags($match[2]));
+		if ($label === '참고 자료' || str_contains($match[1], ' id=')) {
+			return $match[0];
+		}
+		$id = 'section-' . (count($items) + 1);
+		$items[] = sprintf('<li><a href="#%s">%s</a></li>', $id, esc_html($label));
+		return sprintf('<h2 id="%s"%s>%s</h2>', $id, $match[1], $match[2]);
+	}, $content);
+	if (count($items) < 4) {
+		return $content;
+	}
+	$toc = '<nav class="bm-toc" aria-labelledby="bm-toc-title"><p class="bm-toc__title" id="bm-toc-title">이 글의 구성</p><ol>' . implode('', $items) . '</ol></nav>';
+	$at = preg_match('/<div class="bm-keypoints".*?<\/div>|<p\b.*?<\/p>/su', $content, $anchor, PREG_OFFSET_CAPTURE)
+		? $anchor[0][1] + strlen($anchor[0][0])
+		: false;
+	if ($at === false) {
+		return $content;
+	}
+	return substr($content, 0, $at) . $toc . substr($content, $at);
+}, 20);
 
 // Illustrations inside the text come from the worker as bare <img> tags without dimensions, so the
 // page reflows when they load. The size is read from the file in the uploads folder.
@@ -358,6 +404,24 @@ function bm_related_ids(int $current): array {
 	return $ids;
 }
 
+// Topic chips above the related posts: only tags with enough posts to have a hub page worth opening
+// (BLOG_HUB_MIN_POSTS, defined in blog-hardening.php; nothing is shown while it is undefined).
+add_action('generate_after_entry_content', function () {
+	if (!is_singular('post') || !defined('BLOG_HUB_MIN_POSTS')) {
+		return;
+	}
+	$tags = wp_get_post_tags((int) get_queried_object_id());
+	$hubs = is_array($tags) ? array_filter($tags, fn ($tag) => $tag->count >= BLOG_HUB_MIN_POSTS) : [];
+	if (!$hubs) {
+		return;
+	}
+	echo '<aside class="bm-hubs" aria-labelledby="bm-hubs-title"><h2 id="bm-hubs-title">이 주제 더 보기</h2><ul class="bm-hubs__list">';
+	foreach ($hubs as $tag) {
+		printf('<li><a href="%s">%s<span>%d편</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $tag->count);
+	}
+	echo '</ul></aside>';
+}, 2);
+
 // Before the share bar and the subscribe block (priority 4), so the links sit higher on the page.
 add_action('generate_after_entry_content', function () {
 	if (!is_singular('post')) {
@@ -395,8 +459,9 @@ add_action('generate_after_entry_content', function () {
 	}
 	$about = get_page_by_path('about');
 	printf(
-		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s</p>',
-		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : ''
+		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
+		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : '',
+		esc_url(home_url('/contact/'))
 	);
 }, 5);
 

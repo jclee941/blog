@@ -254,10 +254,13 @@ application password and Secret `blog-wp-publisher`; the worker never creates Wo
 
 Search metadata comes from the mu-plugin `deploy/k3s/wordpress/blog-hardening.php` (no SEO plugin):
 posts carry NewsArticle and BreadcrumbList JSON-LD; category archives get a description (set by
-`wp-setup.sh`), a canonical link and CollectionPage JSON-LD; the paginated front page gets its own canonical. A Google News sitemap of the last 48
+`wp-setup.sh`), a canonical link and CollectionPage JSON-LD; the paginated front page gets its own canonical. A tag archive with at least
+`BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical and
+CollectionPage JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the tag
+sitemap; thinner tags stay `noindex,follow` and out of the sitemap. A Google News sitemap of the last 48
 hours is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap, and every
-publish pings IndexNow (the shared endpoint and Naver's own) with the post, the front page and its
-category archives.
+publish pings IndexNow (the shared endpoint and Naver's own) with the post, the front page, its
+category archives and its tag hubs.
 
 ## Exported storage interface
 
