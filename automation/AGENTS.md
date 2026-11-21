@@ -21,7 +21,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call  |
 | RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)   |
 | Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
-| Illustrations                         | `images.ts`      | gpt-image-2.5 -> WebP; failures are warnings, never block the post   |
+| Illustrations                         | `images.ts`      | gpt-image-2.6 -> WebP; failures are warnings, never block the post   |
 | LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (retries short bodies)              |
 | Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                      |
 | Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                              |

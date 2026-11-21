@@ -229,7 +229,7 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   case-insensitively and created if missing.
 - Trend generation selects exactly one topic category from its Zod enum in the same
   completion as the article. The old WordPress `trends` term remains available.
-- `gpt-image-2.5` illustrations (a cover plus 1-3 body figures) use the existing model proxy
+- `gpt-image-2.6` illustrations (a cover plus 1-3 body figures) use the existing model proxy
   and credentials.
   Bun converts images to WebP within 1600 pixels before uploading to `/media`.
   The cover becomes `featured_media`; each body figure goes before a section from the second
