@@ -3,8 +3,8 @@
 Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then Google News),
 collects the news pages behind it, generates one Korean post through the CPA
 (OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
-the REST API. Production runs hourly (`PUBLISH_PERIOD=hour`). Run from the package
-root (`/app` in the container).
+the REST API. Production runs every three hours at minute 10 KST with hourly job keys
+(`PUBLISH_PERIOD=hour`). Run from the package root (`/app` in the container).
 
 ```sh
 bun run job:daily                                      # scheduled post for the configured UTC period
