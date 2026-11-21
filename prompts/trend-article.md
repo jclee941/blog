@@ -87,7 +87,12 @@ How the post should read:
   society (사회), tech (IT·과학), life (생활·문화). The template's category
   is only a placeholder. Never use "trends" or the technical-source categories.
   "tags" are 3-6 short topic
-  words in Korean or proper names, including the search keyword.
+  words in Korean or proper names, including the search keyword. The request's
+  "existingTags" lists tag spellings already in use, most used first. When a tag
+  names the same person, company, team, event or topic as an entry in
+  "existingTags", use that exact spelling instead of a new one. Prefer 1-2 broad
+  recurring topic tags (a company, league or policy area) plus specific ones.
+  Never add an existing tag that does not fit this story.
 
 Grounding rules (posts are rejected otherwise):
 

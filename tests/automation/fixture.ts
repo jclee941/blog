@@ -15,6 +15,8 @@ export async function fixture() {
     source: "valid",
     generationCount: 0,
     today: "",
+    // existingTags of the latest generation request.
+    existingTags: [] as string[],
     imageCount: 0,
     image: "valid",
     imageBase64:
@@ -168,6 +170,7 @@ export async function fixture() {
           .object({
             template: ArticleSchema,
             today: z.string().optional(),
+            existingTags: z.array(z.string()).default([]),
             trend: z.object({ keyword: z.string() }).optional(),
             expandFrom: z.string().optional(),
             broadenFrom: z.string().optional(),
@@ -178,6 +181,7 @@ export async function fixture() {
         const status = state.generationStatus[request.trend?.keyword ?? ""];
         if (status) return new Response("model failure", { status });
         state.today = request.today ?? "";
+        state.existingTags = request.existingTags;
         const expanding = request.expandFrom !== undefined;
         if (expanding) state.expansions++;
         const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");

@@ -237,6 +237,10 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   cannot duplicate a post); a slug held by another author fails `wordpress-slug-conflict`.
 - Categories are matched by slug or Korean name and created if missing; tags are matched
   case-insensitively and created if missing.
+- To keep tag archives from fragmenting (one post per spelling), each generation request carries
+  `existingTags`: up to 40 tags of approved articles from the last 30 days, most used first (ties
+  by most recent use), read from the local store. The prompts tell the model to reuse an exact
+  spelling for the same subject and to prefer 1-2 broad recurring tags.
 - Trend generation selects exactly one topic category from its Zod enum in the same
   completion as the article. The old WordPress `trends` term remains available.
 - `gpt-image-2.6` illustrations (a cover plus 1-3 body figures) use the existing model proxy

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, setSystemTime, test } from "bun:test";
 import { z } from "zod";
 import { ArticleSchema, BlogStore } from "../../src/core";
 import { renderPost } from "../../automation/render";
@@ -255,4 +255,76 @@ test("key points go through the public-content check like the rest of the articl
     job: { error: "internal-metadata-in-output" },
     posts: 0,
   });
+});
+
+test("generation receives the most used tags of the last 30 days, capped at 40", async () => {
+  const f = await fixture();
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date("2026-11-21T00:00:00.000Z"));
+  const day = (daysAgo: number) =>
+    new Date(Date.parse("2026-11-21T00:00:00.000Z") - daysAgo * 86_400_000).toISOString();
+  const singles = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `단독${from + i}`);
+  // Oldest first; later articles are more recent. "인기" is used 3 times, "기업" twice.
+  const seeded = [
+    { daysAgo: 31, tags: ["오래된태그", "인기"] },
+    { daysAgo: 45, tags: ["오래된태그"] },
+    { daysAgo: 20, tags: ["인기", "기업", ...singles(1, 8)] },
+    { daysAgo: 10, tags: ["인기", "기업", ...singles(9, 8)] },
+    { daysAgo: 5, tags: ["인기", ...singles(17, 9)] },
+    { daysAgo: 3, tags: singles(26, 10) },
+    { daysAgo: 1, tags: singles(36, 10) },
+  ];
+  {
+    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+    const lease = store.acquire("seed");
+    seeded.forEach(({ daysAgo, tags }, index) => {
+      const content = `시드 출처 ${index} 본문입니다.`;
+      const source = store.content.saveSource(lease, {
+        url: `https://example.com/seed-${index}`,
+        title: "시드 출처",
+        fetchedAt: day(daysAgo),
+        publishedAt: day(daysAgo),
+        content,
+      });
+      store.content.approve(
+        lease,
+        ArticleSchema.parse({
+          id: `seed-${index}`,
+          slug: `seed-${index}`,
+          title: "시드 기사",
+          description: "태그 집계용 기사입니다.",
+          category: "tech",
+          tags,
+          language: "ko",
+          publishedAt: day(daysAgo),
+          updatedAt: day(daysAgo),
+          markdown: `본문 ${index} [출처](https://example.com/seed)`,
+          sources: [
+            {
+              sourceId: source.id,
+              url: source.url,
+              title: source.title,
+              fetchedAt: source.fetchedAt,
+              contentHash: source.contentHash,
+            },
+          ],
+          evidence: [{ sourceId: source.id, quote: content.slice(0, 10) }],
+          generation: { model: "m", promptVersion: "p", generatedAt: day(daysAgo) },
+        }),
+      );
+    });
+    store.release(lease);
+  }
+  await run({ command: "daily" }, f.env);
+  expect(f.state.existingTags).toEqual([
+    "인기",
+    "기업",
+    ...singles(36, 10),
+    ...singles(26, 10),
+    ...singles(17, 9),
+    ...singles(9, 8),
+    "단독1",
+  ]);
+  expect(f.state.existingTags).toHaveLength(40);
 });

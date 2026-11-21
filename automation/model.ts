@@ -57,6 +57,8 @@ type Generation = {
   readonly sources: readonly Source[];
   readonly previous: Article | null;
   readonly trend: TrendTopic | null;
+  /** Tag spellings already in use, most used first: the model reuses them for the same subject. */
+  readonly existingTags: readonly string[];
   /** A draft body that was too short: ask for a fuller version from the same sources. */
   readonly expand?: string;
   /** A draft that cites one of several supplied sources: ask to use the others too. */
@@ -77,7 +79,7 @@ const KEY_POINT_PLACEHOLDERS = [
   "출처가 전하는 가장 중요한 사실 한 줄",
   "독자가 알아 둘 다음 사실 한 줄",
 ];
-const PROMPT_VERSIONS = { article: "article-v3", trend: "trend-article-v7" } as const;
+const PROMPT_VERSIONS = { article: "article-v4", trend: "trend-article-v8" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -264,6 +266,29 @@ function keyPoints(value: unknown): readonly string[] {
   return points.size >= MIN_KEY_POINTS ? [...points].slice(0, MAX_KEY_POINTS) : [];
 }
 
+const EXISTING_TAGS_MAX = 40;
+const EXISTING_TAGS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Most used tags of articles published in the last 30 days; ties go to the more recent use. */
+export function recentTags(approved: readonly Article[], now: number): readonly string[] {
+  const used = new Map<string, { count: number; latest: number }>();
+  for (const article of approved) {
+    const published = Date.parse(article.publishedAt);
+    if (now - published > EXISTING_TAGS_WINDOW_MS) continue;
+    for (const tag of new Set(article.tags)) {
+      const seen = used.get(tag);
+      used.set(tag, {
+        count: (seen?.count ?? 0) + 1,
+        latest: Math.max(seen?.latest ?? published, published),
+      });
+    }
+  }
+  return [...used]
+    .sort(([, a], [, b]) => b.count - a.count || b.latest - a.latest)
+    .slice(0, EXISTING_TAGS_MAX)
+    .map(([tag]) => tag);
+}
+
 async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const timestamp = new Date().toISOString();
   const template = {
@@ -304,6 +329,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     ...(input.trend && {
       trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
     }),
+    existingTags: input.existingTags,
     sourceData: input.sources,
     requirements: {
       minBodyChars: env.MIN_ARTICLE_CHARS,

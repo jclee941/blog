@@ -47,6 +47,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   safety call when a news URL is a recent article's source, its top headline shares
   `MIN_SHARED_HEADLINE_TOKENS = 2` story tokens with the title+tags, or the whole Trends search term
   equals a recent tag. Calibration and token rules: `docs/architecture.md` (trend selection).
+- Tag reuse: `generate()` sends `existingTags` (`recentTags`: up to 40 tags of approved articles
+  published in the last 30 days, most used first, ties by most recent use; local store, no WordPress
+  call) so the model reuses spellings and tag archives grow into hubs.
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
 - `selectArticle` runs prepare -> write -> validate per candidate (Trends, then Google News when
   `GOOGLE_NEWS_FALLBACK`). A candidate-local `WorkerError` rejects it and tries the next; global
