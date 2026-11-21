@@ -47,11 +47,11 @@ export async function publishDigest(day: string, context: PublishContext): Promi
       articles: entries.length,
     });
   }
-  const site = context.env.WP_BASE_URL.replace(/\/$/, "");
-  return String(await publishDigestPost(context, day, renderDigest(day, entries, site)));
+  return String(await publishDigestPost(context, day, renderDigest(day, entries)));
 }
 
-function renderDigest(day: string, entries: readonly Entry[], site: string): PostBody {
+// Site links are root-relative: the worker reaches WordPress through an in-cluster WP_BASE_URL.
+function renderDigest(day: string, entries: readonly Entry[]): PostBody {
   const label = `${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일`;
   const link = (e: Entry) =>
     `<a href="${Bun.escapeHTML(e.link)}">${Bun.escapeHTML(e.article.title)}</a>`;
@@ -70,7 +70,7 @@ function renderDigest(day: string, entries: readonly Entry[], site: string): Pos
       const list = items
         .map((e) => `<li>${link(e)}<br>${Bun.escapeHTML(e.article.description)}</li>`)
         .join("\n");
-      const more = `<p><a href="${Bun.escapeHTML(`${site}/category/${category}/`)}">${CATEGORY_NAMES[category]} 글 더 보기</a></p>`;
+      const more = `<p><a href="/category/${category}/">${CATEGORY_NAMES[category]} 글 더 보기</a></p>`;
       return `<h2>${CATEGORY_NAMES[category]}</h2>\n<ul>\n${list}\n</ul>\n${more}`;
     });
   // The cover is the illustration of the day's most searched topic, when it has one.
@@ -80,7 +80,7 @@ function renderDigest(day: string, entries: readonly Entry[], site: string): Pos
   return {
     title: Bun.escapeHTML(`오늘의 온도 하루 정리 - ${label}`),
     excerpt: Bun.escapeHTML(`${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다.`),
-    content: `<p>${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다. 놓친 소식이 있다면 제목을 눌러 이어 읽어 보세요.</p>\n${ranking}${sections.join("\n")}\n<p>매일 저녁 하루 정리를 받아 보고 싶다면 <a href="${Bun.escapeHTML(`${site}/subscribe/`)}">구독 안내</a>를 확인해 보세요.</p>\n`,
+    content: `<p>${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다. 놓친 소식이 있다면 제목을 눌러 이어 읽어 보세요.</p>\n${ranking}${sections.join("\n")}\n<p>매일 저녁 하루 정리를 받아 보고 싶다면 <a href="/subscribe/">구독 안내</a>를 확인해 보세요.</p>\n`,
     ...(cover ? { featured_media: cover.media } : {}),
   };
 }

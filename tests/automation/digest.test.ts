@@ -78,10 +78,11 @@ test("the digest lists the Korean day's posts by category with links, cover and 
     link(1),
     link(1),
     link(2),
-    `${f.server.url}category/economy/`,
+    // Root-relative: WP_BASE_URL is the in-cluster address, not the public one.
+    "/category/economy/",
     link(0),
-    `${f.server.url}category/tech/`,
-    `${f.server.url}subscribe/`,
+    "/category/tech/",
+    "/subscribe/",
   ]);
   expect(content).toContain("경제 글 더 보기</a>");
   expect(content).toContain("실제 출처를 바탕으로 예약 작업을 설명합니다.");
