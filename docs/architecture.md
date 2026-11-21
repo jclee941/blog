@@ -318,8 +318,8 @@ unused `releases` table from the retired static site; existing databases keep it
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
 command `["bun","run","job:daily"]`; Kubernetes calls `bun automation/cli.ts daily` directly
-every three hours at minute 10
-(`10 */3 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
+every six hours at minute 10
+(`10 */6 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
 active deadline 3000 seconds, below the 3600-second period). The daily pod failure policy
 fails the Job on exit `42`; other failures use the normal retry budget of two.
 CronJob `digest` runs `bun automation/cli.ts digest` at 21:30 (`30 21 * * *`, `Asia/Seoul`,
