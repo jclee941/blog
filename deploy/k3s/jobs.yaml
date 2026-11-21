@@ -13,10 +13,9 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: worker
 spec:
-  # Every six hours (4 posts a day at 00:10, 06:10, 12:10 and 18:10, the last before the 21:30
-  # digest): while search engines and the AdSense review are still judging the site, fewer and
-  # stronger posts beat volume.
-  schedule: "10 */6 * * *"
+  # Every hour at minute 10 (owner's choice): a trend can be covered while it is still being
+  # searched. The hourly job key and the Forbid policy keep it to one post per hour.
+  schedule: "10 * * * *"
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600

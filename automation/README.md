@@ -3,7 +3,7 @@
 Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then Google News),
 collects the news pages behind it, generates one Korean post through the CPA
 (OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
-the REST API. Production runs every six hours at minute 10 KST with hourly job keys
+the REST API. Production runs every hour at minute 10 KST with hourly job keys
 (`PUBLISH_PERIOD=hour`). Run from the package root (`/app` in the container).
 
 ```sh
@@ -116,7 +116,7 @@ A succeeded key replays its result without another post or image upload.
 `MAX_NEW_ARTICLES=1` limits operator runs within the selected period; `0` disables
 creation even with `--force-new`.
 
-The deployed `daily` CronJob runs at minute 10 of every sixth hour (`10 */6 * * *`,
+The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
 `Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
 deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
 21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key
