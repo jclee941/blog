@@ -114,7 +114,7 @@ async function generateImage(article: Article, role: Role, context: ImageContext
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-image-2.5",
+        model: "gpt-image-2.6",
         n: 1,
         size: "1536x1024",
         prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,

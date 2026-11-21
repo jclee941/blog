@@ -68,7 +68,7 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
-Each publication requests editorial illustrations from `gpt-image-2.5` through
+Each publication requests editorial illustrations from `gpt-image-2.6` through
 `LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
 or environment variable is needed; the `daily` Job already receives these settings.
 The image prompt lives in `prompts/article-image.md`: topics are untrusted data,

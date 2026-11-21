@@ -87,7 +87,7 @@ export async function fixture() {
       if (path === "/images/generations") {
         const input = z
           .object({
-            model: z.literal("gpt-image-2.5"),
+            model: z.literal("gpt-image-2.6"),
             size: z.literal("1536x1024"),
             n: z.literal(1),
             prompt: z.string().min(1),
