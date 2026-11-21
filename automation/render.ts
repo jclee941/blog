@@ -49,6 +49,12 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
       body = `${body.slice(0, offset)}${figure}${body.slice(offset)}`;
     }
   }
+  // A summary box, not a heading: figure positions above count the body's <h2> elements.
+  const summary = article.keyPoints
+    ? `<div class="bm-keypoints"><p class="bm-keypoints__title">핵심 요약</p><ul>${article.keyPoints
+        .map((point) => `<li>${Bun.escapeHTML(point)}</li>`)
+        .join("")}</ul></div>\n`
+    : "";
   const references = article.sources
     .map(
       (source) =>
@@ -58,7 +64,7 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
   return {
     title: Bun.escapeHTML(article.title),
     excerpt: Bun.escapeHTML(cutExcerpt(article.description)),
-    content: `${body}\n<h2>참고 자료</h2>\n<ul>\n${references}\n</ul>\n`,
+    content: `${summary}${body}\n<h2>참고 자료</h2>\n<ul>\n${references}\n</ul>\n`,
     ...(images && { featured_media: images.featured.id }),
   };
 }

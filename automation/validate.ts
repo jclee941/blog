@@ -26,7 +26,12 @@ export function checkPublicContent(article: Article, env: Settings): void {
   if (/<|>|!\[|(?:javascript|data|vbscript)\s*:/i.test(article.markdown)) {
     throw new WorkerError("unsafe-markdown");
   }
-  const fields = [article.title, article.description, ...article.tags];
+  const fields = [
+    article.title,
+    article.description,
+    ...article.tags,
+    ...(article.keyPoints ?? []),
+  ];
   if (fields.some((field) => /[<>]/.test(field))) throw new WorkerError("unsafe-markdown");
   const prose = article.sources.reduce(
     (text, source) => text.replaceAll(source.url, ""),

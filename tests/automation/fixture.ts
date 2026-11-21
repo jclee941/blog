@@ -49,6 +49,13 @@ export async function fixture() {
     // Leave the intro and a section unlinked; selected trends also resist repair.
     missingSectionLinks: false,
     unlinkedTrends: [] as string[],
+    // Key points of every answer; null leaves the field out.
+    keyPoints: null as unknown[] | null,
+    // First answers cite only the first source; a request to use more sources answers with all
+    // of them, only the first again, or unusable output.
+    citeOne: false,
+    broadened: "all" as "all" | "one" | "invalid",
+    broadenings: 0,
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const googleNews = googleNewsFixture();
@@ -163,6 +170,7 @@ export async function fixture() {
             today: z.string().optional(),
             trend: z.object({ keyword: z.string() }).optional(),
             expandFrom: z.string().optional(),
+            broadenFrom: z.string().optional(),
             repairFrom: ArticleSchema.optional(),
           })
           .parse(JSON.parse(content));
@@ -175,12 +183,19 @@ export async function fixture() {
         const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");
         const repeats =
           expanding && !stayShort ? (state.expandedRepeats ?? state.repeats) : state.repeats;
+        const broadening = request.broadenFrom !== undefined;
+        if (broadening) state.broadenings++;
+        if (broadening && state.broadened === "invalid") return completion({ outline: [] });
         const used = request.repairFrom
           ? request.repairFrom.sources
-          : template.sources.slice(0, template.sources.length - state.dropSources);
+          : (broadening && state.broadened === "one") || (!broadening && state.citeOne)
+            ? template.sources.slice(0, 1)
+            : template.sources.slice(0, template.sources.length - state.dropSources);
         const links = used.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
+        const { keyPoints: _placeholders, ...fields } = template;
         const article = {
-          ...template,
+          ...fields,
+          ...(state.keyPoints ? { keyPoints: state.keyPoints } : {}),
           category: request.trend ? state.trendCategory : state.sourceCategory || template.category,
           slug: state.slug,
           title: `자동화 실행 ${state.revision}`,

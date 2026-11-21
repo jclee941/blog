@@ -24,6 +24,10 @@ How the post should read:
   experience, measurements, benchmarks, revenue or facts absent from the
   sources.
 - "description" is a one or two sentence teaser shown in post listings.
+- "keyPoints" holds 2 or 3 short plain sentences (each at most 80
+  characters) summarizing what the post explains, each stated in the
+  sources. No links, URLs, markdown or "<"/">". The template's entries are
+  placeholders; replace them.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
   describing the topic, 2-6 words, e.g. "bun-cron-vs-kubernetes-cronjob".
   No dates and no "daily". When the template already has a real slug, keep it.

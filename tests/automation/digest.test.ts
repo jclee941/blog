@@ -1,5 +1,6 @@
 import { expect, onTestFinished, setSystemTime, test } from "bun:test";
 import { BlogStore } from "../../src/core";
+import { rememberTrend } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
 
@@ -34,6 +35,23 @@ test("the digest lists the Korean day's posts by category with links, cover and 
   ]);
   const hourly = f.wp.posts.slice();
   const generations = f.state.generationCount;
+  // Search counts of the trend each post explained; the 11-18 post's larger count is another day.
+  {
+    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+    const lease = store.acquire("digest-test");
+    const context = { store, lease, env: env(f), signal: new AbortController().signal };
+    const articles = store.content
+      .listApproved()
+      .toSorted((a, b) => a.publishedAt.localeCompare(b.publishedAt));
+    for (const [i, article] of articles.entries()) {
+      const traffic = [200, 50, 5000, 9000][i] ?? null;
+      const sources = [
+        { url: `https://news.example/${i}`, title: "뉴스", format: "news" as const },
+      ];
+      rememberTrend(context, { keyword: `검색어 ${i}`, traffic, config: { sources } }, article.id);
+    }
+    store.release(lease);
+  }
   setSystemTime(new Date("2026-11-17T12:30:00Z"));
   const id = await run({ command: "digest", day: "2026-11-17" }, env(f));
 
@@ -45,13 +63,28 @@ test("the digest lists the Korean day's posts by category with links, cover and 
     title: "오늘의 온도 하루 정리 - 11월 17일",
     categories: [category?.id ?? -1],
     tags: [],
-    featured_media: hourly[0]?.featured_media ?? -1,
+    featured_media: hourly[2]?.featured_media ?? -1,
   });
   const content = digest?.content ?? "";
-  expect([...content.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual(["경제", "IT·과학"]);
-  expect([...content.matchAll(/href="([^"]+)"/g)].map((m) => m[1])).toEqual(
-    [hourly[1], hourly[2], hourly[0]].map((p) => `${f.server.url}${p?.slug}/`),
-  );
+  const link = (i: number) => `${f.server.url}${hourly[i]?.slug}/`;
+  expect([...content.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1])).toEqual([
+    "오늘 가장 많이 찾은 소식",
+    "경제",
+    "IT·과학",
+  ]);
+  expect([...content.matchAll(/href="([^"]+)"/g)].map((m) => m[1])).toEqual([
+    link(2),
+    link(0),
+    link(1),
+    link(1),
+    link(2),
+    // Root-relative: WP_BASE_URL is the in-cluster address, not the public one.
+    "/category/economy/",
+    link(0),
+    "/category/tech/",
+    "/subscribe/",
+  ]);
+  expect(content).toContain("경제 글 더 보기</a>");
   expect(content).toContain("실제 출처를 바탕으로 예약 작업을 설명합니다.");
   expect(f.state.generationCount).toBe(generations);
 

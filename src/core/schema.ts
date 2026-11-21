@@ -62,6 +62,13 @@ export const CitationSchema = z
   })
   .readonly();
 export const MAX_EVIDENCE_QUOTE_CHARS = 2000;
+/** One line of the summary shown above the body: plain text, no links or markup. */
+export const KeyPointSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .refine((value) => !/[<>]|\]\(|https?:\/\/|www\./i.test(value), "key points carry no links");
 export const ArticleSchema = z
   .strictObject({
     id: ArticleIdSchema,
@@ -73,6 +80,8 @@ export const ArticleSchema = z
     language: z.literal("ko"),
     publishedAt: TimestampSchema,
     updatedAt: TimestampSchema,
+    // Absent in articles stored before key points existed.
+    keyPoints: z.array(KeyPointSchema).min(2).max(3).readonly().optional(),
     markdown: z.string().trim().min(1).max(100_000),
     sources: z.array(CitationSchema).min(1).max(20).readonly(),
     evidence: z
