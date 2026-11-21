@@ -12,6 +12,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Task                                  | File             | Notes                                                                |
 | ------------------------------------- | ---------------- | -------------------------------------------------------------------- |
 | CLI arg parsing, exit/JSON line       | `cli.ts`         | Prints one `{"status":...}` line; nonzero exit on failure            |
+| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json` |
 | Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`         |
 | Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                   |
 | Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                               |
@@ -59,7 +60,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## CONVENTIONS
 
-- Failures are `new WorkerError("<kebab-code>", transient?)`; the code is the only thing printed.
+- Failures are `new WorkerError("<kebab-code>", transient?, detail?)`; the code is the JSON line's
+  only field. `detail` (e.g. the unreachable host) goes to the redacted `Worker error:` line.
   `transient = true` -> job `retryable` under the same key. Unusable-model-output codes belong in
   `OUTPUT_FAILURES`. `failureCode` maps `StorageError` -> `storage-<code>`, Zod/JSON ->
   `invalid-external-data`, anything else -> `worker-operational-failure`.

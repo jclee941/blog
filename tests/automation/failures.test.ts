@@ -219,6 +219,23 @@ test("CLI logs a redacted error name and message before the final JSON line", as
   expect(stderr.trimEnd().endsWith(outcome ?? "")).toBe(true);
 });
 
+test("CLI names the unreachable host when a connection fails", async () => {
+  const f = await fixture();
+  const closed = Bun.serve({ port: 0, fetch: () => new Response() });
+  const host = `127.0.0.1:${closed.port}`;
+  await closed.stop(true);
+  const child = dailyCli({
+    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
+    LLM_BASE_URL: `http://${host}/v1`,
+    LLM_NETWORK_RETRY_MS: "20",
+    TELEGRAM_DIR: `${f.env.BLOG_DATA_DIR}/no-telegram`,
+  });
+  const [diagnostic, outcome] = (await new Response(child.stderr).text()).trim().split("\n");
+  expect(await child.exited).toBe(1);
+  expect(diagnostic).toStartWith(`Worker error: WorkerError: http-network-or-redirect (${host}: `);
+  expect(outcome).toBe('{"status":"failed","code":"http-network-or-redirect"}');
+});
+
 test("LLM_STRICT_JSON=false asks for plain JSON mode and still publishes", async () => {
   const f = await fixture();
   await run({ command: "daily" }, { ...f.env, LLM_STRICT_JSON: false });

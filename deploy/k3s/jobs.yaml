@@ -133,10 +133,17 @@ spec:
                   mountPath: /data
                 - name: tmp
                   mountPath: /tmp
+                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's chat.
+                - name: telegram
+                  mountPath: /run/secrets/blog-telegram
+                  readOnly: true
           volumes:
             - name: data
               persistentVolumeClaim:
                 claimName: blog-data
+            - name: telegram
+              secret:
+                secretName: blog-telegram
             - name: tmp
               emptyDir:
                 sizeLimit: 1Gi
@@ -263,10 +270,17 @@ spec:
                   mountPath: /data
                 - name: tmp
                   mountPath: /tmp
+                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's chat.
+                - name: telegram
+                  mountPath: /run/secrets/blog-telegram
+                  readOnly: true
           volumes:
             - name: data
               persistentVolumeClaim:
                 claimName: blog-data
+            - name: telegram
+              secret:
+                secretName: blog-telegram
             - name: tmp
               emptyDir:
                 sizeLimit: 128Mi

@@ -29,7 +29,7 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 | `blog`    | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup, visitors                  |
 | `blog`    | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                       |
 | `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, digest                                  |
-| `blog`    | `blog-telegram`                                                 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (from 1Password `homelab/telegram`: @qws941_bot and its chat), optional `TELEGRAM_THREAD_ID` (a forum topic)              | visitors                                       |
+| `blog`    | `blog-telegram`                                                 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (from 1Password `homelab/telegram`: @qws941_bot and its chat), optional `TELEGRAM_THREAD_ID` (a forum topic)              | visitors, daily, digest (alerts)               |
 
 Create each from a file or stdin so the value never appears in argv or shell history, for example
 `kubectl -n blog create secret generic blog-llm --from-file=LLM_API_KEY=/dev/stdin`.

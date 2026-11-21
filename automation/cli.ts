@@ -1,5 +1,7 @@
 import { CommandSchema, failureCode, PermanentJobFailure, run } from "./worker";
-import { settings } from "./config";
+import { settings, type Settings } from "./config";
+import { WorkerError } from "./http";
+import { reportOutcome, type Outcome } from "./alerts";
 
 function operationalDiagnostic(error: unknown): string {
   const cause = error instanceof PermanentJobFailure ? error.cause : error;
@@ -24,10 +26,23 @@ function operationalDiagnostic(error: unknown): string {
   return `${redacted(cause.name)}: ${redacted(cause.message)}`.replace(/\s+/g, " ").slice(0, 300);
 }
 
+// Only the scheduled commands alert; publish and refresh are run by an operator who sees the result.
+async function alert(env: Settings | undefined, command: string | undefined, outcome: Outcome) {
+  if (!env || (command !== "daily" && command !== "digest")) return;
+  try {
+    await reportOutcome(command, outcome, env);
+  } catch (error) {
+    console.error(`Alert not sent: ${failureCode(error)}`);
+  }
+}
+
+let env: Settings | undefined;
+let command: Parameters<typeof run>[0]["command"] | undefined;
 try {
   const forceNew = process.argv.includes("--force-new");
   const args = process.argv.filter((arg) => arg !== "--force-new");
-  const command = CommandSchema.parse(args[2]);
+  command = CommandSchema.parse(args[2]);
+  env = settings();
   const articleId = args[3];
   // digest [YYYY-MM-DD] [key]: the Korean day to summarize, today when omitted.
   // daily <ignored> <key> [--force-new]: --force-new writes a post despite this period's limit.
@@ -45,14 +60,19 @@ try {
       ...(extra ? { key: extra } : {}),
       ...(forceNew ? { forceNew } : {}),
     },
-    settings(),
+    env,
   );
+  await alert(env, command, { ok: true });
   console.log(JSON.stringify({ status: "succeeded", command, result }));
 } catch (error) {
   const code = failureCode(error);
-  if (code === "worker-operational-failure") {
-    console.error(`Worker error: ${operationalDiagnostic(error)}`);
-  }
+  const cause = error instanceof PermanentJobFailure ? error.cause : error;
+  const diagnostic =
+    code === "worker-operational-failure" || (cause instanceof WorkerError && cause.detail)
+      ? operationalDiagnostic(error)
+      : undefined;
+  if (diagnostic) console.error(`Worker error: ${diagnostic}`);
+  await alert(env, command, { ok: false, code, ...(diagnostic ? { detail: diagnostic } : {}) });
   console.error(JSON.stringify({ status: "failed", code }));
   // Keep in sync with the daily and digest CronJobs' podFailurePolicy.
   process.exitCode = error instanceof PermanentJobFailure ? 42 : 1;
