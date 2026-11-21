@@ -23,10 +23,10 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)   |
 | Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
 | Illustrations                         | `images.ts`      | gpt-image-2.6 -> WebP; failures are warnings, never block the post   |
-| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (retries short bodies)              |
+| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)     |
 | Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                      |
 | Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                              |
-| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; appends `참고 자료`                               |
+| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; `핵심 요약` box first, appends `참고 자료`        |
 | WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                           |
 
 ## FLOW FACTS

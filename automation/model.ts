@@ -1,10 +1,20 @@
 import { z } from "zod";
-import { ArticleSchema, MAX_EVIDENCE_QUOTE_CHARS, TopicCategorySchema } from "../src/core";
+import {
+  ArticleSchema,
+  KeyPointSchema,
+  MAX_EVIDENCE_QUOTE_CHARS,
+  TopicCategorySchema,
+} from "../src/core";
 import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { bodyLength } from "./length";
 import { checkPublicContent, citationLinks, unlinkedSections } from "./validate";
+
+// Several outlets reporting one event make a fuller, cross-checked post than one of them alone.
+const MIN_SOURCES_TO_BROADEN = 3;
+const MAX_KEY_POINTS = 3;
+const MIN_KEY_POINTS = 2;
 
 const CompletionSchema = z.object({
   choices: z
@@ -49,6 +59,8 @@ type Generation = {
   readonly trend: TrendTopic | null;
   /** A draft body that was too short: ask for a fuller version from the same sources. */
   readonly expand?: string;
+  /** A draft that cites one of several supplied sources: ask to use the others too. */
+  readonly broaden?: string;
   readonly repair?: Article;
 };
 type Chat = {
@@ -60,7 +72,12 @@ type Chat = {
 };
 // Shown to the model for new articles; returning it unchanged is an invalid slug.
 const SLUG_PLACEHOLDER = "short-english-topic-slug";
-const PROMPT_VERSIONS = { article: "article-v2", trend: "trend-article-v6" } as const;
+// Shown to the model as the shape of key points; an echoed placeholder is dropped.
+const KEY_POINT_PLACEHOLDERS = [
+  "출처가 전하는 가장 중요한 사실 한 줄",
+  "독자가 알아 둘 다음 사실 한 줄",
+];
+const PROMPT_VERSIONS = { article: "article-v3", trend: "trend-article-v7" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -177,12 +194,13 @@ export async function generateLongEnough(input: Generation, env: Settings, signa
   if (bodyLength(article.markdown) < env.MIN_ARTICLE_CHARS)
     throw new WorkerError("article-too-short");
   checkPublicContent(article, env);
-  if (!unlinkedSections(article).length) return article;
+  const sourced = await broadenSources(article, input, env, signal);
+  if (!unlinkedSections(sourced).length) return sourced;
   const repaired = await generate(
     {
       ...input,
-      sources: input.sources.filter((s) => article.sources.some((kept) => kept.sourceId === s.id)),
-      repair: article,
+      sources: input.sources.filter((s) => sourced.sources.some((kept) => kept.sourceId === s.id)),
+      repair: sourced,
     },
     env,
     signal,
@@ -197,6 +215,55 @@ export async function generateLongEnough(input: Generation, env: Settings, signa
   return repaired;
 }
 
+/**
+ * One request to use more of the supplied sources when the draft cites a single one of three or
+ * more. Only a reply that cites more sources and passes the offline checks replaces the draft; any
+ * other outcome keeps it, so this never blocks publication.
+ */
+async function broadenSources(
+  article: Article,
+  input: Generation,
+  env: Settings,
+  signal: AbortSignal,
+): Promise<Article> {
+  if (input.sources.length < MIN_SOURCES_TO_BROADEN || article.sources.length > 1) return article;
+  let cause: string;
+  try {
+    const broader = await generate({ ...input, broaden: article.markdown }, env, signal);
+    checkPublicContent(broader, env);
+    citationLinks(broader);
+    if (broader.sources.length <= article.sources.length) cause = "no-additional-source";
+    else if (bodyLength(broader.markdown) < env.MIN_ARTICLE_CHARS) cause = "article-too-short";
+    else if (unlinkedSections(broader).length) cause = "section-without-evidence-link";
+    else return broader;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (error instanceof WorkerError) cause = error.code;
+    else if (error instanceof z.ZodError || error instanceof SyntaxError)
+      cause = "invalid-model-output";
+    else throw error;
+  }
+  console.warn(
+    JSON.stringify({
+      status: "warning",
+      code: "source-broadening-kept-draft",
+      articleId: article.id,
+      cause,
+    }),
+  );
+  return article;
+}
+
+/** Valid, distinct key points other than the placeholders; fewer than two means none. */
+function keyPoints(value: unknown): readonly string[] {
+  const points = new Set<string>();
+  for (const item of Array.isArray(value) ? value : []) {
+    const point = KeyPointSchema.safeParse(item);
+    if (point.success && !KEY_POINT_PLACEHOLDERS.includes(point.data)) points.add(point.data);
+  }
+  return points.size >= MIN_KEY_POINTS ? [...points].slice(0, MAX_KEY_POINTS) : [];
+}
+
 async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const timestamp = new Date().toISOString();
   const template = {
@@ -209,6 +276,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     language: "ko",
     publishedAt: input.previous?.publishedAt ?? timestamp,
     updatedAt: timestamp,
+    keyPoints: KEY_POINT_PLACEHOLDERS,
     markdown:
       "도입 문단과 출처 링크\n\n## 섹션 제목\n본문, 예시와 출처 링크\n\n## 마무리\n정리와 출처 링크",
     sources: input.sources.map(({ id, url, title, fetchedAt, contentHash }) => ({
@@ -246,6 +314,11 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       instruction:
         "expandFrom is too short. Write a fuller article that meets minBodyChars using only the same sources. Add depth the sources support; never pad or invent facts.",
     }),
+    ...(input.broaden !== undefined && {
+      broadenFrom: input.broaden,
+      instruction:
+        "broadenFrom uses only one of the sources in sourceData. Rewrite it so that every source reporting the same event is used and linked, and say where they differ in facts or figures. Leave out sources about other stories. Keep at least the same length, use only the sources and invent nothing. Return the same outline/article JSON format.",
+    }),
     ...(input.repair && {
       repairFrom: input.repair,
       unlinkedSections: unlinkedSections(input.repair),
@@ -271,9 +344,13 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       article: z.looseObject({
         sources: z.array(z.looseObject({ sourceId: z.string() })).optional(),
         evidence: z.array(z.looseObject({ sourceId: z.string(), quote: z.string() })).optional(),
+        keyPoints: z.unknown().optional(),
       }),
     })
     .parse(JSON.parse(content));
+  // Key points are optional: a malformed line is dropped instead of rejecting the article.
+  const { keyPoints: echoedPoints, ...echoedArticle } = echoed.article;
+  const points = keyPoints(echoedPoints);
   const used = new Set(echoed.article.sources?.map((s) => s.sourceId));
   const kept = template.sources.filter((s) => used.has(s.sourceId));
   const sources = kept.length > 0 ? kept : template.sources;
@@ -297,7 +374,12 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   }
   const output = OutputSchema.parse({
     ...echoed,
-    article: { ...echoed.article, sources, evidence },
+    article: {
+      ...echoedArticle,
+      sources,
+      evidence,
+      ...(points.length ? { keyPoints: points } : {}),
+    },
   });
   if (input.trend) TopicCategorySchema.parse(output.article.category);
   if (

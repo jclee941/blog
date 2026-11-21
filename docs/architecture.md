@@ -215,12 +215,20 @@ shared with the YouTube automation) behaves like a chat app. It rewrites bare UR
 restyles quotes and sometimes pastes a whole article as one quote. `generate()` in
 `automation/model.ts` therefore restores the `sources` records from the template and keeps only
 evidence quotes that occur verbatim in their source. Model-echoed machine data is never trusted.
-Prompt changes bump `PROMPT_VERSIONS`.
+Optional `keyPoints` (2-3 plain lines of at most 80 characters, no links or angle brackets) are
+filtered the same way: a malformed or placeholder line is dropped, and fewer than two usable lines
+leave the field out instead of rejecting the article. When three or more sources were supplied
+but the draft cites one, `generateLongEnough` asks once for a version that uses the others; only a
+reply that cites more sources and passes the offline checks replaces the draft, otherwise the first
+draft continues with a `source-broadening-kept-draft` warning. Prompt changes bump
+`PROMPT_VERSIONS`.
 
 ## Publication to WordPress
 
 `automation/render.ts` renders the validated Markdown with raw HTML disabled, escapes the title and
-excerpt, and appends a `참고 자료` list of the cited sources. `automation/wordpress.ts` publishes with
+excerpt, puts a `핵심 요약` box (`div.bm-keypoints`, no heading, so figure positions by `<h2>`
+stay the same) before the body when the article has key points, and appends a `참고 자료` list of
+the cited sources. `automation/wordpress.ts` publishes with
 Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
 
 - The created post id is recorded as the result of the succeeded job `wordpress-post:<article-id>`;
@@ -312,8 +320,10 @@ active deadline 900 seconds, the same exit-`42` pod failure policy). It needs on
 publisher Secret: the digest is built from stored articles and their WordPress posts with no
 model call. Key `digest:YYYY-MM-DD` (Korean day) publishes one post titled
 `오늘의 온도 하루 정리 - M월 D일` with slug `digest-YYYY-MM-DD` in category `digest` (하루 정리):
+a `오늘 가장 많이 찾은 소식` list of the (at most three) posts with the highest trend search count,
 the day's articles grouped by category (largest group first), each with its link and
-description, and the featured image of the most searched one as cover. Fewer than three
+description and a `<분야> 글 더 보기` link to `/category/<slug>/`, a closing `/subscribe/` link,
+and the featured image of the most searched one as cover. Fewer than three
 published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
 The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
 The image contains `/app/src`, `/app/automation`,

@@ -5,6 +5,34 @@ import { renderPost } from "../../automation/render";
 import { run } from "../../automation/worker";
 import { dailyId, dailyKey, fixture, swallow } from "./fixture";
 
+const HASH = "a".repeat(64);
+/** A stored-shape article for render-only tests. */
+const sample = (fields: Record<string, unknown>) =>
+  ArticleSchema.parse({
+    id: "cut-1",
+    slug: "excerpt-cut",
+    title: "발췌 절단",
+    description: "짧은 설명입니다.",
+    category: "tech",
+    tags: ["절단"],
+    language: "ko",
+    publishedAt: "2026-11-19T00:00:00.000Z",
+    updatedAt: "2026-11-19T00:00:00.000Z",
+    markdown: "본문",
+    sources: [
+      {
+        sourceId: HASH,
+        url: "https://example.com/a",
+        title: "출처",
+        fetchedAt: "2026-11-19T00:00:00.000Z",
+        contentHash: HASH,
+      },
+    ],
+    evidence: [{ sourceId: HASH, quote: "본문" }],
+    generation: { model: "m", promptVersion: "p", generatedAt: "2026-11-19T00:00:00.000Z" },
+    ...fields,
+  });
+
 test("daily CLI publishes one WordPress post with mapped terms, sources and replays on rerun", async () => {
   const f = await fixture();
   const child = Bun.spawn([process.execPath, "run", "job:daily"], {
@@ -51,7 +79,7 @@ test("daily CLI publishes one WordPress post with mapped terms, sources and repl
     `<h2>참고 자료</h2>\n<ul>\n<li><a href="${f.server.url}source" rel="noopener noreferrer">Fixture official source</a></li>`,
   );
   expect(post?.content).toContain("<h2>실행 정책</h2>");
-  for (const internal of [dailyId(), f.env.LLM_MODEL, "article-v2"]) {
+  for (const internal of [dailyId(), f.env.LLM_MODEL, "article-v3"]) {
     expect(post?.content).not.toContain(internal);
   }
 });
@@ -157,31 +185,7 @@ test("refresh retry reuses its generated draft after a transient link-check fail
 });
 
 test("an over-long description is cut at a sentence end, else a space, within 155 characters", () => {
-  const hash = "a".repeat(64);
-  const article = (description: string) =>
-    ArticleSchema.parse({
-      id: "cut-1",
-      slug: "excerpt-cut",
-      title: "발췌 절단",
-      description,
-      category: "tech",
-      tags: ["절단"],
-      language: "ko",
-      publishedAt: "2026-11-19T00:00:00.000Z",
-      updatedAt: "2026-11-19T00:00:00.000Z",
-      markdown: "본문",
-      sources: [
-        {
-          sourceId: hash,
-          url: "https://example.com/a",
-          title: "출처",
-          fetchedAt: "2026-11-19T00:00:00.000Z",
-          contentHash: hash,
-        },
-      ],
-      evidence: [{ sourceId: hash, quote: "본문" }],
-      generation: { model: "m", promptVersion: "p", generatedAt: "2026-11-19T00:00:00.000Z" },
-    });
+  const article = (description: string) => sample({ description });
   const sentence = `${"가".repeat(100)}했다.`;
   const bySentence = renderPost(article(`${sentence} ${"나".repeat(80)}`)).excerpt;
   expect(bySentence).toBe(sentence);
@@ -189,4 +193,66 @@ test("an over-long description is cut at a sentence end, else a space, within 15
   expect(bySpace).toBe("가".repeat(100));
   const short = "짧은 설명입니다.";
   expect(renderPost(article(short)).excerpt).toBe(short);
+});
+
+test("key points render as a summary box before the body, leaving figures before the second section", () => {
+  const media = (id: number) => ({
+    id,
+    source_url: `https://example.com/${id}.webp`,
+    alt_text: "그림",
+  });
+  const post = renderPost(
+    sample({
+      keyPoints: ["첫째 사실 A & B", "둘째 사실"],
+      markdown: "도입\n\n## 하나\n본문\n\n## 둘\n본문",
+    }),
+    { featured: media(1), body: [media(2)] },
+  );
+  expect(
+    post.content.startsWith(
+      '<div class="bm-keypoints"><p class="bm-keypoints__title">핵심 요약</p><ul><li>첫째 사실 A &amp; B</li><li>둘째 사실</li></ul></div>\n<p>도입</p>',
+    ),
+  ).toBe(true);
+  expect(post.content).toContain("</figure>\n<h2>둘</h2>");
+  expect(post.content.indexOf("<figure")).toBeGreaterThan(post.content.indexOf("<h2>하나</h2>"));
+  expect(renderPost(sample({})).content).not.toContain("bm-keypoints");
+});
+
+test("malformed key points are dropped and the valid ones are published", async () => {
+  const f = await fixture();
+  f.state.keyPoints = [
+    "첫째 사실입니다.",
+    "[링크](https://example.com/) 둘째",
+    "가".repeat(81),
+    7,
+    "셋째 사실입니다.",
+  ];
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts[0]?.content).toContain(
+    "<ul><li>첫째 사실입니다.</li><li>셋째 사실입니다.</li></ul></div>",
+  );
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.content.listApproved().map((a) => a.keyPoints)).toEqual([
+    ["첫째 사실입니다.", "셋째 사실입니다."],
+  ]);
+});
+
+test("fewer than two usable key points publish the article without a summary", async () => {
+  const f = await fixture();
+  f.state.keyPoints = ["하나만 쓸 수 있는 줄입니다.", "<b>꺾쇠</b>"];
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => p.content.includes("bm-keypoints"))).toEqual([false]);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.content.listApproved().map((a) => "keyPoints" in a)).toEqual([false]);
+});
+
+test("key points go through the public-content check like the rest of the article", async () => {
+  const f = await fixture();
+  f.state.keyPoints = ["첫째 사실입니다.", "프롬프트에 따라 정리했습니다."];
+  await run({ command: "daily" }, f.env).catch(swallow);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect({ job: store.jobs.get(dailyKey()), posts: f.wp.posts.length }).toMatchObject({
+    job: { error: "internal-metadata-in-output" },
+    posts: 0,
+  });
 });

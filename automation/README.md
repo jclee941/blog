@@ -144,7 +144,7 @@ with the lead headline as their keyword and unknown (`null`) search traffic.
 
 Discovery fetches Trends once, then at most six Google News section feeds.
 At most six fallback clusters add 60 decoding requests, 30 publisher fetches,
-one safety-model call and 18 article-model calls (including expansion and repair).
+one safety-model call and 24 article-model calls (including expansion, source broadening and repair).
 Successful publication may also check five source links and request two images.
 The daily trends run shares a 2700-second cancellation budget across discovery,
 generation and publication, below the Job's 3000-second deadline.
