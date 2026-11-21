@@ -6,8 +6,10 @@ export class WorkerError extends Error {
   constructor(
     readonly code: string,
     readonly transient = false,
+    // Where it failed, for the operator log line; never part of the code.
+    readonly detail?: string,
   ) {
-    super(code);
+    super(detail ? `${code} (${detail})` : code);
     this.name = "WorkerError";
   }
 }
@@ -29,12 +31,14 @@ export async function request(url: string, policy: RequestPolicy, init: RequestI
   }
 }
 export async function requestBytes(url: string, policy: RequestPolicy, init: RequestInit = {}) {
+  let host = "";
   try {
     const signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
     const original = new URL(url);
     let current = original;
     let response: Response;
     for (let hops = 0; ; hops++) {
+      host = current.host;
       response = await ky(current.href, {
         ...init,
         signal,
@@ -82,7 +86,9 @@ export async function requestBytes(url: string, policy: RequestPolicy, init: Req
     ) {
       throw new WorkerError("http-timeout-or-cancelled", true);
     }
-    if (error instanceof TypeError) throw new WorkerError("http-network-or-redirect", true);
+    if (error instanceof TypeError) {
+      throw new WorkerError("http-network-or-redirect", true, `${host}: ${error.message}`);
+    }
     throw error;
   }
 }

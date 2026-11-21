@@ -52,6 +52,9 @@ const EnvSchema = z.object({
   // News pages carry heavy markup around a short article; only the extracted text is stored.
   NEWS_MAX_BYTES: positive.max(5_000_000).default(3_000_000),
   NEWS_MAX_AGE_HOURS: positive.max(8760).default(72),
+  // Operator Secret blog-telegram mounted as files; without its token and chat id no alert is sent.
+  TELEGRAM_DIR: z.string().default("/run/secrets/blog-telegram"),
+  TELEGRAM_API_URL: HttpUrlSchema.default("https://api.telegram.org"),
 });
 export type Settings = z.infer<typeof EnvSchema>;
 export function settings(env: NodeJS.ProcessEnv = process.env): Settings {

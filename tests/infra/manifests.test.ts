@@ -522,6 +522,20 @@ describe("blog runtime", () => {
     expect(configMap("wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain("blog/v1");
   });
 
+  test("daily and digest read the Telegram Secret as files where the worker alerts from", () => {
+    for (const name of ["daily", "digest"]) {
+      const pod = cronPod(name);
+      const c = only(pod.containers, `${name} container`);
+      expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
+      expect(c.volumeMounts.find((m) => m.name === "telegram")).toEqual({
+        name: "telegram",
+        mountPath: "/run/secrets/blog-telegram",
+        readOnly: true,
+      });
+      expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
+    }
+  });
+
   test("backup dumps with the database image and reads wp-content read-only", () => {
     const pod = cronPod("backup");
     const c = only(pod.containers, "backup container");

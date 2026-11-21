@@ -133,8 +133,9 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   economy candidates first).
 - `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
   `/subscribe/` page recommend `/category/digest/feed/`).
-- Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). Job failures are not filed as
-  GitHub issues; read `kubectl -n blog get jobs` and the worker's final JSON line in the pod log.
+- Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
+  `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`, state in
+  `/data/alerts.json`); details: `kubectl -n blog get jobs` and the pod log's `Worker error:` line.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
 - LLM: `LLM_MODEL=gemini-app-4-neon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
