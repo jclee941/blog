@@ -626,6 +626,48 @@ body .grid-container {
   font-size: var(--bm-fs-sm);
   color: var(--bm-ink-3);
 }
+/* Key points at the top of a post and the contents list: warm boxes, static markup, no reflow. */
+.entry-content .bm-keypoints,
+.entry-content .bm-toc {
+  margin: 0 0 var(--bm-s5);
+  padding: var(--bm-s4);
+  border: 1px solid var(--bm-line);
+  border-radius: var(--bm-r);
+  background: var(--bm-surface-2);
+  font-size: var(--bm-fs-sm);
+  line-height: 1.7;
+  color: var(--bm-ink-2);
+}
+.entry-content .bm-keypoints {
+  border-left: 4px solid var(--bm-accent);
+}
+.entry-content .bm-keypoints__title,
+.entry-content .bm-toc__title {
+  margin: 0 0 var(--bm-s2);
+  font-size: var(--bm-fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--bm-accent-ink);
+}
+.entry-content .bm-keypoints ul,
+.entry-content .bm-toc ol {
+  margin: 0;
+  padding-left: 1.25em;
+}
+.entry-content .bm-keypoints li + li,
+.entry-content .bm-toc li + li {
+  margin-top: var(--bm-s1);
+}
+.entry-content .bm-keypoints li::marker,
+.entry-content .bm-toc li::marker {
+  color: var(--bm-accent);
+}
+.entry-content .bm-toc a {
+  color: var(--bm-ink);
+}
+.entry-content h2[id] {
+  scroll-margin-top: var(--bm-s5);
+}
 .entry-content p,
 .entry-content li {
   text-wrap: pretty;
@@ -1015,6 +1057,52 @@ body .grid-container {
 .comment-respond .form-submit .submit:focus-visible {
   background: var(--bm-ink);
   color: var(--bm-on-accent);
+}
+
+/* Topic hubs: tag chips above the related posts. */
+.bm-hubs {
+  margin-top: var(--bm-s6);
+  padding-top: var(--bm-s5);
+  border-top: 1px solid var(--bm-line);
+}
+.bm-hubs h2 {
+  margin: 0 0 var(--bm-s3);
+  font-size: var(--bm-fs-md);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.bm-hubs__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bm-s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bm-hubs__list a {
+  display: inline-flex;
+  gap: var(--bm-s2);
+  align-items: baseline;
+  padding: var(--bm-s2) var(--bm-s4);
+  border: 1px solid var(--bm-line);
+  border-radius: 999px;
+  background: var(--bm-surface-2);
+  font-size: var(--bm-fs-sm);
+  color: var(--bm-ink);
+  text-decoration: none;
+}
+.bm-hubs__list a span {
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink-3);
+}
+.bm-hubs__list a:hover,
+.bm-hubs__list a:focus-visible {
+  border-color: var(--bm-accent);
+  color: var(--bm-accent-ink);
+}
+.bm-hubs + .bm-related {
+  margin-top: var(--bm-s5);
+  border-top: 0;
 }
 
 /* Related posts. */
