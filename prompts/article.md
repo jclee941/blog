@@ -32,7 +32,12 @@ How the post should read:
   describing the topic, 2-6 words, e.g. "bun-cron-vs-kubernetes-cronjob".
   No dates and no "daily". When the template already has a real slug, keep it.
 - "category" is one of developer-tools, server-operation, automation.
-  "tags" are 3-6 short topic words (Korean or product names).
+  "tags" are 3-6 short topic words (Korean or product names). The request's
+  "existingTags" lists tag spellings already in use, most used first. When a tag
+  names the same product, company or topic as an entry in "existingTags", use
+  that exact spelling instead of a new one. Prefer 1-2 broad recurring topic
+  tags plus specific ones. Never add an existing tag that does not fit this
+  story.
 
 Grounding rules (posts are rejected otherwise):
 

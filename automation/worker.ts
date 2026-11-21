@@ -3,7 +3,7 @@ import { ArticleIdSchema, BlogStore, StorageError, digest } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
-import { generateLongEnough } from "./model";
+import { generateLongEnough, recentTags } from "./model";
 import { checkPublicContent, validateArticle } from "./validate";
 import { connect, publishPost } from "./wordpress";
 import { rememberTrend, trendPick } from "./trends";
@@ -140,16 +140,20 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
           }
           const write = async (found: Awaited<ReturnType<typeof collect>>, topic: typeof trend) => {
             const sources = found.map((s) => store.content.saveSource(lease, s));
+            const approved = store.content.listApproved();
             const used = new Set(
-              store.content
-                .listApproved()
-                .filter((a) => a.id !== id)
-                .flatMap((a) => a.sources.map((s) => s.sourceId)),
+              approved.filter((a) => a.id !== id).flatMap((a) => a.sources.map((s) => s.sourceId)),
             );
             const eligible = sources.filter((s) => !used.has(s.id));
             if (!eligible.length) throw new WorkerError("no-new-source-revisions");
             return generateLongEnough(
-              { id, sources: eligible, previous, trend: topic },
+              {
+                id,
+                sources: eligible,
+                previous,
+                trend: topic,
+                existingTags: recentTags(approved, Date.now()),
+              },
               env,
               signal,
             );
