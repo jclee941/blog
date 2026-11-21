@@ -4,6 +4,12 @@
  * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt, the IndexNow key and the Google News sitemap; sets the Korean tagline fallback; search engine metadata (description, canonical, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
  */
 
+// A tag archive with at least this many posts is an indexable topic hub; thinner ones stay noindex.
+// mu-plugins load in file name order, so blog-magazine.php can read it too.
+if (!defined('BLOG_HUB_MIN_POSTS')) {
+	define('BLOG_HUB_MIN_POSTS', 5);
+}
+
 // xmlrpc.php defines XMLRPC_REQUEST before loading WordPress, so the endpoint is refused outright.
 if (defined('XMLRPC_REQUEST') && XMLRPC_REQUEST) {
 	http_response_code(403);
@@ -96,6 +102,16 @@ function blog_plain_text(string $html): string {
 	return html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
+function blog_is_hub(WP_Term $term): bool {
+	return $term->count >= BLOG_HUB_MIN_POSTS;
+}
+
+// The queried tag when it has enough posts to be a topic hub, otherwise null.
+function blog_hub_term(): ?WP_Term {
+	$term = is_tag() ? get_queried_object() : null;
+	return $term instanceof WP_Term && blog_is_hub($term) ? $term : null;
+}
+
 function blog_meta_description(): string {
 	if (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
@@ -109,6 +125,13 @@ function blog_meta_description(): string {
 		$raw = trim($term->description) !== ''
 			? $term->description
 			: sprintf('%s에서 %s 소식을 알기 쉽게 정리한 글을 모았습니다.', get_bloginfo('name'), $term->name);
+	} elseif (is_tag()) {
+		$term = blog_hub_term();
+		if ($term === null) {
+			return '';
+		}
+		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'tag_id' => $term->term_id]);
+		$raw = sprintf('%s 관련 글 %d편, 최근 %s', $term->name, $term->count, $latest ? get_the_date('n월 j일', $latest[0]) : '');
 	} else {
 		$post = is_singular() ? get_queried_object() : null;
 		if (!$post instanceof WP_Post) {
@@ -151,14 +174,16 @@ add_filter('feed_links_extra_show_post_comments_feed', '__return_false');
 
 // Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
 // NewsArticle with its breadcrumb on posts (every post explains a current news topic; Google article
-// rich results), CollectionPage with its breadcrumb and a canonical link on category archives, WebSite
-// with a search action on the front page.
+// rich results), CollectionPage with its breadcrumb and a canonical link on category archives and on
+// tag hubs, WebSite with a search action on the front page.
 add_action('wp_head', function () {
 	$front = is_front_page() || is_home();
 	$queried = get_queried_object();
 	$post = is_singular() && $queried instanceof WP_Post ? $queried : null;
 	$category = !$front && is_category() && $queried instanceof WP_Term ? $queried : null;
-	if (!$front && $post === null && $category === null) {
+	$tag = $front ? null : blog_hub_term();
+	$term = $category ?? $tag;
+	if (!$front && $post === null && $term === null) {
 		return;
 	}
 	$site = (string) get_bloginfo('name');
@@ -168,9 +193,9 @@ add_action('wp_head', function () {
 	if ($post !== null) {
 		$url = (string) get_permalink($post);
 		$title = blog_plain_text(get_the_title($post));
-	} elseif ($category !== null) {
-		$url = blog_category_url($category);
-		$title = sprintf('%s - %s', blog_plain_text($category->name), $site);
+	} elseif ($term !== null) {
+		$url = blog_category_url($term);
+		$title = sprintf('%s - %s', blog_plain_text($term->name), $site);
 	} else {
 		// Page 2 and later of the front page list different posts, so each is its own canonical URL.
 		$paged = max(1, (int) get_query_var('paged'));
@@ -179,9 +204,9 @@ add_action('wp_head', function () {
 	}
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
 	if ($image === '' && $post === null) {
-		// Home and category archives: preview with the latest featured image they list.
+		// Home, category and tag archives: preview with the latest featured image they list.
 		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'meta_key' => '_thumbnail_id', 'fields' => 'ids']
-			+ ($category !== null ? ['cat' => $category->term_id] : []));
+			+ ($category !== null ? ['cat' => $category->term_id] : ($tag !== null ? ['tag_id' => $tag->term_id] : [])));
 		$image = $latest ? (string) get_the_post_thumbnail_url((int) $latest[0], 'full') : '';
 	}
 	$published = $article ? (string) get_post_time('c', true, $post) : '';
@@ -192,7 +217,7 @@ add_action('wp_head', function () {
 	}
 	// Core prints rel=canonical only for singular views, so archives and the posts index get theirs
 	// here; a static front page is singular and already has core's, which must stay the only one.
-	if ($category !== null || ($front && !is_singular())) {
+	if ($term !== null || ($front && !is_singular())) {
 		printf("<link rel=\"canonical\" href=\"%s\">\n", esc_url($url));
 	}
 	// Size and alt text let crawlers and link previews lay out the image without fetching it first.
@@ -249,8 +274,8 @@ add_action('wp_head', function () {
 			] + ($image !== '' ? ['image' => [$image]] : []),
 			blog_breadcrumbs(array_merge([['홈', $home]], $section, [[$title, $url]])),
 		];
-	} elseif ($category !== null) {
-		$name = blog_plain_text($category->name);
+	} elseif ($term !== null) {
+		$name = blog_plain_text($term->name);
 		$graph = [
 			[
 				'@type' => 'CollectionPage',
@@ -261,7 +286,7 @@ add_action('wp_head', function () {
 				'isPartOf' => ['@type' => 'WebSite', 'name' => $site, 'url' => $home],
 				'publisher' => $publisher,
 			],
-			blog_breadcrumbs([['홈', $home], [$name, (string) get_term_link($category)]]),
+			blog_breadcrumbs([['홈', $home], [$name, (string) get_term_link($term)]]),
 		];
 	} else {
 		$graph = [
@@ -286,8 +311,8 @@ add_action('wp_head', function () {
 	);
 }, 1);
 
-// Sitemap: posts, pages and categories. The users sitemap would publish the author slug (the admin
-// login) and tag archives are thin copies of the posts they list.
+// Sitemap: posts, pages, categories and the tag hubs. The users sitemap would publish the author slug
+// (the admin login) and tag archives under BLOG_HUB_MIN_POSTS are thin copies of the posts they list.
 add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 	return $name === 'users' ? false : $provider;
 }, 10, 2);
@@ -295,15 +320,25 @@ add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 // browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
 add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
-add_filter('wp_sitemaps_taxonomies', function ($taxonomies) {
-	unset($taxonomies['post_tag']);
-	return $taxonomies;
-});
-// Googlebot keeps fetching the users and tag sitemaps it saw in an older sitemap index. 410 says
-// they are gone for good, so crawlers drop them sooner than they drop a 404.
+// Only the hubs are listed in the tag sitemap. Core has no minimum-count argument, so the listing and
+// its page count are limited to the ids of the tags that qualify (an include of [0] matches nothing,
+// while an empty include would match every tag).
+add_filter('wp_sitemaps_taxonomies_query_args', function ($args, $taxonomy) {
+	if ($taxonomy !== 'post_tag') {
+		return $args;
+	}
+	$tags = get_terms(['taxonomy' => 'post_tag', 'hide_empty' => true, 'update_term_meta_cache' => false]);
+	$args['include'] = array_values(array_map(
+		static fn(WP_Term $term): int => $term->term_id,
+		array_filter($tags, 'blog_is_hub')
+	)) ?: [0];
+	return $args;
+}, 10, 2);
+// Googlebot keeps fetching the users sitemap it saw in an older sitemap index. 410 says it is gone for
+// good, so crawlers drop it sooner than they drop a 404. The tag sitemap lives on as the hub listing.
 add_action('init', function () {
 	$path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-	if (preg_match('#^/wp-sitemap-(users|taxonomies-post_tag)-\d+\.xml$#', $path)) {
+	if (preg_match('#^/wp-sitemap-users-\d+\.xml$#', $path)) {
 		status_header(410);
 		header('Content-Type: text/plain; charset=utf-8');
 		echo "Gone\n";
@@ -397,9 +432,10 @@ add_action('template_redirect', function () {
 	}
 });
 
-// Thin listings and the digest post stay out of the index; their links are still followed.
+// Thin listings (tags under BLOG_HUB_MIN_POSTS posts) and the digest post stay out of the index;
+// their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if (is_tag() || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
+	if ((is_tag() && blog_hub_term() === null) || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
@@ -408,7 +444,7 @@ add_filter('wp_robots', function ($robots) {
 
 // A post that becomes or stays published (the writer publishes and refreshes through REST) is
 // announced to IndexNow at once instead of waiting for the next crawl, together with the listings it
-// changed: the front page and its category archives. wp_after_insert_post runs after REST has saved
+// changed: the front page, its category archives and its tag hubs. wp_after_insert_post runs after REST has saved
 // the categories (transition_post_status still sees the default category on a new post). A failed
 // ping only delays discovery, so it is logged and the save goes on.
 add_action('wp_after_insert_post', function ($post_id, $post) {
@@ -424,6 +460,11 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 		$urls[] = home_url('/');
 		foreach (get_the_category($post->ID) as $term) {
 			$urls[] = (string) get_term_link($term);
+		}
+		foreach (get_the_tags($post->ID) ?: [] as $term) {
+			if (blog_is_hub($term)) {
+				$urls[] = (string) get_term_link($term);
+			}
 		}
 	}
 	$body = wp_json_encode([
