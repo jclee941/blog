@@ -87,7 +87,10 @@ How the post should read:
   society (사회), tech (IT·과학), life (생활·문화). The template's category
   is only a placeholder. Never use "trends" or the technical-source categories.
   "tags" are 3-6 short topic
-  words in Korean or proper names, including the search keyword. The request's
+  words in Korean or proper names, including the search keyword's subject as a
+  plain tag: drop dates, places added for one event, parentheses and suffixes
+  ("2026 mama - 오사카 (11/20)" becomes "MAMA"), so the same subject gets the
+  same tag next time. The request's
   "existingTags" lists tag spellings already in use, most used first. When a tag
   names the same person, company, team, event or topic as an entry in
   "existingTags", use that exact spelling instead of a new one. Prefer 1-2 broad
