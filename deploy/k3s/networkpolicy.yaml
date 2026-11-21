@@ -128,7 +128,8 @@ spec:
 ---
 # daily worker: public HTTPS (official sources, trends.google.com and the
 # news sites a trend links to; private ranges excluded), the in-cluster model proxy, and the
-# WordPress REST API. Nothing may connect to them.
+# WordPress REST API. Nothing may connect to them. Service ytauto-cpa:8317 forwards to the pod's
+# compat sidecar on 8316 (core itself listens on 8317), and policy sees the translated pod port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -154,6 +155,7 @@ spec:
             matchLabels:
               app.kubernetes.io/component: cpa-core
       ports:
+        - { protocol: TCP, port: 8316 }
         - { protocol: TCP, port: 8317 }
     - to:
         - podSelector:
