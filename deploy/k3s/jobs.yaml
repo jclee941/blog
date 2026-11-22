@@ -169,7 +169,8 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 900
+      # Covers the lease wait below plus the few seconds a digest takes.
+      activeDeadlineSeconds: 2400
       podFailurePolicy:
         rules:
           - action: FailJob
@@ -242,6 +243,10 @@ spec:
                 - configMapRef:
                     name: blog-env
               env:
+                # The 21:10 daily may hold the writer lease until its 3000 s deadline (22:00); the
+                # 2026-11-22 run still held it at 21:30:36. Wait it out instead of failing.
+                - name: LEASE_WAIT_MS
+                  value: "1800000"
                 # Written by the wp-setup PostSync Job; publishing through the REST API needs both.
                 - name: WP_USER
                   valueFrom:

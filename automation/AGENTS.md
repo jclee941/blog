@@ -60,6 +60,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   WordPress requests never follow redirects.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
 - Lease heartbeat every 60 s; heartbeat failure aborts via the shared `AbortController`.
+- A busy lease fails at once as `storage-busy` unless `LEASE_WAIT_MS` (default 0) allows a wait;
+  the `digest` CronJob sets 30 min so it outlasts a long 21:10 daily.
 
 ## CONVENTIONS
 

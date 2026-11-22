@@ -197,6 +197,17 @@ test("CLI can retry a busy lease and publish in the same hourly job", async () =
   expect(f.wp.posts).toHaveLength(1);
 });
 
+test("a run with a lease wait publishes once the other worker releases the lease", async () => {
+  const f = await fixture();
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const lease = store.acquire("another-worker");
+  // The first acquire attempt runs synchronously inside run(), before this release.
+  const result = run({ command: "daily" }, { ...f.env, LEASE_WAIT_MS: 10_000 });
+  store.release(lease);
+  await result;
+  expect(f.wp.posts).toHaveLength(1);
+});
+
 test("CLI logs a redacted error name and message before the final JSON line", async () => {
   const f = await fixture();
   const secret = "fixture-secret-in-path";
