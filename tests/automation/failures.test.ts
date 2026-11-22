@@ -241,8 +241,19 @@ test("CLI names the unreachable host when a connection fails", async () => {
     LLM_NETWORK_RETRY_MS: "20",
     TELEGRAM_DIR: `${f.env.BLOG_DATA_DIR}/no-telegram`,
   });
-  const [diagnostic, outcome] = (await new Response(child.stderr).text()).trim().split("\n");
+  const lines = (await new Response(child.stderr).text()).trim().split("\n");
+  const timings = lines.filter((line) => line.startsWith('{"status":"timing"'));
+  const [diagnostic, outcome] = lines.slice(timings.length);
   expect(await child.exited).toBe(1);
+  // Each of the three model attempts reports its own duration and failure code.
+  expect(timings.map((line) => JSON.parse(line))).toEqual(
+    Array.from({ length: 3 }, () => ({
+      status: "timing",
+      call: "article.md",
+      outcome: "http-network-or-redirect",
+      ms: expect.any(Number),
+    })),
+  );
   expect(diagnostic).toStartWith(`Worker error: WorkerError: http-network-or-redirect (${host}: `);
   expect(outcome).toBe('{"status":"failed","code":"http-network-or-redirect"}');
 });

@@ -59,6 +59,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - News pages and citation checks follow <=3 same-registrable-domain redirects; model and
   WordPress requests never follow redirects.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
+- Every model and image request prints `{"status":"timing","call","outcome","ms"}` to stderr
+  (`timed()` in `http.ts`): the pod log shows where a slow run spent its time.
 - Lease heartbeat every 60 s; heartbeat failure aborts via the shared `AbortController`.
 - A busy lease fails at once as `storage-busy` unless `LEASE_WAIT_MS` (default 0) allows a wait;
   the `digest` CronJob sets 30 min so it outlasts a long 21:10 daily.

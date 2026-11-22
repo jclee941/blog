@@ -2,7 +2,7 @@ import { z } from "zod";
 import { digest, HttpUrlSchema } from "../src/core";
 import type { Article } from "../src/core";
 import type { Settings } from "./config";
-import { request, requestBytes, WorkerError } from "./http";
+import { request, requestBytes, timed, WorkerError } from "./http";
 import type { WordPressCall } from "./wordpress";
 
 const MediaSchema = z.object({
@@ -104,22 +104,24 @@ async function generateImage(article: Article, role: Role, context: ImageContext
   const instructions = await Bun.file(
     new URL("../prompts/article-image.md", import.meta.url),
   ).text();
-  const response = await request(
-    `${env.LLM_BASE_URL.replace(/\/$/, "")}/images/generations`,
-    { timeout: env.LLM_TIMEOUT_MS, maxBytes: 32_000_000, signal },
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.LLM_API_KEY}`,
-        "Content-Type": "application/json",
+  const response = await timed(`image-${role}`, () =>
+    request(
+      `${env.LLM_BASE_URL.replace(/\/$/, "")}/images/generations`,
+      { timeout: env.LLM_TIMEOUT_MS, maxBytes: 32_000_000, signal },
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.LLM_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "gpt-image-2.6",
+          n: 1,
+          size: "1536x1024",
+          prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,
+        }),
       },
-      body: JSON.stringify({
-        model: "gpt-image-2.6",
-        n: 1,
-        size: "1536x1024",
-        prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,
-      }),
-    },
+    ),
   );
   const [generated] = GeneratedSchema.parse(JSON.parse(response)).data;
   if (!generated) throw new WorkerError("image-empty-response");
