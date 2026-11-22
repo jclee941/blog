@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ArticleIdSchema, BlogStore, StorageError, digest } from "../src/core";
+import type { Lease } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
 import { collect } from "./collect";
@@ -23,6 +24,7 @@ export class PermanentJobFailure extends WorkerError {
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
 const PERIOD_LENGTH = { day: 10, hour: 13 } as const;
+const LEASE_POLL_MS = 1000;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
   "invalid-external-data",
@@ -58,7 +60,7 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       : input.command === "digest"
         ? `digest:${day}`
         : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
-  const lease = store.acquire(key);
+  const lease = await acquireWhenFree(store, key, env.LEASE_WAIT_MS);
   const cancellation = new AbortController();
   // Leave five minutes for the Job to shut down before its 3000-second deadline.
   const signal =
@@ -227,6 +229,18 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     clearInterval(timer);
     cancellation.abort();
     store.release(lease);
+  }
+}
+async function acquireWhenFree(store: BlogStore, owner: string, waitMs: number): Promise<Lease> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return store.acquire(owner);
+    } catch (error) {
+      const left = deadline - Date.now();
+      if (!(error instanceof StorageError && error.code === "busy") || left <= 0) throw error;
+      await Bun.sleep(Math.min(LEASE_POLL_MS, left));
+    }
   }
 }
 // An operator key asks for a deliberate new run, so it gets its own article instead of

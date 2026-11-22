@@ -501,6 +501,18 @@ describe("blog runtime", () => {
       ],
     });
     expect(only(cronPod("digest").initContainers, "wait").name).toBe("wait-network");
+    // The digest outwaits a 21:10 daily that runs to its deadline, within its own deadline.
+    const leaseWait = Number(
+      only(
+        only(cronPod("digest").containers, "digest").env.filter((e) => e.name === "LEASE_WAIT_MS"),
+        "LEASE_WAIT_MS",
+      ).value,
+    );
+    const dailyDeadline = named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"];
+    expect(leaseWait / 1000).toBeGreaterThanOrEqual(Number(dailyDeadline) - 20 * 60);
+    expect(
+      Number(named(cronJobs, "digest").spec.jobTemplate.spec["activeDeadlineSeconds"]),
+    ).toBeGreaterThan(leaseWait / 1000);
     for (const j of cronJobs) {
       expect(j.spec.concurrencyPolicy).toBe("Forbid");
       expect(j.spec.timeZone).toBe("Asia/Seoul");

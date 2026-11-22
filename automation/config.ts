@@ -21,6 +21,8 @@ const EnvSchema = z.object({
   SOURCE_MAX_AGE_HOURS: positive.max(8760).default(168),
   MAX_NEW_ARTICLES: z.coerce.number().int().min(0).max(1).default(1),
   PUBLISH_PERIOD: z.enum(["day", "hour"]).default("day"),
+  // How long a run waits for another worker's writer lease before failing as storage-busy.
+  LEASE_WAIT_MS: z.coerce.number().int().min(0).max(3_600_000).default(0),
   // Minimum visible body characters per article (see length.ts for what is counted).
   MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
   LLM_BASE_URL: HttpUrlSchema.default("http://ytauto-cpa.youtube.svc.cluster.local:8317/v1"),
