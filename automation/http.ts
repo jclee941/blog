@@ -13,6 +13,21 @@ export class WorkerError extends Error {
     this.name = "WorkerError";
   }
 }
+/** One stderr line per model or image request, so a slow run shows where its time went. */
+export async function timed<T>(call: string, work: () => Promise<T>): Promise<T> {
+  const start = performance.now();
+  let outcome = "ok";
+  try {
+    return await work();
+  } catch (error) {
+    outcome =
+      error instanceof WorkerError ? error.code : error instanceof Error ? error.name : "error";
+    throw error;
+  } finally {
+    const ms = Math.round(performance.now() - start);
+    console.error(JSON.stringify({ status: "timing", call, outcome, ms }));
+  }
+}
 type RequestPolicy = {
   readonly timeout: number;
   readonly maxBytes: number;

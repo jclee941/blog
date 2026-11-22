@@ -7,7 +7,7 @@ import {
 } from "../src/core";
 import type { Article, Source } from "../src/core";
 import type { Settings } from "./config";
-import { request, WorkerError } from "./http";
+import { request, timed, WorkerError } from "./http";
 import { bodyLength } from "./length";
 import { checkPublicContent, citationLinks, unlinkedSections } from "./validate";
 
@@ -120,37 +120,42 @@ function pause(ms: number, signal: AbortSignal): Promise<boolean> {
 async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
-  const response = await request(
-    `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`,
-    { timeout: env.LLM_TIMEOUT_MS, maxBytes: 500000, signal },
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.LLM_API_KEY}`,
-        "Content-Type": "application/json",
+  const response = await timed(input.prompt, () =>
+    request(
+      `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+      { timeout: env.LLM_TIMEOUT_MS, maxBytes: 500000, signal },
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.LLM_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: env.LLM_MODEL,
+          max_tokens: input.maxTokens,
+          temperature: 0.2,
+          // Strict output is slower on some models (gemini-app-4-carbon on 2026-11-18), so plain JSON
+          // mode stays available; the reply is validated either way.
+          response_format: env.LLM_STRICT_JSON
+            ? {
+                type: "json_schema",
+                json_schema: {
+                  name: input.schema.name,
+                  strict: true,
+                  schema: z.toJSONSchema(input.schema.type, {
+                    io: "input",
+                    unrepresentable: "any",
+                  }),
+                },
+              }
+            : { type: "json_object" },
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: JSON.stringify(input.user) },
+          ],
+        }),
       },
-      body: JSON.stringify({
-        model: env.LLM_MODEL,
-        max_tokens: input.maxTokens,
-        temperature: 0.2,
-        // Strict output is slower on some models (gemini-app-4-carbon on 2026-11-18), so plain JSON
-        // mode stays available; the reply is validated either way.
-        response_format: env.LLM_STRICT_JSON
-          ? {
-              type: "json_schema",
-              json_schema: {
-                name: input.schema.name,
-                strict: true,
-                schema: z.toJSONSchema(input.schema.type, { io: "input", unrepresentable: "any" }),
-              },
-            }
-          : { type: "json_object" },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: JSON.stringify(input.user) },
-        ],
-      }),
-    },
+    ),
   );
   const completion = CompletionSchema.parse(JSON.parse(response)).choices[0];
   if (!completion) throw new WorkerError("model-empty-response");
