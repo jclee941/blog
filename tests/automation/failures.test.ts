@@ -249,7 +249,7 @@ test("CLI names the unreachable host when a connection fails", async () => {
   expect(timings.map((line) => JSON.parse(line))).toEqual(
     Array.from({ length: 3 }, () => ({
       status: "timing",
-      call: "article.md",
+      call: "article.md:draft",
       outcome: "http-network-or-redirect",
       ms: expect.any(Number),
     })),

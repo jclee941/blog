@@ -67,6 +67,8 @@ type Generation = {
 };
 type Chat = {
   readonly prompt: "article.md" | "trend-article.md" | "trend-safety.md";
+  /** Which article pass this is, so the timing line tells a draft from its follow-ups. */
+  readonly pass?: "draft" | "expand" | "broaden" | "repair";
   readonly user: unknown;
   readonly maxTokens: number;
   /** Sent as a strict JSON schema; the reply is still parsed and repaired as untrusted data. */
@@ -120,7 +122,7 @@ function pause(ms: number, signal: AbortSignal): Promise<boolean> {
 async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
-  const response = await timed(input.prompt, () =>
+  const response = await timed(input.pass ? `${input.prompt}:${input.pass}` : input.prompt, () =>
     request(
       `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`,
       { timeout: env.LLM_TIMEOUT_MS, maxBytes: 500000, signal },
@@ -360,6 +362,14 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const content = await chat(
     {
       prompt: input.trend ? "trend-article.md" : "article.md",
+      pass:
+        input.expand !== undefined
+          ? "expand"
+          : input.broaden !== undefined
+            ? "broaden"
+            : input.repair
+              ? "repair"
+              : "draft",
       user,
       maxTokens: 12000,
       schema: { name: "article", type: OutputSchema },
