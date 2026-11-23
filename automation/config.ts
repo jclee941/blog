@@ -26,7 +26,7 @@ const EnvSchema = z.object({
   // Minimum visible body characters per article (see length.ts for what is counted).
   MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
   LLM_BASE_URL: HttpUrlSchema.default("http://192.168.50.220:8317/v1"),
-  LLM_MODEL: z.string().min(1).max(120).default("gemini-neon"),
+  LLM_MODEL: z.string().min(1).max(120).default("gemini-hydrogen"),
   // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); unset: none.
   LLM_FALLBACK_MODEL: z.string().min(1).max(120).optional(),
   LLM_API_KEY: optionalSecret,
