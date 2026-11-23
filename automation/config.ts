@@ -26,7 +26,7 @@ const EnvSchema = z.object({
   // Minimum visible body characters per article (see length.ts for what is counted).
   MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
   LLM_BASE_URL: HttpUrlSchema.default("http://192.168.50.220:8317/v1"),
-  LLM_MODEL: z.string().min(1).max(120).default("w2c-gemini-app-4-neon"),
+  LLM_MODEL: z.string().min(1).max(120).default("gemini-neon"),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
   // Wait before a model request is sent again after a dropped connection.
