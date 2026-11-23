@@ -1,4 +1,4 @@
-import { expect, onTestFinished, setSystemTime, test } from "bun:test";
+import { expect, onTestFinished, setSystemTime, spyOn, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { retellsStory } from "../../automation/trends";
 import { run } from "../../automation/worker";
@@ -96,12 +96,24 @@ test("a trend whose article stays short after expansion is rejected and the next
   const f = await trendsFixture();
   f.state.shortTrends = ["가을 단풍 명소"];
   f.state.expandedRepeats = 20;
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
   await run({ command: "daily" }, { ...f.env, MIN_ARTICLE_CHARS: 300 });
   expect({
     references: f.wp.posts.map((p) => references(p.content)),
     generations: f.state.generationCount,
     expansions: f.state.expansions,
   }).toEqual({ references: [[f.url("b1"), f.url("b2")]], generations: 4, expansions: 2 });
+  // The rejection stays visible in the pod log although the next trend published.
+  expect(
+    warning.mock.calls
+      .map(([line]) => JSON.parse(String(line)))
+      .filter((w) => w.code === "candidate-rejected")
+      .map((w) => [w.keyword, w.cause]),
+  ).toEqual([
+    ["신형 스마트폰", "source-without-article-text"],
+    ["가을 단풍 명소", "article-too-short"],
+  ]);
 });
 
 test("missing intro and section links are repaired before the trend post publishes", async () => {

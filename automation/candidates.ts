@@ -76,6 +76,16 @@ export async function selectArticle(
       )
         throw error;
       rejected.push({ keyword: candidate.keyword, code: error.code });
+      // A later candidate may still publish, which leaves no other trace of this rejection.
+      console.warn(
+        JSON.stringify({
+          status: "warning",
+          code: "candidate-rejected",
+          articleId: id,
+          keyword: candidate.keyword,
+          cause: error.code,
+        }),
+      );
       // A retry under the same key must be allowed to try transient candidates again.
       if (error.transient) transientCount++;
       else rejectTrend(context, candidate.keyword, id);
