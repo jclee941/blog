@@ -38,8 +38,11 @@ export async function fixture() {
     // Category the safety classifier suggests per keyword; omitted keywords get none.
     modelCategories: {} as Record<string, string>,
     classifyCount: 0,
-    // response_format.type of every model call, in order.
+    // response_format.type and model of every model call, in order.
     responseFormats: [] as string[],
+    models: [] as string[],
+    // Model ids the gateway no longer serves: 400 model_not_found, like a renamed gateway id.
+    unknownModels: [] as string[],
     // Body length: filler repeats in the first answer and in an answer to an expansion request.
     repeats: 1,
     expandedRepeats: null as number | null,
@@ -117,6 +120,7 @@ export async function fixture() {
         // or plain JSON mode when LLM_STRICT_JSON is off.
         const input = z
           .object({
+            model: z.string(),
             messages: z.array(z.object({ content: z.string() })),
             response_format: z.discriminatedUnion("type", [
               z.object({
@@ -135,6 +139,10 @@ export async function fixture() {
         if (!content) return new Response(null, { status: 400 });
         const topics = TopicsSchema.safeParse(JSON.parse(content));
         state.responseFormats.push(input.response_format.type);
+        state.models.push(input.model);
+        if (state.unknownModels.includes(input.model)) {
+          return Response.json({ error: { code: "model_not_found" } }, { status: 400 });
+        }
         if (
           input.response_format.type === "json_schema" &&
           input.response_format.json_schema.name !== (topics.success ? "decisions" : "article")

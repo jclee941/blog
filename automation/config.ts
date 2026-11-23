@@ -27,6 +27,8 @@ const EnvSchema = z.object({
   MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
   LLM_BASE_URL: HttpUrlSchema.default("http://192.168.50.220:8317/v1"),
   LLM_MODEL: z.string().min(1).max(120).default("gemini-neon"),
+  // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); unset: none.
+  LLM_FALLBACK_MODEL: z.string().min(1).max(120).optional(),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
   // Wait before a model request is sent again after a dropped connection.
