@@ -300,6 +300,29 @@ test("a model connection dropped by a restarting proxy is retried after a pause 
   expect(f.wp.posts).toHaveLength(1);
 });
 
+test("a model id the gateway no longer serves falls back to LLM_FALLBACK_MODEL and publishes", async () => {
+  const f = await fixture();
+  f.state.unknownModels = [f.env.LLM_MODEL];
+  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: "fixture-fallback" });
+  expect(f.wp.posts).toHaveLength(1);
+  // The primary is asked first on every call; its 400 is not retried before the fallback.
+  expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-fallback"]);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.content.listApproved().map((a) => a.generation.model)).toEqual(["fixture-fallback"]);
+});
+
+test("a failing fallback model reports its own failure", async () => {
+  const f = await fixture();
+  f.state.unknownModels = [f.env.LLM_MODEL, "fixture-fallback"];
+  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: "fixture-fallback" }).catch(
+    swallow,
+  );
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())?.error).toBe("http-400");
+  expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-fallback"]);
+  expect(f.wp.posts).toEqual([]);
+});
+
 test("a model 400 fails at once without a retry", async () => {
   const f = await fixture();
   f.state.generationStatus[""] = 400;

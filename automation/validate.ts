@@ -42,6 +42,7 @@ export function checkPublicContent(article: Article, env: Settings): void {
     article.generation.model,
     article.generation.promptVersion,
     env.LLM_MODEL,
+    ...(env.LLM_FALLBACK_MODEL ? [env.LLM_FALLBACK_MODEL] : []),
     ...article.sources.flatMap((source) => [source.sourceId, source.contentHash]),
   ];
   if (INTERNAL_TERMS.test(prose) || identities.some((value) => prose.includes(value))) {

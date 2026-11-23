@@ -38,8 +38,11 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   `digest`. Not an `Article`: no sources, no `MAX_NEW_ARTICLES` count. <3 posts -> `skipped` /
   `too-few-articles`. Posts deleted in WordPress (404) are left out.
 - `chooseTopics` tries `TOPIC_PRIORITY` candidates first per provider; `classify` suggests a category.
-- `chat()` resends a timed-out request (3 attempts, inside the run signal). `LLM_STRICT_JSON=true`
-  sends strict `json_schema`; `false` -> `json_object` for models that stall. Replies Zod-checked.
+- `chat()` resends a timed-out request (3 attempts, inside the run signal). When `LLM_MODEL`'s
+  attempts end in an `http-*` error, the request goes once more to `LLM_FALLBACK_MODEL` (timing line
+  `<call>@<model>`); the article records the model that answered in `generation.model`.
+  `LLM_STRICT_JSON=true` sends strict `json_schema`; `false` -> `json_object` for models that
+  stall. Replies Zod-checked.
 - One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
 - A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
 - Sources already cited by another approved article are ineligible (`no-new-source-revisions`).

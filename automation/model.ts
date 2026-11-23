@@ -88,10 +88,32 @@ const PROMPT_VERSIONS = { article: "article-v4", trend: "trend-article-v9" } as 
 // The run's own signal still bounds the total.
 const MODEL_ATTEMPTS = 3;
 
-async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
+type Reply = { readonly content: string; readonly model: string };
+
+/**
+ * Asks LLM_MODEL; when its requests fail at the HTTP level (an id the gateway no longer serves, an
+ * outage, every attempt timed out), the same request goes to LLM_FALLBACK_MODEL once more.
+ */
+async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<Reply> {
+  try {
+    return await chatWith(env.LLM_MODEL, input, env, signal);
+  } catch (error) {
+    const fallback = env.LLM_FALLBACK_MODEL;
+    const httpFailure = error instanceof WorkerError && error.code.startsWith("http-");
+    if (!fallback || !httpFailure || signal.aborted) throw error;
+    return chatWith(fallback, input, env, signal);
+  }
+}
+
+async function chatWith(
+  model: string,
+  input: Chat,
+  env: Settings,
+  signal: AbortSignal,
+): Promise<Reply> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await chatOnce(input, env, signal);
+      return { content: await chatOnce(model, input, env, signal), model };
     } catch (error) {
       const code = error instanceof WorkerError ? error.code : null;
       const retryable = code === "http-timeout-or-cancelled" || code === "http-network-or-redirect";
@@ -119,10 +141,17 @@ function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promise<string> {
+async function chatOnce(
+  model: string,
+  input: Chat,
+  env: Settings,
+  signal: AbortSignal,
+): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
-  const response = await timed(input.pass ? `${input.prompt}:${input.pass}` : input.prompt, () =>
+  const call = input.pass ? `${input.prompt}:${input.pass}` : input.prompt;
+  // A fallback request names its model so the pod log shows the primary was skipped.
+  const response = await timed(model === env.LLM_MODEL ? call : `${call}@${model}`, () =>
     request(
       `${env.LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`,
       { timeout: env.LLM_TIMEOUT_MS, maxBytes: 500000, signal },
@@ -133,7 +162,7 @@ async function chatOnce(input: Chat, env: Settings, signal: AbortSignal): Promis
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: env.LLM_MODEL,
+          model,
           max_tokens: input.maxTokens,
           temperature: 0.2,
           // Strict output is slower on some models (gemini-app-4-carbon on 2026-11-18), so plain JSON
@@ -173,7 +202,7 @@ export async function classify(
   env: Settings,
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, string | null>> {
-  const content = await chat(
+  const { content } = await chat(
     {
       prompt: "trend-safety.md",
       user: { topics },
@@ -359,7 +388,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
         "Add exactly one inline Markdown link from repairFrom.sources to each listed unlinked section, attached to a claim that source supports. Change nothing else. Use only supported text, invent nothing, and add no new URLs. Return the same outline/article JSON format.",
     }),
   };
-  const content = await chat(
+  const { content, model } = await chat(
     {
       prompt: input.trend ? "trend-article.md" : "article.md",
       pass:
@@ -438,6 +467,6 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   return ArticleSchema.parse({
     ...output.article,
     updatedAt: timestamp,
-    generation: template.generation,
+    generation: { ...template.generation, model },
   });
 }
