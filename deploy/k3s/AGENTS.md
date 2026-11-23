@@ -36,7 +36,7 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   CronJobs wait in a bounded `wait-network` init container; `backup` waits inside `backup.sh`.
 - Secrets appear only as `secretKeyRef` or `/run/secrets/...` files; `*_FILE` env vars for WP.
 - The per-post AI disclosure in `wordpress/blog-magazine.php` names the model as literal text
-  (`GEMINI-HYDROGEN`); a `LLM_MODEL` switch in `kustomization.yaml` must update it too.
+  (`GEMINI-4-NEON`); a `LLM_MODEL` switch in `kustomization.yaml` must update it too.
 
 ## ANTI-PATTERNS
 

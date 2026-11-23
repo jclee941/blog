@@ -459,7 +459,7 @@ add_action('generate_after_entry_content', function () {
 	}
 	$about = get_page_by_path('about');
 	printf(
-		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-HYDROGEN. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
+		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
 		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : '',
 		esc_url(home_url('/contact/'))
 	);
