@@ -29,12 +29,17 @@ $GLOBALS['wp_filter'] = ['plugins_loaded' => [0 => [[
 ]]]];
 require '/var/www/html/wp-load.php';
 
+// GA4 processes hits hours late, so the report leads with yesterday's settled day (compared with the
+// day before) and adds today's figure so far as a preview.
 $zone = new DateTimeZone('Asia/Seoul');
-$today = (new DateTimeImmutable('now', $zone))->format('Y-m-d');
-$yesterday = (new DateTimeImmutable('yesterday', $zone))->format('Y-m-d');
-$stats = blog_visitor_stats($today, $today);
-$before = blog_visitor_stats($yesterday, $yesterday);
-foreach ([$stats, $before] as $result) {
+$now = new DateTimeImmutable('now', $zone);
+$today = $now->format('Y-m-d');
+$yesterday = $now->modify('-1 day')->format('Y-m-d');
+$dayBefore = $now->modify('-2 days')->format('Y-m-d');
+$stats = blog_visitor_stats($yesterday, $yesterday);
+$before = blog_visitor_stats($dayBefore, $dayBefore);
+$sofar = blog_visitor_stats($today, $today);
+foreach ([$stats, $before, $sofar] as $result) {
 	if (is_wp_error($result)) {
 		fwrite(STDERR, 'visitors: GA4 report failed (' . ($result->get_error_data()['upstream'] ?? '-') . ")\n");
 		exit(3);
@@ -46,15 +51,15 @@ $pages = array_map(static fn (array $p): string => '- ' . $p['title'] . ' (' . $
 ['users' => $users, 'sessions' => $sessions, 'views' => $views] = $stats['totals'];
 $usersBefore = $before['totals']['users'];
 $lines = [
-	"오늘의 온도 방문자 ($today, KST " . (new DateTimeImmutable('now', $zone))->format('H:i') . ')',
-	"방문자 {$users}명 (어제 {$usersBefore}명) · 세션 {$sessions} · 페이지뷰 {$views}",
+	"오늘의 온도 방문자 (어제 $yesterday 확정)",
+	"방문자 {$users}명 (그제 {$usersBefore}명) · 세션 {$sessions} · 페이지뷰 {$views}",
 	'유입: ' . ($channels ? implode(', ', $channels) : '없음'),
 ];
 if ($pages) {
 	$lines[] = '많이 본 글:';
 	array_push($lines, ...$pages);
 }
-$lines[] = 'GA4 집계는 몇 시간 늦을 수 있습니다.';
+$lines[] = "오늘($today) KST " . $now->format('H:i') . "까지 방문자 {$sofar['totals']['users']}명 (GA4 집계가 늦어 늘어날 수 있습니다)";
 
 $response = wp_remote_post("https://api.telegram.org/bot$token/sendMessage", [
 	'timeout' => 20,
