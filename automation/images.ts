@@ -43,41 +43,48 @@ type ImageContext = {
   readonly call: WordPressCall;
 };
 
-/** Stable attachment slugs recover uploads even when WordPress lost the create response. */
+/**
+ * Stable attachment slugs recover uploads even when WordPress lost the create response.
+ * Without a featured image the post gets none; a failed body figure keeps the figures before it,
+ * since figure i is placed by its index (render.ts) and a refresh recovers the rest by slug.
+ */
 export async function articleImages(
   article: Article,
   context: ImageContext,
 ): Promise<ArticleImages | undefined> {
+  const images: Media[] = [];
+  const roles: Role[] = ["featured", ...BODY_ROLES.slice(0, bodyImageCount(article.markdown))];
+  for (const role of roles) {
+    const media = await articleImage(article, role, context);
+    if (!media) break;
+    images.push(media);
+  }
+  const [featured, ...body] = images;
+  return featured && { featured, body };
+}
+
+async function articleImage(
+  article: Article,
+  role: Role,
+  context: ImageContext,
+): Promise<Media | undefined> {
   let stage = "lookup";
   try {
-    const images: Media[] = [];
-    const roles: Role[] = ["featured", ...BODY_ROLES.slice(0, bodyImageCount(article.markdown))];
-    for (const role of roles) {
-      stage = "lookup";
-      const slug = `illustration-${digest(article.id).slice(0, 24)}-${role}`;
-      const [existing] = z
-        .array(MediaSchema)
-        .parse(await context.call(`/media?context=edit&slug=${slug}`));
-      if (existing) {
-        images.push(existing);
-        continue;
-      }
-      stage = "generation";
-      const blob = await generateImage(article, role, context);
-      stage = "upload";
-      const form = new FormData();
-      form.set("file", blob, `${slug}.webp`);
-      form.set("slug", slug);
-      form.set("title", `${article.title} 삽화`);
-      form.set("alt_text", `${article.title} 주제를 추상적으로 표현한 일러스트`);
-      form.set("caption", "AI로 생성한 이미지");
-      images.push(MediaSchema.parse(await context.call("/media", form)));
-    }
-    const [featured, ...body] = images;
-    if (!featured || body.length !== roles.length - 1) {
-      throw new WorkerError("article-image-incomplete");
-    }
-    return { featured, body };
+    const slug = `illustration-${digest(article.id).slice(0, 24)}-${role}`;
+    const [existing] = z
+      .array(MediaSchema)
+      .parse(await context.call(`/media?context=edit&slug=${slug}`));
+    if (existing) return existing;
+    stage = "generation";
+    const blob = await generateImage(article, role, context);
+    stage = "upload";
+    const form = new FormData();
+    form.set("file", blob, `${slug}.webp`);
+    form.set("slug", slug);
+    form.set("title", `${article.title} 삽화`);
+    form.set("alt_text", `${article.title} 주제를 추상적으로 표현한 일러스트`);
+    form.set("caption", "AI로 생성한 이미지");
+    return MediaSchema.parse(await context.call("/media", form));
   } catch (error) {
     // Image publication is an optional external boundary. Article publication still succeeds.
     if (context.signal.aborted) throw error;
@@ -86,6 +93,7 @@ export async function articleImages(
         status: "warning",
         code: `article-image-${stage}-failed`,
         articleId: article.id,
+        role,
         cause:
           error instanceof WorkerError
             ? error.code

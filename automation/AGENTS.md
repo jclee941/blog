@@ -59,6 +59,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   codes, model 401/403/404/405/415 during generation, non-WorkerErrors and aborts propagate.
 - Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
   `all-candidates-transient`; else `skipped` / `no-eligible-trend` with a `rejected` list.
+  Every rejection also logs a `candidate-rejected` warning, even when a later candidate publishes.
+- Images stop at the first failed role: no featured image -> none; a failed body figure keeps the
+  earlier ones (warning carries `role`).
 - News pages and citation checks follow <=3 same-registrable-domain redirects; model and
   WordPress requests never follow redirects.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.

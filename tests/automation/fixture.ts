@@ -19,6 +19,8 @@ export async function fixture() {
     existingTags: [] as string[],
     imageCount: 0,
     image: "valid",
+    // Image requests after this many answer 429.
+    imagesBeforeFailure: Number.POSITIVE_INFINITY,
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     trendCategory: "life",
@@ -106,7 +108,8 @@ export async function fixture() {
           })
           .parse(await req.json());
         state.imageCount += input.n;
-        if (state.image === "rate") return new Response("limited", { status: 429 });
+        if (state.image === "rate" || state.imageCount > state.imagesBeforeFailure)
+          return new Response("limited", { status: 429 });
         return Response.json({
           data: [
             {

@@ -67,6 +67,7 @@ test.each(["generation", "upload"] as const)(
           status: "warning",
           code: `article-image-${stage}-failed`,
           articleId: dailyId(),
+          role: "featured",
           cause: stage === "generation" ? "http-429" : "http-500",
         },
       ]);
@@ -75,6 +76,41 @@ test.each(["generation", "upload"] as const)(
     }
   },
 );
+
+test("a failed later body figure keeps the featured image and the figures before it", async () => {
+  const f = await fixture();
+  const src = `[출처](${f.server.url}source)`;
+  f.state.markdown = ["하나", "둘", "셋", "넷"]
+    .map((t) => `## ${t}\n${t} 설명 ${src}`)
+    .join("\n\n");
+  f.state.imagesBeforeFailure = 2;
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await run({ command: "daily" }, f.env);
+    const [featured, body] = f.wp.media;
+    const post = f.wp.posts[0];
+    expect(f.wp.media).toHaveLength(2);
+    expect(post?.featured_media).toBe(featured?.id);
+    expect(post?.content).toContain(
+      `<figure class="wp-block-image"><img src="${body?.source_url}"`,
+    );
+    expect(post?.content.indexOf("<h2>둘</h2>")).toBeGreaterThan(
+      post?.content.indexOf("<figure ") ?? Infinity,
+    );
+    expect(post?.content.match(/<figure /g)?.length).toBe(1);
+    expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      {
+        status: "warning",
+        code: "article-image-generation-failed",
+        articleId: dailyId(),
+        role: "body-2",
+        cause: "http-429",
+      },
+    ]);
+  } finally {
+    warning.mockRestore();
+  }
+});
 
 test("replay, refresh and retry of a lost post response reuse uploaded attachments", async () => {
   const f = await fixture();

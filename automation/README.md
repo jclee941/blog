@@ -84,7 +84,9 @@ from the second on (at the end when the body has a single section); each visibly
 
 Image failures do not block text publication. A sanitized JSON warning reports
 `article-image-lookup-failed`, `article-image-generation-failed` or
-`article-image-upload-failed`, with the article id and underlying failure code.
+`article-image-upload-failed`, with the article id, the image role and underlying failure code.
+A failed featured image leaves the post without images; a failed body figure keeps the featured
+image and the figures before it.
 Stable per-article attachment slugs reuse media on refresh and recover a lost
 upload response. A succeeded job replay performs no new image calls or uploads.
 If one image fails, the post publishes without the new image pair; any successful
@@ -170,7 +172,8 @@ exhaustion succeeds without a post.
 Its recorded result includes `{"status":"skipped","code":"no-eligible-trend","rejected":[]}`; the CLI
 exits zero and includes that result in its normal `status: succeeded` output.
 The `rejected` list includes unusable articles from both Trends and Google News,
-with each candidate's keyword and rejection code.
+with each candidate's keyword and rejection code. Each rejection also prints a
+`candidate-rejected` warning (keyword, cause), so it stays visible when a later candidate publishes.
 The same period replays this no-op, and the next period checks the feed again.
 An operator key can deliberately retry sooner. Shared feed/safety-classifier
 failures still propagate. Cancellation, lease/storage errors, non-WorkerError
