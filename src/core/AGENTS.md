@@ -33,6 +33,7 @@ Leased, crash-safe local storage for sources, drafts, approved articles and job 
   Permanent failure needs a new operator key, never a status rewrite.
 - `JobKindSchema` keeps `reports`, `backup`, `recover` although unused: old rows must still parse.
 - `saveIntegration` / `saveReport` are retained but unwritten (Site Kit took over); keep, don't extend.
+- `Article.keyPoints` (2-3 plain lines, no links/markup) stays optional: older approved files lack it.
 - Approved `publishedAt` is immutable; `updatedAt` cannot go backwards; future dates rejected.
 - PRAGMAs: WAL, `synchronous = FULL`, `foreign_keys = ON`, `busy_timeout = 5000`. Not for NFS.
 

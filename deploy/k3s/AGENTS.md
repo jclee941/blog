@@ -34,6 +34,8 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   `privileged` for the runner; manifest tests assert restricted settings for the other pods.
 - Every CronJob: `concurrencyPolicy: Forbid` + `kubernetes.io/hostname: jclee-prd`. Worker
   CronJobs wait in a bounded `wait-network` init container; `backup` waits inside `backup.sh`.
+- Worker egress to the model proxy is selector-based (namespace `youtube`: `cpa-core` 8316/8317,
+  `cpa-admission` 8080), not the externalIP; a proxy port change needs a `networkpolicy.yaml` edit.
 - Secrets appear only as `secretKeyRef` or `/run/secrets/...` files; `*_FILE` env vars for WP.
 - The per-post AI disclosure in `wordpress/blog-magazine.php` names the model as literal text
   (`GEMINI-4-NEON`); a `LLM_MODEL` switch in `kustomization.yaml` must update it too.

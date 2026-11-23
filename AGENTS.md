@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-11-20
-**Commit:** 9f6c841
+**Generated:** 2026-11-23
+**Commit:** 155a6ef
 **Branch:** main
 
 ## OVERVIEW
@@ -131,20 +131,16 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 - No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
   Deployed `TOPIC_PRIORITY=none` keeps the trend feed order (the code default `economy` would try
   economy candidates first).
-- `digest` (21:30 KST) posts `오늘의 온도 하루 정리 - M월 D일` in category `digest` (nav + the
-  `/subscribe/` page recommend `/category/digest/feed/`).
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`, state in
   `/data/alerts.json`); details: `kubectl -n blog get jobs` and the pod log's `Worker error:` line.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-neon` via ytauto-cpa at `http://192.168.50.220:8317/v1` (the
-  Service's externalIP; CLIProxyAPI gemini-web plugin, shared with the YouTube automation). The
-  gateway dropped the `gemini-app-*` ids on 2026-11-23 (400 `model_not_found`); the short
-  `gemini-neon`/`gemini-hydrogen` aliases were back by the evening and are the settled caller ids
-  (`gemini-neon` answers in ~9 s). `LLM_FALLBACK_MODEL=gemini-hydrogen` takes over when neon's requests fail at the HTTP level. Gemini web models rewrite bare URLs as
-  `[url](url)`, restyle or paste whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
-  A model switch also edits the hardcoded name in the post disclosure (`blog-magazine.php`).
+- LLM: `LLM_MODEL=gemini-neon` via ytauto-cpa `http://192.168.50.220:8317/v1` (Service externalIP,
+  CLIProxyAPI gemini-web, shared with the YouTube automation); `gemini-app-*` ids are gone since
+  2026-11-23. `LLM_FALLBACK_MODEL=gemini-hydrogen` answers when neon fails at the HTTP level.
+  Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
+  repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/daily` with an operator key.
 - `blog-data` (worker state, post-id mapping) is NOT backed up; slug adoption prevents duplicates.

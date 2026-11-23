@@ -1,7 +1,6 @@
 # automation - publication worker
 
-**Why this file:** score 10 (16 modules, `WorkerError` in 12 files). Distinct domain: the network
-side (sources, Trends, LLM, WordPress REST). `README.md` is the operator contract; this is the map.
+**Why this file:** score 10 (17 modules), distinct network domain. `README.md` is the operator contract.
 
 ## OVERVIEW
 
@@ -34,43 +33,32 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Keys: `PUBLISH_PERIOD=hour` (deployed) -> `daily:YYYY-MM-DDTHH`, id `daily-YYYY-MM-DD-HH`; `day`
   keeps `daily:YYYY-MM-DD`. Operator keys get their own id (`-<digest12>` suffix) and hit
   `daily-limit-reached` unless `--force-new`. `refresh` drafts under `refresh-<digest(key)>`.
-- `digest` key `digest:YYYY-MM-DD` (Korean day, `kstDay`); slug `digest-YYYY-MM-DD`, category
-  `digest`. Not an `Article`: no sources, no `MAX_NEW_ARTICLES` count. <3 posts -> `skipped` /
-  `too-few-articles`. Posts deleted in WordPress (404) are left out.
+- `digest:YYYY-MM-DD` (`kstDay`), slug `digest-YYYY-MM-DD`: not an `Article` (no sources, not counted);
+  <3 posts -> `skipped` / `too-few-articles`; posts deleted in WordPress (404) are left out.
 - `chooseTopics` tries `TOPIC_PRIORITY` candidates first per provider; `classify` suggests a category.
-- `chat()` resends a timed-out request (3 attempts, inside the run signal). When `LLM_MODEL`'s
-  attempts end in an `http-*` error, the request goes once more to `LLM_FALLBACK_MODEL` (timing line
-  `<call>@<model>`); the article records the model that answered in `generation.model`.
-  `LLM_STRICT_JSON=true` sends strict `json_schema`; `false` -> `json_object` for models that
-  stall. Replies Zod-checked.
+- `chat()` resends a timed-out request (3 attempts); `http-*` failures go once to `LLM_FALLBACK_MODEL`
+  (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
+  `json_object` instead of strict `json_schema` for models that stall. Replies Zod-checked.
 - One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
-- A trend article keeps its chosen news sources across retry and refresh (`trendPick`).
-- Sources already cited by another approved article are ineligible (`no-new-source-revisions`).
-- Story-level dedup (`retellsStory`, 48 h after `publishedAt`): a candidate is skipped before the
-  safety call when a news URL is a recent article's source, its top headline shares
-  `MIN_SHARED_HEADLINE_TOKENS = 2` story tokens with the title+tags, or the whole Trends search term
-  equals a recent tag. Calibration and token rules: `docs/architecture.md` (trend selection).
-- Tag reuse: `generate()` sends `existingTags` (`recentTags`: up to 40 tags of approved articles
-  published in the last 30 days, most used first, ties by most recent use; local store, no WordPress
-  call) so the model reuses spellings and tag archives grow into hubs.
+- Trend sources persist across retry/refresh (`trendPick`); sources another approved article cites
+  are ineligible (`no-new-source-revisions`).
+- Story dedup (`retellsStory`, 48 h): skipped before the safety call on a shared news URL, a headline
+  sharing 2 story tokens with title+tags, or a search term equal to a recent tag (`docs/architecture.md`).
+- Tag reuse: `generate()` sends `existingTags` (`recentTags`: <=40 tags of approved articles from the
+  last 30 days, most used first; local store only) so tag archives grow into hubs.
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
-- `selectArticle` runs prepare -> write -> validate per candidate (Trends, then Google News when
-  `GOOGLE_NEWS_FALLBACK`). A candidate-local `WorkerError` rejects it and tries the next; global
-  codes, model 401/403/404/405/415 during generation, non-WorkerErrors and aborts propagate.
+- `selectArticle`: prepare -> write -> validate per candidate (Trends, then Google News); a local
+  `WorkerError` tries the next; global codes, model 401/403/404/405/415, other errors propagate.
 - Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
   `all-candidates-transient`; else `skipped` / `no-eligible-trend` with a `rejected` list.
   Every rejection also logs a `candidate-rejected` warning, even when a later candidate publishes.
 - Images stop at the first failed role: no featured image -> none; a failed body figure keeps the
   earlier ones (warning carries `role`).
-- News pages and citation checks follow <=3 same-registrable-domain redirects; model and
-  WordPress requests never follow redirects.
+- News/citation fetches follow <=3 same-registrable-domain redirects; model and WordPress never do.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
-- Every model and image request prints `{"status":"timing","call","outcome","ms"}` to stderr
-  (`timed()` in `http.ts`): the pod log shows where a slow run spent its time. Article calls name
-  their pass (`trend-article.md:draft|expand|broaden|repair`); each pass may take 3 attempts.
-- Lease heartbeat every 60 s; heartbeat failure aborts via the shared `AbortController`.
-- A busy lease fails at once as `storage-busy` unless `LEASE_WAIT_MS` (default 0) allows a wait;
-  the `digest` CronJob sets 30 min so it outlasts a long 21:10 daily.
+- Every model/image request logs `{"status":"timing","call","outcome","ms"}` to stderr (`timed()`);
+  article calls name their pass (`trend-article.md:draft|expand|broaden|repair`).
+- Lease: 60 s heartbeat (failure aborts every call); busy -> `storage-busy` unless `LEASE_WAIT_MS`.
 
 ## CONVENTIONS
 
@@ -91,6 +79,5 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## TESTS
 
-`bun test --timeout 30000 ./tests/automation` - drives `run()` against `tests/automation/
-wordpress-fixture.ts` (wire-level REST) and a loopback model/source server (`fixture.ts`).
-The fixture defaults `TOPIC_MODE=sources`; trend tests opt in.
+`bun test --timeout 30000 ./tests/automation` - `run()` against `wordpress-fixture.ts` (wire-level
+REST) and a loopback model/source server (`fixture.ts`, default `TOPIC_MODE=sources`).
