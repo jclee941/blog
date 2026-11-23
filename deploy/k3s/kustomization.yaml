@@ -50,8 +50,8 @@ configMapGenerator:
       - TOPIC_PRIORITY=none
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=2000
-      - LLM_BASE_URL=http://ytauto-cpa.youtube.svc.cluster.local:8317/v1
-      - LLM_MODEL=gemini-app-4-neon
+      - LLM_BASE_URL=http://192.168.50.220:8317/v1
+      - LLM_MODEL=w2c-gemini-app-4-neon
       # Per model request; a stalled request is retried up to 3 times (automation/model.ts chat()).
       - LLM_TIMEOUT_MS=300000
       # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).

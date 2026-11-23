@@ -138,8 +138,9 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   `/data/alerts.json`); details: `kubectl -n blog get jobs` and the pod log's `Worker error:` line.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-app-4-neon` via ytauto-cpa (CLIProxyAPI gemini-web plugin, shared with
-  the YouTube automation). gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
+- LLM: `LLM_MODEL=w2c-gemini-app-4-neon` via ytauto-cpa at `http://192.168.50.220:8317/v1` (the
+  Service's externalIP; CLIProxyAPI gemini-web plugin, shared with the YouTube automation). The
+  gateway renamed its gemini-app ids with a `w2c-` prefix on 2026-11-23; old ids answer 400. gemini-app models rewrite bare URLs as `[url](url)`, restyle or paste
   whole articles as quotes; `generate()` restores source records and keeps only verbatim quotes.
   A model switch also edits the hardcoded name in the post disclosure (`blog-magazine.php`).
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`

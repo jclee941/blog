@@ -130,7 +130,8 @@ spec:
 # news sites a trend links to; private ranges excluded), the in-cluster model proxy, and the
 # WordPress REST API. Nothing may connect to them. Policy sees the translated pod port, so every
 # backend Service ytauto-cpa:8317 has pointed at is listed: the core pod (8317), its compat sidecar
-# (8316) and, since 2026-11-21, the cpa-admission gateway pods (8080).
+# (8316) and, since 2026-11-21, the cpa-admission gateway pods (8080). LLM_BASE_URL uses the
+# Service's externalIP 192.168.50.220:8317, which kube-proxy translates to those same pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
