@@ -34,6 +34,5 @@ For every topic also give the one category that best fits its headlines:
 "economy" (markets, prices, companies, jobs, real estate, policy on money),
 "entertainment", "sports", "tech", "society" or "life".
 
-Reply with one JSON object (no code fences):
-{"decisions": [{"keyword": "<keyword exactly as given>", "allow": true, "category": "economy"}]}
-with exactly one decision per input topic, in input order.
+Give exactly one decision per input topic, in input order, with the keyword
+exactly as given.
