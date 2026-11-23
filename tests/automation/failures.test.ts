@@ -91,7 +91,7 @@ test.each([
   ["## 내용\n[참고](javascript:alert%281%29)", "unsafe-markdown"],
   ["## 내용\nfixture-only-key", "secret-in-output"],
   ["## 내용\n문서 식별자 기준으로 정리합니다.", "internal-metadata-in-output"],
-  ["## 내용\ngemini-app-4-neon 모델이 정리했습니다.", "internal-metadata-in-output"],
+  ["## 내용\nw2c-gemini-app-4-neon 모델이 정리했습니다.", "internal-metadata-in-output"],
 ])("rejects generated executable or unsupported Markdown: %s", async (markdown, code) => {
   const f = await fixture();
   f.state.markdown = markdown;
