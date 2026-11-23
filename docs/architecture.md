@@ -83,8 +83,8 @@ A successful idempotent replay returns the original job result without creating 
 | `MAX_NEW_ARTICLES`      | `1`; creation limit per configured period (`0` blocks creation)                                                                |
 | `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                                                      |
 | `LLM_BASE_URL`          | `http://192.168.50.220:8317/v1`                                                                                                |
-| `LLM_MODEL`             | `gemini-neon`                                                                                                                  |
-| `LLM_FALLBACK_MODEL`    | `gemini-hydrogen` deployed (unset by default); asked when `LLM_MODEL` fails at the HTTP level                                  |
+| `LLM_MODEL`             | `gemini-4-neon`                                                                                                                |
+| `LLM_FALLBACK_MODEL`    | `gemini-4-hydrogen` deployed (unset by default); asked when `LLM_MODEL` fails at the HTTP level                                |
 | `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                                                     |
 | `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                                                                |
 | `LLM_STRICT_JSON`       | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                    |
@@ -211,7 +211,7 @@ Model, feed and storage failures retain their existing failure behavior.
 
 ## Model output repair
 
-The model proxy (`LLM_MODEL=gemini-neon` via ytauto-cpa, the CLIProxyAPI gemini-web plugin
+The model proxy (`LLM_MODEL=gemini-4-neon` via ytauto-cpa, the CLIProxyAPI gemini-web plugin
 shared with the YouTube automation) behaves like a chat app. It rewrites bare URLs as `[url](url)`,
 restyles quotes and sometimes pastes a whole article as one quote. `generate()` in
 `automation/model.ts` therefore restores the `sources` records from the template and keeps only
