@@ -29,6 +29,7 @@ const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
   "invalid-external-data",
   "model-empty-response",
+  "model-output-truncated",
   "model-changed-identity",
   "model-invalid-slug",
   "secret-in-output",

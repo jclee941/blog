@@ -19,10 +19,15 @@ const MIN_KEY_POINTS = 2;
 const CompletionSchema = z.object({
   choices: z
     .array(
-      z.object({
-        message: z.object({ content: z.string() }),
-        finish_reason: z.literal("stop"),
-      }),
+      z.discriminatedUnion("finish_reason", [
+        z.object({
+          message: z.object({ content: z.string() }),
+          finish_reason: z.literal("stop"),
+        }),
+        // A thinking model (gemini-neon) counts its reasoning against max_tokens; a budget spent
+        // there ends the reply with no content at all.
+        z.object({ finish_reason: z.literal("length") }),
+      ]),
     )
     .length(1),
 });
@@ -126,6 +131,27 @@ async function chatWith(
   }
 }
 
+// Gemini refuses a strict schema whose value constraints compile to "too many states for serving"
+// (HTTP 400 for the article schema on 2026-11-24). Replies are Zod-checked anyway, so the request
+// carries only the shape; names under properties are data, not keywords.
+const VALUE_CONSTRAINTS = new Set([
+  "pattern",
+  "format",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+]);
+function shapeOnly(node: unknown, names = false): unknown {
+  if (Array.isArray(node)) return node.map((item) => shapeOnly(item));
+  if (typeof node !== "object" || node === null) return node;
+  return Object.fromEntries(
+    Object.entries(node)
+      .filter(([key]) => names || !VALUE_CONSTRAINTS.has(key))
+      .map(([key, value]) => [key, shapeOnly(value, !names && key === "properties")]),
+  );
+}
+
 /** Waits `ms`; false when the signal aborts first. */
 function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
@@ -173,10 +199,9 @@ async function chatOnce(
                 json_schema: {
                   name: input.schema.name,
                   strict: true,
-                  schema: z.toJSONSchema(input.schema.type, {
-                    io: "input",
-                    unrepresentable: "any",
-                  }),
+                  schema: shapeOnly(
+                    z.toJSONSchema(input.schema.type, { io: "input", unrepresentable: "any" }),
+                  ),
                 },
               }
             : { type: "json_object" },
@@ -190,6 +215,7 @@ async function chatOnce(
   );
   const completion = CompletionSchema.parse(JSON.parse(response)).choices[0];
   if (!completion) throw new WorkerError("model-empty-response");
+  if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
   return completion.message.content;
 }
 
@@ -206,7 +232,9 @@ export async function classify(
     {
       prompt: "trend-safety.md",
       user: { topics },
-      maxTokens: 2000,
+      // Reasoning comes out of this budget: 12 news topics took 3,177 reasoning tokens on
+      // gemini-neon (2026-11-24), so 2,000 left no answer.
+      maxTokens: 8000,
       schema: { name: "decisions", type: DecisionsSchema },
     },
     env,
@@ -400,7 +428,8 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
               ? "repair"
               : "draft",
       user,
-      maxTokens: 12000,
+      // Reasoning shares this budget too; 12,000 cut gemini-neon drafts off (2026-11-24).
+      maxTokens: 32000,
       schema: { name: "article", type: OutputSchema },
     },
     env,

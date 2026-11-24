@@ -35,6 +35,8 @@ export async function fixture() {
     newsAfterGeneration: {} as Record<string, { after: number; response: string | number }>,
     newsRedirects: {} as Record<string, string>,
     generationStatus: {} as Record<string, number>,
+    // Trends whose article reply runs out of max_tokens while the model is still reasoning.
+    truncatedTrends: [] as string[],
     // Keywords the safety classifier denies; every other topic is allowed.
     modelDeny: [] as string[],
     // Category the safety classifier suggests per keyword; omitted keywords get none.
@@ -152,6 +154,15 @@ export async function fixture() {
         ) {
           return new Response("wrong schema", { status: 400 });
         }
+        // Like Gemini: value constraints in a strict schema are "too many states for serving".
+        if (
+          input.response_format.type === "json_schema" &&
+          /"(?:pattern|maxLength|maxItems)":/.test(
+            JSON.stringify(input.response_format.json_schema.schema),
+          )
+        ) {
+          return new Response("too many states", { status: 400 });
+        }
         if (topics.success) {
           state.classifyCount++;
           const decisions = topics.data.topics.map(({ keyword }) => ({
@@ -164,6 +175,11 @@ export async function fixture() {
         state.generationCount++;
         if (state.model === "rate") return new Response("limited", { status: 429 });
         if (state.model === "invalid") return Response.json({ choices: [] });
+        if (state.model === "prose") {
+          return Response.json({
+            choices: [{ message: { content: "요청하신 글입니다." }, finish_reason: "stop" }],
+          });
+        }
         // timeout-once: only the first generation request stalls, like a web-app model that drops one.
         if (
           state.model === "timeout" ||
@@ -191,6 +207,11 @@ export async function fixture() {
         const template = request.template;
         const status = state.generationStatus[request.trend?.keyword ?? ""];
         if (status) return new Response("model failure", { status });
+        if (state.truncatedTrends.includes(request.trend?.keyword ?? "")) {
+          return Response.json({
+            choices: [{ message: { content: null }, finish_reason: "length" }],
+          });
+        }
         state.today = request.today ?? "";
         state.existingTags = request.existingTags;
         const expanding = request.expandFrom !== undefined;
