@@ -68,7 +68,10 @@ try {
   const code = failureCode(error);
   const cause = error instanceof PermanentJobFailure ? error.cause : error;
   const diagnostic =
-    code === "worker-operational-failure" || (cause instanceof WorkerError && cause.detail)
+    // A Zod or JSON failure names only its code; the message says which field or token broke.
+    code === "worker-operational-failure" ||
+    (code === "invalid-external-data" && !(cause instanceof WorkerError)) ||
+    (cause instanceof WorkerError && cause.detail)
       ? operationalDiagnostic(error)
       : undefined;
   if (diagnostic) console.error(`Worker error: ${diagnostic}`);

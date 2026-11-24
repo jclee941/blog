@@ -258,6 +258,24 @@ test("CLI names the unreachable host when a connection fails", async () => {
   expect(outcome).toBe('{"status":"failed","code":"http-network-or-redirect"}');
 });
 
+test("CLI names the parse failure behind invalid-external-data", async () => {
+  const f = await fixture();
+  f.state.model = "prose";
+  const child = dailyCli({
+    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
+    TELEGRAM_DIR: `${f.env.BLOG_DATA_DIR}/no-telegram`,
+  });
+  const lines = (await new Response(child.stderr).text())
+    .trim()
+    .split("\n")
+    .filter((line) => !line.startsWith('{"status":"timing"'));
+  expect(await child.exited).toBe(1);
+  expect(lines).toEqual([
+    expect.stringMatching(/^Worker error: SyntaxError: /),
+    '{"status":"failed","code":"invalid-external-data"}',
+  ]);
+});
+
 test("LLM_STRICT_JSON=false asks for plain JSON mode and still publishes", async () => {
   const f = await fixture();
   await run({ command: "daily" }, { ...f.env, LLM_STRICT_JSON: false });
