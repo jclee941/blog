@@ -49,6 +49,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
 - `selectArticle`: prepare -> write -> validate per candidate (Trends, then Google News); a local
   `WorkerError` tries the next; global codes, model 401/403/404/405/415, other errors propagate.
+  A model reply that fails to parse is `invalid-model-output` (`modelOutput()`), so it stays local.
 - Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
   `all-candidates-transient`; else `skipped` / `no-eligible-trend` with a `rejected` list.
   Every rejection also logs a `candidate-rejected` warning, even when a later candidate publishes.
@@ -65,7 +66,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Failures are `new WorkerError("<kebab-code>", transient?, detail?)`; the code is the JSON line's
   only field. `detail` (e.g. the unreachable host) goes to the redacted `Worker error:` line.
   `transient = true` -> job `retryable` under the same key. Unusable-model-output codes belong in
-  `OUTPUT_FAILURES`. `failureCode` maps `StorageError` -> `storage-<code>`, Zod/JSON ->
+  `OUTPUT_FAILURES`. `failureCode` maps `StorageError` -> `storage-<code>`, other Zod/JSON ->
   `invalid-external-data`, anything else -> `worker-operational-failure`.
 - Network/model/REST calls happen outside SQLite transactions, with `cancellation.signal`.
 - External text (sources, headlines, model output) is untrusted data: parse with Zod at the edge.

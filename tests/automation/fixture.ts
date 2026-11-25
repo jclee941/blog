@@ -37,6 +37,8 @@ export async function fixture() {
     generationStatus: {} as Record<string, number>,
     // Trends whose article reply runs out of max_tokens while the model is still reasoning.
     truncatedTrends: [] as string[],
+    // Trends whose article reply is prose instead of JSON.
+    proseTrends: [] as string[],
     // Keywords the safety classifier denies; every other topic is allowed.
     modelDeny: [] as string[],
     // Category the safety classifier suggests per keyword; omitted keywords get none.
@@ -207,6 +209,11 @@ export async function fixture() {
         const template = request.template;
         const status = state.generationStatus[request.trend?.keyword ?? ""];
         if (status) return new Response("model failure", { status });
+        if (state.proseTrends.includes(request.trend?.keyword ?? "")) {
+          return Response.json({
+            choices: [{ message: { content: "요청하신 글입니다." }, finish_reason: "stop" }],
+          });
+        }
         if (state.truncatedTrends.includes(request.trend?.keyword ?? "")) {
           return Response.json({
             choices: [{ message: { content: null }, finish_reason: "length" }],

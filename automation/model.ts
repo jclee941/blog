@@ -213,10 +213,24 @@ async function chatOnce(
       },
     ),
   );
-  const completion = CompletionSchema.parse(JSON.parse(response)).choices[0];
+  const completion = modelOutput(() => CompletionSchema.parse(JSON.parse(response))).choices[0];
   if (!completion) throw new WorkerError("model-empty-response");
   if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
   return completion.message.content;
+}
+
+/**
+ * A reply that does not parse is a WorkerError, so trend selection rejects that candidate and tries
+ * the next instead of failing the whole run (4 hourly posts lost this way on 2026-11-24).
+ */
+function modelOutput<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError)
+      throw new WorkerError("invalid-model-output", false, `${error.name}: ${error.message}`);
+    throw error;
+  }
 }
 
 /**
@@ -240,7 +254,7 @@ export async function classify(
     env,
     signal,
   );
-  const { decisions } = DecisionsSchema.parse(JSON.parse(content));
+  const { decisions } = modelOutput(() => DecisionsSchema.parse(JSON.parse(content)));
   const denied = new Set(decisions.filter((d) => !d.allow).map((d) => d.keyword));
   const allowed = new Map<string, string | null>();
   for (const { keyword } of topics) {
@@ -305,8 +319,6 @@ async function broadenSources(
   } catch (error) {
     if (signal.aborted) throw error;
     if (error instanceof WorkerError) cause = error.code;
-    else if (error instanceof z.ZodError || error instanceof SyntaxError)
-      cause = "invalid-model-output";
     else throw error;
   }
   console.warn(
@@ -438,15 +450,17 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   // Source records are machine data. The model only decides which of them the article uses (it may
   // drop a source about an unrelated story); the records themselves come from the template,
   // because web-app models (gemini-app-*) rewrite every bare URL as a Markdown link, "[url](url)".
-  const echoed = z
-    .looseObject({
-      article: z.looseObject({
-        sources: z.array(z.looseObject({ sourceId: z.string() })).optional(),
-        evidence: z.array(z.looseObject({ sourceId: z.string(), quote: z.string() })).optional(),
-        keyPoints: z.unknown().optional(),
-      }),
-    })
-    .parse(JSON.parse(content));
+  const echoed = modelOutput(() =>
+    z
+      .looseObject({
+        article: z.looseObject({
+          sources: z.array(z.looseObject({ sourceId: z.string() })).optional(),
+          evidence: z.array(z.looseObject({ sourceId: z.string(), quote: z.string() })).optional(),
+          keyPoints: z.unknown().optional(),
+        }),
+      })
+      .parse(JSON.parse(content)),
+  );
   // Key points are optional: a malformed line is dropped instead of rejecting the article.
   const { keyPoints: echoedPoints, ...echoedArticle } = echoed.article;
   const points = keyPoints(echoedPoints);
@@ -471,16 +485,18 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   for (const fallback of template.evidence.filter((e) => cited.has(e.sourceId))) {
     if (!evidence.some((e) => e.sourceId === fallback.sourceId)) evidence.push(fallback);
   }
-  const output = OutputSchema.parse({
-    ...echoed,
-    article: {
-      ...echoedArticle,
-      sources,
-      evidence,
-      ...(points.length ? { keyPoints: points } : {}),
-    },
-  });
-  if (input.trend) TopicCategorySchema.parse(output.article.category);
+  const output = modelOutput(() =>
+    OutputSchema.parse({
+      ...echoed,
+      article: {
+        ...echoedArticle,
+        sources,
+        evidence,
+        ...(points.length ? { keyPoints: points } : {}),
+      },
+    }),
+  );
+  if (input.trend) modelOutput(() => TopicCategorySchema.parse(output.article.category));
   if (
     output.article.id !== template.id ||
     output.article.publishedAt !== template.publishedAt ||
@@ -493,9 +509,11 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     (slug === SLUG_PLACEHOLDER || slug.length > 60 || /^daily-|\d{4}-\d{2}-\d{2}/.test(slug))
   )
     throw new WorkerError("model-invalid-slug");
-  return ArticleSchema.parse({
-    ...output.article,
-    updatedAt: timestamp,
-    generation: { ...template.generation, model },
-  });
+  return modelOutput(() =>
+    ArticleSchema.parse({
+      ...output.article,
+      updatedAt: timestamp,
+      generation: { ...template.generation, model },
+    }),
+  );
 }

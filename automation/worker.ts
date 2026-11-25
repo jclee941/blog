@@ -28,6 +28,7 @@ const LEASE_POLL_MS = 1000;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
   "invalid-external-data",
+  "invalid-model-output",
   "model-empty-response",
   "model-output-truncated",
   "model-changed-identity",
