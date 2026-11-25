@@ -86,10 +86,25 @@ test("refresh reclassifies an existing trend post into the generated topic categ
 test("a trend generation outside the topic category allow-list is rejected", async () => {
   const f = await trendsFixture();
   f.state.trendCategory = "automation";
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
   await run({ command: "daily" }, f.env).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.error).toBe("invalid-external-data");
+  expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(
+    expect.objectContaining({ code: "candidate-rejected", cause: "invalid-model-output" }),
+  );
   expect(f.wp.posts).toEqual([]);
+});
+
+test("an article reply that is not JSON rejects that trend and the next one is posted", async () => {
+  const f = await trendsFixture();
+  f.state.proseTrends = ["가을 단풍 명소"];
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([[f.url("b1"), f.url("b2")]]);
+  expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(
+    expect.objectContaining({ keyword: "가을 단풍 명소", cause: "invalid-model-output" }),
+  );
 });
 
 test("an article reply cut off while the model reasons rejects that trend and the next one is posted", async () => {

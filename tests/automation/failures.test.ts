@@ -5,7 +5,7 @@ import { run } from "../../automation/worker";
 import { dailyKey, fixture, swallow } from "./fixture";
 
 test.each([
-  ["invalid", "invalid-external-data", "retryable"],
+  ["invalid", "invalid-model-output", "retryable"],
   ["rate", "http-429", "retryable"],
   ["timeout", "http-timeout-or-cancelled", "retryable"],
 ] as const)("generation %s blocks publication with %s", async (mode, code, status) => {
@@ -258,7 +258,7 @@ test("CLI names the unreachable host when a connection fails", async () => {
   expect(outcome).toBe('{"status":"failed","code":"http-network-or-redirect"}');
 });
 
-test("CLI names the parse failure behind invalid-external-data", async () => {
+test("CLI names the parse failure behind invalid-model-output", async () => {
   const f = await fixture();
   f.state.model = "prose";
   const child = dailyCli({
@@ -271,8 +271,8 @@ test("CLI names the parse failure behind invalid-external-data", async () => {
     .filter((line) => !line.startsWith('{"status":"timing"'));
   expect(await child.exited).toBe(1);
   expect(lines).toEqual([
-    expect.stringMatching(/^Worker error: SyntaxError: /),
-    '{"status":"failed","code":"invalid-external-data"}',
+    expect.stringMatching(/^Worker error: WorkerError: invalid-model-output \(SyntaxError: /),
+    '{"status":"failed","code":"invalid-model-output"}',
   ]);
 });
 
