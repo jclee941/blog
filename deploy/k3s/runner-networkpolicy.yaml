@@ -1,15 +1,16 @@
-# Nothing may connect to the runner. DNS comes from the shared allow-dns policy. The runner can call the API
+# Nothing may connect to the runner. DNS comes from the shared blog-allow-dns policy. The runner can call the API
 # (Terraform state and the tunnel Secret), and reach GitHub / registries over the network; cluster
 # pod and service ranges are excluded from public egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: runner
+  name: blog-runner
   namespace: blog
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: blog-runner
+      app.kubernetes.io/name: blog
+      app.kubernetes.io/component: runner
   policyTypes: [Ingress, Egress]
   egress:
     # The API server is the node itself (the default "kubernetes" Service resolves to it).

@@ -7,7 +7,7 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: daily
+  name: blog-daily
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -153,7 +153,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: feeds
+  name: blog-feeds
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -264,7 +264,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: digest
+  name: blog-digest
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -407,7 +407,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: backup
+  name: blog-backup
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -488,7 +488,7 @@ spec:
                 claimName: blog-backup
             - name: scripts
               configMap:
-                name: wordpress-scripts
+                name: blog-wordpress-scripts
             - name: db-secret
               secret:
                 secretName: blog-db
@@ -508,7 +508,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: visitors
+  name: blog-visitors
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -573,7 +573,7 @@ spec:
               command: ["php", "/scripts/visitors.php"]
               envFrom:
                 - configMapRef:
-                    name: wordpress-env
+                    name: blog-wordpress-env
               resources:
                 requests:
                   cpu: 1m
@@ -617,10 +617,10 @@ spec:
                 claimName: wp-content
             - name: mu-plugins
               configMap:
-                name: wordpress-mu-plugins
+                name: blog-wordpress-mu-plugins
             - name: scripts
               configMap:
-                name: wordpress-scripts
+                name: blog-wordpress-scripts
             - name: db-secret
               secret:
                 secretName: blog-db

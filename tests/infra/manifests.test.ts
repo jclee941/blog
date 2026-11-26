@@ -292,6 +292,13 @@ describe("every root", () => {
     expect(new Set(blog.map((d) => d.metadata.namespace))).toEqual(new Set(["blog"]));
   });
 
+  test("names every object blog or blog-<component>, except the data claim that predates the rule", () => {
+    for (const d of blog) {
+      if (d.kind === "PersistentVolumeClaim" && d.metadata.name === "wp-content") continue;
+      expect(d.metadata.name, `${d.kind}/${d.metadata.name}`).toMatch(/^blog(-|$)/);
+    }
+  });
+
   test("the operator-managed blog namespace makes the runner exception visible", () => {
     const ns = only(
       parseDocs(readFileSync(`${root}ops/namespaces/blog.yaml`, "utf8")),
@@ -312,7 +319,7 @@ describe("blog runtime", () => {
   const cronJobs = select(blog, "CronJob", CronJob);
   const policies = select(blog, "NetworkPolicy", NetworkPolicy);
   const db = named(select(blog, "StatefulSet", StatefulSet), "blog-db");
-  const wordpress = named(deployments, "wordpress");
+  const wordpress = named(deployments, "blog-wordpress");
   const setup = only(select(blog, "Job", Job), "Job");
   const cronPod = (n: string) => named(cronJobs, n).spec.jobTemplate.spec.template.spec;
   const configMap = (prefix: string) =>
@@ -370,10 +377,10 @@ describe("blog runtime", () => {
 
   test("the retired static web server and rebuild hook are gone", () => {
     expect(deployments.map((d) => d.metadata.name).toSorted()).toEqual([
-      "cloudflared",
-      "wordpress",
+      "blog-cloudflared",
+      "blog-wordpress",
     ]);
-    expect(setup.metadata.name).toBe("wp-setup");
+    expect(setup.metadata.name).toBe("blog-wp-setup");
   });
 
   test("WordPress is one surge-rolled replica on port 80 with probes and only the port sysctl", () => {
@@ -428,7 +435,7 @@ describe("blog runtime", () => {
         }
       }
     }
-    const wpEnv = configMap("wordpress-env").data;
+    const wpEnv = configMap("blog-wordpress-env").data;
     for (const [k, v] of Object.entries(wpEnv).filter(([key]) => secretish.test(key))) {
       expect(k).toEndWith("_FILE");
       expect(v).toStartWith("/run/secrets/");
@@ -456,27 +463,27 @@ describe("blog runtime", () => {
 
   test("scheduled jobs forbid overlap and stay on the data node", () => {
     expect(cronJobs.map((j) => j.metadata.name).toSorted()).toEqual([
-      "backup",
-      "daily",
-      "digest",
-      "feeds",
-      "visitors",
+      "blog-backup",
+      "blog-daily",
+      "blog-digest",
+      "blog-feeds",
+      "blog-visitors",
     ]);
     // The feed collector runs every 15 minutes with a short deadline and no credentials.
-    expect(only(cronPod("feeds").containers, "feeds").command).toEqual([
+    expect(only(cronPod("blog-feeds").containers, "feeds").command).toEqual([
       "bun",
       "automation/cli.ts",
       "feeds",
     ]);
-    expect(named(cronJobs, "feeds").spec.suspend).toBeUndefined();
-    expect(named(cronJobs, "feeds").spec["schedule"]).toBe("*/15 * * * *");
-    expect(named(cronJobs, "feeds").spec.jobTemplate.spec["backoffLimit"]).toBe(1);
-    expect(named(cronJobs, "feeds").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(900);
-    expect(only(cronPod("feeds").initContainers, "wait").name).toBe("wait-network");
-    const feedsContainer = only(cronPod("feeds").containers, "feeds");
+    expect(named(cronJobs, "blog-feeds").spec.suspend).toBeUndefined();
+    expect(named(cronJobs, "blog-feeds").spec["schedule"]).toBe("*/15 * * * *");
+    expect(named(cronJobs, "blog-feeds").spec.jobTemplate.spec["backoffLimit"]).toBe(1);
+    expect(named(cronJobs, "blog-feeds").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(900);
+    expect(only(cronPod("blog-feeds").initContainers, "wait").name).toBe("wait-network");
+    const feedsContainer = only(cronPod("blog-feeds").containers, "feeds");
     expect(feedsContainer.env).toEqual([]);
     expect(feedsContainer.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
-    expect(cronPod("feeds").volumes.some((v) => v.secret !== undefined)).toBe(false);
+    expect(cronPod("blog-feeds").volumes.some((v) => v.secret !== undefined)).toBe(false);
     const blogEnv = configMap("blog-env").data;
     expect([
       blogEnv["FEED_CONFIG_PATH"],
@@ -484,19 +491,19 @@ describe("blog runtime", () => {
       blogEnv["FEED_WINDOW_HOURS"],
       blogEnv["FEED_TOPICS"],
     ]).toEqual(["/app/config/feeds.json", "168", "12", "true"]);
-    expect(only(cronPod("daily").containers, "daily").command).toEqual([
+    expect(only(cronPod("blog-daily").containers, "daily").command).toEqual([
       "bun",
       "automation/cli.ts",
       "daily",
     ]);
     expect([
-      named(cronJobs, "daily").spec.suspend,
-      named(cronJobs, "daily").spec["successfulJobsHistoryLimit"],
+      named(cronJobs, "blog-daily").spec.suspend,
+      named(cronJobs, "blog-daily").spec["successfulJobsHistoryLimit"],
     ]).toEqual([undefined, 6]);
-    expect(named(cronJobs, "daily").spec["schedule"]).toBe("10 * * * *");
-    expect(named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
-    expect(named(cronJobs, "daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
-    expect(named(cronJobs, "daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
+    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 * * * *");
+    expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
+    expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
+    expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
       rules: [
         {
           action: "FailJob",
@@ -507,15 +514,15 @@ describe("blog runtime", () => {
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
     expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("none");
     // The evening digest summarizes the Korean day after its last hourly posts.
-    expect(only(cronPod("digest").containers, "digest").command).toEqual([
+    expect(only(cronPod("blog-digest").containers, "digest").command).toEqual([
       "bun",
       "automation/cli.ts",
       "digest",
     ]);
-    expect(named(cronJobs, "digest").spec.suspend).toBeUndefined();
-    expect(named(cronJobs, "digest").spec["schedule"]).toBe("30 21 * * *");
-    expect(named(cronJobs, "digest").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
-    expect(named(cronJobs, "digest").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
+    expect(named(cronJobs, "blog-digest").spec.suspend).toBeUndefined();
+    expect(named(cronJobs, "blog-digest").spec["schedule"]).toBe("30 21 * * *");
+    expect(named(cronJobs, "blog-digest").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
+    expect(named(cronJobs, "blog-digest").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
       rules: [
         {
           action: "FailJob",
@@ -523,18 +530,22 @@ describe("blog runtime", () => {
         },
       ],
     });
-    expect(only(cronPod("digest").initContainers, "wait").name).toBe("wait-network");
+    expect(only(cronPod("blog-digest").initContainers, "wait").name).toBe("wait-network");
     // The digest outwaits a 21:10 daily that runs to its deadline, within its own deadline.
     const leaseWait = Number(
       only(
-        only(cronPod("digest").containers, "digest").env.filter((e) => e.name === "LEASE_WAIT_MS"),
+        only(cronPod("blog-digest").containers, "digest").env.filter(
+          (e) => e.name === "LEASE_WAIT_MS",
+        ),
         "LEASE_WAIT_MS",
       ).value,
     );
-    const dailyDeadline = named(cronJobs, "daily").spec.jobTemplate.spec["activeDeadlineSeconds"];
+    const dailyDeadline = named(cronJobs, "blog-daily").spec.jobTemplate.spec[
+      "activeDeadlineSeconds"
+    ];
     expect(leaseWait / 1000).toBeGreaterThanOrEqual(Number(dailyDeadline) - 20 * 60);
     expect(
-      Number(named(cronJobs, "digest").spec.jobTemplate.spec["activeDeadlineSeconds"]),
+      Number(named(cronJobs, "blog-digest").spec.jobTemplate.spec["activeDeadlineSeconds"]),
     ).toBeGreaterThan(leaseWait / 1000);
     for (const j of cronJobs) {
       expect(j.spec.concurrencyPolicy).toBe("Forbid");
@@ -546,20 +557,22 @@ describe("blog runtime", () => {
   });
 
   test("the visitor report runs PHP against WordPress and reads Telegram settings from files", () => {
-    const pod = cronPod("visitors");
+    const pod = cronPod("blog-visitors");
     const c = only(pod.containers, "visitors container");
     expect(c.command).toEqual(["php", "/scripts/visitors.php"]);
     expect(only(pod.initContainers, "core").command).toEqual(["/bin/sh", "/scripts/core.sh"]);
     expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
     expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
-    expect(configMap("wordpress-scripts").data?.["visitors.php"]).toContain("blog-telegram");
+    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("blog-telegram");
     // The report's GA4 query and the admin REST route live in a mu-plugin the job also mounts.
-    expect(configMap("wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain("blog/v1");
+    expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
+      "blog/v1",
+    );
   });
 
   test("daily and digest read the Telegram Secret as files where the worker alerts from", () => {
     for (const name of ["daily", "digest"]) {
-      const pod = cronPod(name);
+      const pod = cronPod(`blog-${name}`);
       const c = only(pod.containers, `${name} container`);
       expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
       expect(c.volumeMounts.find((m) => m.name === "telegram")).toEqual({
@@ -572,7 +585,7 @@ describe("blog runtime", () => {
   });
 
   test("backup dumps with the database image and reads wp-content read-only", () => {
-    const pod = cronPod("backup");
+    const pod = cronPod("blog-backup");
     const c = only(pod.containers, "backup container");
     expect(c.image).toBe(only(db.spec.template.spec.containers, "mariadb").image);
     expect(c.command).toEqual(["/bin/bash", "/scripts/backup.sh"]);
@@ -585,7 +598,7 @@ describe("blog runtime", () => {
 
   test("writers require the publisher credential and only article writers get the model key", () => {
     for (const job of ["daily", "digest"]) {
-      const env = only(cronPod(job).containers, `${job} container`).env;
+      const env = only(cronPod(`blog-${job}`).containers, `${job} container`).env;
       const ref = (n: string) =>
         only(
           env.filter((e) => e.name === n),
@@ -619,31 +632,31 @@ describe("blog runtime", () => {
   });
 
   test("default deny covers both directions and each allowed flow is explicit", () => {
-    const deny = policy("default-deny");
+    const deny = policy("blog-default-deny");
     expect(deny.podSelector).toEqual({});
     expect(deny.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
     expect(deny.ingress).toEqual([]);
     expect(deny.egress).toEqual([]);
-    expect(peers(policy("wordpress").ingress, 80, "from")).toEqual([
+    expect(peers(policy("blog-wordpress").ingress, 80, "from")).toEqual([
       "cloudflared",
       "worker",
       "wp-setup",
     ]);
-    expect(peers(policy("mariadb").ingress, 3306, "from")).toEqual([
+    expect(peers(policy("blog-db").ingress, 3306, "from")).toEqual([
       "backup",
       "visitors",
       "wordpress",
       "wp-setup",
     ]);
-    expect(peers(policy("visitors").egress, 3306, "to")).toEqual(["mariadb"]);
-    expect(peers(policy("visitors").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
-    expect(peers(policy("wordpress").egress, 3306, "to")).toEqual(["mariadb"]);
-    expect(peers(policy("wordpress").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
-    expect(peers(policy("cloudflared").egress, 80, "to")).toEqual(["wordpress"]);
-    expect(peers(policy("worker").egress, 80, "to")).toEqual(["wordpress"]);
-    expect(peers(policy("wp-setup").egress, 3306, "to")).toEqual(["mariadb"]);
-    expect(peers(policy("wp-setup").egress, 6443, "to")).toEqual(["192.168.50.220/32"]);
-    expect(peers(policy("backup").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("blog-visitors").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("blog-visitors").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
+    expect(peers(policy("blog-wordpress").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("blog-wordpress").egress, 443, "to")).toEqual(["0.0.0.0/0"]);
+    expect(peers(policy("blog-cloudflared").egress, 80, "to")).toEqual(["wordpress"]);
+    expect(peers(policy("blog-worker").egress, 80, "to")).toEqual(["wordpress"]);
+    expect(peers(policy("blog-wp-setup").egress, 3306, "to")).toEqual(["mariadb"]);
+    expect(peers(policy("blog-wp-setup").egress, 6443, "to")).toEqual(["192.168.50.220/32"]);
+    expect(peers(policy("blog-backup").egress, 3306, "to")).toEqual(["mariadb"]);
   });
 });
 
@@ -662,7 +675,7 @@ describe("blog runner", () => {
     );
     expect(c.securityContext.privileged).toBeUndefined();
     expect(c.resources.limits?.["memory"]).toBeDefined();
-    expect(pod.serviceAccountName).toBe("runner");
+    expect(pod.serviceAccountName).toBe("blog-runner");
   });
 
   test("bootstraps from an optional one-time registration token and stores identity on a PVC, with no PAT", () => {
@@ -693,11 +706,14 @@ describe("blog runner", () => {
 
   test("only the default deny, shared DNS and runner policy select the runner", () => {
     const labels = sts.spec.template.metadata?.labels;
-    expect(labels?.["app.kubernetes.io/name"]).toBe("blog-runner");
+    expect(labels).toEqual({
+      "app.kubernetes.io/name": "blog",
+      "app.kubernetes.io/component": "runner",
+    });
     const policies = select(blog, "NetworkPolicy", NetworkPolicy);
-    const runner = named(policies, "runner").spec;
+    const runner = named(policies, "blog-runner").spec;
     expect(runner.podSelector).toEqual({
-      matchLabels: { "app.kubernetes.io/name": "blog-runner" },
+      matchLabels: { "app.kubernetes.io/name": "blog", "app.kubernetes.io/component": "runner" },
     });
     expect(runner.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
     expect(runner.ingress).toEqual([]);
@@ -716,7 +732,7 @@ describe("blog runner", () => {
         ],
       },
     ]);
-    const dns = named(policies, "allow-dns").spec;
+    const dns = named(policies, "blog-allow-dns").spec;
     expect(dns.podSelector).toEqual({});
     expect(dns.policyTypes).toEqual(["Egress"]);
     expect(dns.egress).toEqual([
@@ -735,7 +751,7 @@ describe("blog runner", () => {
       },
     ]);
     for (const { metadata, spec } of policies) {
-      if (["default-deny", "allow-dns", "runner"].includes(metadata.name)) continue;
+      if (["blog-default-deny", "blog-allow-dns", "blog-runner"].includes(metadata.name)) continue;
       const component = z
         .strictObject({
           matchLabels: z.strictObject({ "app.kubernetes.io/component": z.string() }),
@@ -747,7 +763,7 @@ describe("blog runner", () => {
 });
 
 describe("Terraform state access in blog", () => {
-  const role = named(select(blog, "Role", Role), "terraform-state");
+  const role = named(select(blog, "Role", Role), "blog-terraform-state");
 
   const unnamedVerbs = (resource: string) =>
     new Set(
@@ -765,9 +781,9 @@ describe("Terraform state access in blog", () => {
   test("grants the runner only Secret and Lease verbs inside blog", () => {
     expect(new Set(role.rules.flatMap((r) => r.resources))).toEqual(new Set(["secrets", "leases"]));
     expect(new Set(role.rules.flatMap((r) => r.verbs)).has("*")).toBe(false);
-    const binding = named(select(blog, "RoleBinding", RoleBinding), "terraform-state");
+    const binding = named(select(blog, "RoleBinding", RoleBinding), "blog-terraform-state");
     expect(binding.subjects).toEqual([
-      { kind: "ServiceAccount", name: "runner", namespace: "blog" },
+      { kind: "ServiceAccount", name: "blog-runner", namespace: "blog" },
     ]);
   });
 
