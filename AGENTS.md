@@ -130,8 +130,10 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 
 ## NOTES
 
-- Topic order: Trends, then own feed clusters (`FEED_TOPICS=true`), then Google News clusters
-  (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
+- Topic order: Trends and own feed clusters (`FEED_TOPICS=true`) are screened together; topics the
+  classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
+  Trends, then the rest of the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still
+  none -> `skipped`.
   Deployed `TOPIC_PRIORITY=none` keeps the trend feed order (the code default `economy` would try
   economy candidates first).
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the

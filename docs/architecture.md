@@ -164,9 +164,11 @@ If any candidate fails transiently and none can publish, the job retries those s
 eligible. Permanent candidate rejections are not retried under that key.
 Fallback discovery adds at most six feeds, 60 decode requests and 30 publisher
 fetches; its model budget is one safety call and up to 18 article calls. The safety call also
-suggests a topic category per keyword; within each provider, safe candidates in
-`TOPIC_PRIORITY` (default `economy`, `none` disables it) are tried first and the rest keep
-their traffic or section order. A daily
+suggests a topic category and whether search demand lasts per keyword. Trends and the feed
+database are screened before any candidate is tried: lasting topics from both go first (Trends
+ahead of feeds), then the remaining Trends, then the remaining feed clusters, and Google News
+only after that. Within each group, safe candidates in `TOPIC_PRIORITY` (default `economy`,
+`none` disables it) are tried first and the rest keep their traffic or section order. A daily
 trends run has one shared 2700-second cancellation budget so the added work
 cannot overrun the 3000-second Job deadline.
 
