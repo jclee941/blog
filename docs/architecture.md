@@ -71,7 +71,6 @@ A successful idempotent replay returns the original job result without creating 
 | `MIN_ARTICLE_CHARS`     | `2000`; minimum visible body characters per article                                                                            |
 | `TOPIC_MODE`            | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                                                      |
 | `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                   |
-| `TRENDS_DENY_PATH`      | `config/trends-deny.json`; keyword deny list                                                                                   |
 | `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                                                             |
 | `TOPIC_PRIORITY`        | `economy`; safe candidates in this category are tried first, `none` disables                                                   |
 | `NEWS_MAX_BYTES`        | `3000000`; bounded news page body (only extracted text is stored)                                                              |
@@ -145,7 +144,7 @@ Trends, followed by at most six eligible Google News clusters when
 `GOOGLE_NEWS_FALLBACK=true`. The fallback fetches BUSINESS, SPORTS, ENTERTAINMENT,
 TECHNOLOGY, SCIENCE and HEALTH section feeds, rotating section priority and
 interleaving their items. Cluster descriptions provide separate outlet links.
-At least two distinct outlets are required before the shared deny, coverage,
+At least two distinct outlets are required before the shared coverage,
 rejection and safety checks. Only then are up to five Google redirect links
 decoded using the article-page signature and typed batchexecute response.
 Individual decoding failures drop only that link.

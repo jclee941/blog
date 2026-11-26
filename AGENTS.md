@@ -18,7 +18,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list, trends-deny.json keyword deny list
+├── config/          # sources.json allow-list
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
