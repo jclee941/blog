@@ -141,9 +141,11 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   `/data/alerts.json`); details: `kubectl -n blog get jobs` and the pod log's `Worker error:` line.
 - `TOPIC_MODE=trends` is the default (Google Trends KR); categories: entertainment, sports,
   economy, society, tech, life (`trends` kept for old URLs, hidden from nav with `automation`).
-- LLM: `LLM_MODEL=gemini-neon` via ytauto-cpa `http://192.168.50.220:8317/v1` (Service externalIP,
-  CLIProxyAPI gemini-web, shared with the YouTube automation); `gemini-app-*` ids are gone since
-  2026-11-23. `LLM_FALLBACK_MODEL=gemini-hydrogen` answers when neon fails at the HTTP level.
+- LLM: `LLM_MODEL=gemini-4-neon` via ytauto-cpa `http://192.168.50.220:8317/v1` (Service externalIP,
+  CLIProxyAPI gemini-web, shared with the YouTube automation). Its redeploys rename ids without
+  notice (`gemini-app-*` gone 2026-11-23, `gemini-neon`/`gemini-hydrogen` gone 2026-11-26): every
+  model call then fails `http-400` (`model_not_found`); check `GET /v1/models` first.
+  `LLM_FALLBACK_MODEL=gemini-4-hydrogen` answers when neon fails at the HTTP level.
   Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
   repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
