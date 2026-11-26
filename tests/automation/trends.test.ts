@@ -9,10 +9,9 @@ type FeedTrend = { readonly keyword: string; readonly traffic: string; readonly 
 const article = (topic: string) =>
   `<html><body><nav><p>메뉴</p></nav><article><h1>${topic}</h1>${`<p>${topic}에 관한 기사 본문 문단입니다. 관련 내용과 배경을 설명합니다.</p>`.repeat(8)}</article></body></html>`;
 
-// Highest traffic first: denied by the shipped deny-list, denied by the model, only one usable
-// news page, then the two trends with enough sources.
+// Highest traffic first: denied by the model, only one usable news page, then the two trends
+// with enough sources.
 const TRENDS: readonly FeedTrend[] = [
-  { keyword: "대통령 선거 토론", traffic: "5,000+", news: ["e1", "e2"] },
   { keyword: "인기 드라마", traffic: "2K+", news: ["d1", "d2"] },
   { keyword: "신형 스마트폰", traffic: "1000+", news: ["s1", "s2", "s3"] },
   { keyword: "가을 단풍 명소", traffic: "500+", news: ["a1", "a2"] },

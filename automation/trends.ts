@@ -51,7 +51,6 @@ const TrendSchema = z
     news: t["ht:news_item"],
   }));
 const FeedSchema = z.object({ rss: z.object({ channel: z.object({ item: many(TrendSchema) }) }) });
-const DenyListSchema = z.strictObject({ terms: z.array(z.string().trim().min(1)).min(1) });
 const PickSchema = z.strictObject({
   keyword: z.string().min(1),
   traffic: z.number().nonnegative().nullable(),
@@ -131,9 +130,6 @@ export async function* chooseTopics(
   onPhaseFailure: (phase: Candidate["kind"], error: unknown, classifying: boolean) => void,
 ) {
   const { store, env, signal } = context;
-  const deny = DenyListSchema.parse(await Bun.file(env.TRENDS_DENY_PATH).json()).terms.map(
-    normalize,
-  );
   const approved = store.content.listApproved();
   const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
@@ -173,10 +169,7 @@ export async function* chooseTopics(
           candidates.has(keyword) ||
           covered(store, approved, topic) ||
           recent.some((a) => retellsStory(topic, a)) ||
-          store.jobs.get(rejectedKey(id, topic.keyword))?.status === "succeeded" ||
-          [topic.keyword, ...topic.news.map((n) => n.title)].some((text) =>
-            deny.some((term) => normalize(text).includes(term)),
-          )
+          store.jobs.get(rejectedKey(id, topic.keyword))?.status === "succeeded"
         )
           continue;
         candidates.set(keyword, topic);

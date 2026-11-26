@@ -44,7 +44,6 @@ const EnvSchema = z.object({
   // trends: today's topic comes from Google Trends (KR) and its news links; sources: config/sources.json.
   TOPIC_MODE: z.enum(["trends", "sources"]).default("trends"),
   TRENDS_RSS_URL: HttpUrlSchema.default("https://trends.google.com/trending/rss?geo=KR"),
-  TRENDS_DENY_PATH: z.string().default(resolve("config/trends-deny.json")),
   TRENDS_MAX_CANDIDATES: positive.max(20).default(8),
   // Safe candidates the classifier places in this category are tried first; "none" keeps feed order.
   TOPIC_PRIORITY: z.enum(["none", ...TopicCategorySchema.options]).default("economy"),

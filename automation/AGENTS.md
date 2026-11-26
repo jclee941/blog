@@ -16,7 +16,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                   |
 | Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                               |
 | Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                       |
-| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, deny list, safety classifier, remembered picks |
+| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, safety classifier, remembered picks            |
 | Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`   |
 | Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call  |
 | RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)   |

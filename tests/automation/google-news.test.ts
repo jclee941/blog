@@ -171,11 +171,10 @@ test("fallback article rejection is included in the skipped result", async () =>
   expect(f.wp.posts).toEqual([]);
 });
 
-test("deny list and safety classification run before any fallback decoding", async () => {
+test("safety classification runs before any fallback decoding", async () => {
   const f = await newsFixture();
   const denied = "인기 드라마 신규 공개";
   f.google.feed = clusterFeed(f.server.url.toString(), [
-    { headline: "대통령 선거 토론", ids: ["denied1", "denied2"] },
     { headline: denied, ids: ["unsafe1", "unsafe2"] },
     { headline: HEADLINE, ids: ["a", "b"] },
   ]);
