@@ -42,7 +42,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `chooseTopics` screens Trends and feeds before yielding: `classify` marks each safe topic `lasting`
   (still searched in weeks) and suggests a category; lasting topics from both go first, then the rest
   of Trends, then feeds; within a provider `TOPIC_PRIORITY` breaks ties. Google News stays last.
-- `chat()` resends a timed-out request (3 attempts); `http-*` failures go once to `LLM_FALLBACK_MODEL`
+- `chat()` resends a timed-out request (3 attempts); `http-*` failures walk the comma-separated `LLM_FALLBACK_MODEL` chain in order
   (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
   `json_object` instead of strict `json_schema` for models that stall. Replies Zod-checked.
 - One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.

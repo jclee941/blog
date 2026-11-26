@@ -145,7 +145,8 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   CLIProxyAPI gemini-web, shared with the YouTube automation). Its redeploys rename ids without
   notice (`gemini-app-*` gone 2026-11-23, `gemini-neon`/`gemini-hydrogen` gone 2026-11-26): every
   model call then fails `http-400` (`model_not_found`); check `GET /v1/models` first.
-  `LLM_FALLBACK_MODEL=gemini-4-hydrogen` answers when neon fails at the HTTP level.
+  `LLM_FALLBACK_MODEL` is an ordered, comma-separated chain asked in turn while calls fail at
+  the HTTP level.
   Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
   repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
