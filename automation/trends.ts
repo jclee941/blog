@@ -125,17 +125,12 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
  * Try Trends once, then at most six Google News clusters. Yield safety-approved candidates with
  * lazy source collection so article rejections share budgets instead of restarting discovery.
  */
-export async function* chooseTopics(context: TrendContext, id: ArticleId) {
+export async function* chooseTopics(
+  context: TrendContext,
+  id: ArticleId,
+  onPhaseFailure: (phase: Candidate["kind"], error: unknown, classifying: boolean) => void,
+) {
   const { store, env, signal } = context;
-  const feed = FeedSchema.parse(
-    Bun.XML.parse(
-      await request(env.TRENDS_RSS_URL, {
-        timeout: env.HTTP_TIMEOUT_MS,
-        maxBytes: env.SOURCE_MAX_BYTES,
-        signal,
-      }),
-    ),
-  );
   const deny = DenyListSchema.parse(await Bun.file(env.TRENDS_DENY_PATH).json()).terms.map(
     normalize,
   );
@@ -143,54 +138,71 @@ export async function* chooseTopics(context: TrendContext, id: ArticleId) {
   const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
   for (const phase of ["trends", "google-news"] as const) {
-    let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
-    let limit: number;
-    switch (phase) {
-      case "trends":
-        topics = feed.rss.channel.item.toSorted((a, b) => b.traffic - a.traffic);
-        limit = env.TRENDS_MAX_CANDIDATES;
-        break;
-      case "google-news":
-        if (!env.GOOGLE_NEWS_FALLBACK) return;
-        topics = googleNews(env, signal);
-        limit = MAX_GOOGLE_NEWS_CLUSTERS;
-        break;
-      default:
-        assertNever(phase);
-    }
-    const candidates: Candidate[] = [];
-    for await (const topic of topics) {
-      const keyword = normalize(topic.keyword);
-      if (
-        topic.news.length < MIN_SOURCES ||
-        keyword === "" ||
-        seen.has(keyword) ||
-        covered(store, approved, topic) ||
-        recent.some((a) => retellsStory(topic, a)) ||
-        store.jobs.get(rejectedKey(id, topic.keyword))?.status === "succeeded" ||
-        [topic.keyword, ...topic.news.map((n) => n.title)].some((text) =>
-          deny.some((term) => normalize(text).includes(term)),
+    let classifying = false;
+    let ordered: readonly Candidate[];
+    try {
+      let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
+      let limit: number;
+      switch (phase) {
+        case "trends": {
+          const body = await request(env.TRENDS_RSS_URL, {
+            timeout: env.HTTP_TIMEOUT_MS,
+            maxBytes: env.SOURCE_MAX_BYTES,
+            signal,
+          });
+          const feed = FeedSchema.parse(Bun.XML.parse(body));
+          topics = feed.rss.channel.item.toSorted((a, b) => b.traffic - a.traffic);
+          limit = env.TRENDS_MAX_CANDIDATES;
+          break;
+        }
+        case "google-news":
+          if (!env.GOOGLE_NEWS_FALLBACK) return;
+          topics = googleNews(env, signal);
+          limit = MAX_GOOGLE_NEWS_CLUSTERS;
+          break;
+        default:
+          assertNever(phase);
+      }
+      const candidates = new Map<string, Candidate>();
+      for await (const topic of topics) {
+        const keyword = normalize(topic.keyword);
+        if (
+          topic.news.length < MIN_SOURCES ||
+          keyword === "" ||
+          seen.has(keyword) ||
+          candidates.has(keyword) ||
+          covered(store, approved, topic) ||
+          recent.some((a) => retellsStory(topic, a)) ||
+          store.jobs.get(rejectedKey(id, topic.keyword))?.status === "succeeded" ||
+          [topic.keyword, ...topic.news.map((n) => n.title)].some((text) =>
+            deny.some((term) => normalize(text).includes(term)),
+          )
         )
-      )
-        continue;
-      seen.add(keyword);
-      candidates.push(topic);
-      if (candidates.length === limit) break;
+          continue;
+        candidates.set(keyword, topic);
+        if (candidates.size === limit) break;
+      }
+      if (!candidates.size) continue;
+      classifying = true;
+      const allowed = await classify(
+        [...candidates.values()].map((t) => ({
+          keyword: t.keyword,
+          headlines: t.news.slice(0, MAX_NEWS_PER_TREND).map((n) => n.title),
+        })),
+        env,
+        signal,
+      );
+      // A failed batch did not vet its topics; do not hide them from the next phase.
+      for (const keyword of candidates.keys()) seen.add(keyword);
+      // The priority category goes first; a stable sort keeps traffic/section order otherwise.
+      const rank = (t: Candidate) => (allowed.get(t.keyword) === env.TOPIC_PRIORITY ? 0 : 1);
+      ordered = [...candidates.values()]
+        .filter((t) => allowed.has(t.keyword))
+        .toSorted((a, b) => rank(a) - rank(b));
+    } catch (error) {
+      onPhaseFailure(phase, error, classifying);
+      continue;
     }
-    if (!candidates.length) continue;
-    const allowed = await classify(
-      candidates.map((t) => ({
-        keyword: t.keyword,
-        headlines: t.news.slice(0, MAX_NEWS_PER_TREND).map((n) => n.title),
-      })),
-      env,
-      signal,
-    );
-    // The priority category goes first; a stable sort keeps traffic/section order otherwise.
-    const rank = (t: Candidate) => (allowed.get(t.keyword) === env.TOPIC_PRIORITY ? 0 : 1);
-    const ordered = candidates
-      .filter((t) => allowed.has(t.keyword))
-      .toSorted((a, b) => rank(a) - rank(b));
     for (const topic of ordered) {
       yield {
         keyword: topic.keyword,

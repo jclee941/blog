@@ -47,12 +47,15 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Tag reuse: `generate()` sends `existingTags` (`recentTags`: <=40 tags of approved articles from the
   last 30 days, most used first; local store only) so tag archives grow into hubs.
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
-- `selectArticle`: prepare -> write -> validate per candidate (Trends, then Google News); a local
-  `WorkerError` tries the next; global codes, model 401/403/404/405/415, other errors propagate.
-  A model reply that fails to parse is `invalid-model-output` (`modelOutput()`), so it stays local.
-- Only permanent rejections are remembered (`rejectTrend`). All-transient -> retryable
-  `all-candidates-transient`; else `skipped` / `no-eligible-trend` with a `rejected` list.
-  Every rejection also logs a `candidate-rejected` warning, even when a later candidate publishes.
+- `selectArticle`: a local discovery or classifier failure logs `phase-rejected` and advances to the
+  next phase (Trends, then Google News). If no candidate is selected, any phase failure is retryable.
+- Per candidate, prepare -> write -> validate; local `WorkerError`s and Zod/JSON errors (mapped to
+  `invalid-external-data`) log `candidate-rejected` and advance to the next candidate. Global codes,
+  model 401/403/404/405/415, cancellation, storage failures and unexpected errors still propagate.
+- Generation `http-*` errors other than model configuration failures are retryable, even for 400.
+  Only permanent candidate rejections are remembered (`rejectTrend`). Exhaustion with a retryable
+  failure gives `all-candidates-transient` (or `remaining-candidates-transient` if some candidates
+  were permanently rejected). Otherwise it gives `skipped` / `no-eligible-trend` with a `rejected` list.
 - Images stop at the first failed role: no featured image -> none; a failed body figure keeps the
   earlier ones (warning carries `role`).
 - News/citation fetches follow <=3 same-registrable-domain redirects; model and WordPress never do.
