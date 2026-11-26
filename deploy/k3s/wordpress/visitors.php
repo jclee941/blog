@@ -1,5 +1,5 @@
 <?php
-// Visitor report to the blog's Telegram topic (CronJob "visitors", deploy/k3s/jobs.yaml).
+// Visitor report to the blog's Telegram topic (CronJob "blog-visitors", deploy/k3s/jobs.yaml).
 // Reads GA4 through blog_visitor_stats() (mu-plugin blog-analytics.php, Site Kit inside WordPress),
 // so it needs no Google credential of its own. Site Kit checks capabilities while plugins load, so
 // the admin user is set on plugins_loaded before wp-load.php runs. Telegram settings come from Secret "blog-telegram" mounted as files; the

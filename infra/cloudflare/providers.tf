@@ -2,7 +2,7 @@
 # blog. It is never a Terraform variable, so it cannot reach plans.
 provider "cloudflare" {}
 
-# In-cluster ServiceAccount (blog/runner) in CI; this provider manages only the
+# In-cluster ServiceAccount (blog/blog-runner) in CI; this provider manages only the
 # connector Secret in namespace blog.
 provider "kubernetes" {}
 

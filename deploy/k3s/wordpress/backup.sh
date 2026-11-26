@@ -1,5 +1,5 @@
 #!/bin/bash
-# Daily WordPress backup (CronJob "backup", mariadb image): a consistent InnoDB dump of the
+# Daily WordPress backup (CronJob "blog-backup", mariadb image): a consistent InnoDB dump of the
 # wordpress database plus a tar of wp-content, written to the blog-backup claim as
 # /backup/wordpress/<UTC timestamp>/{db.sql.gz,wp-content.tar.gz,SHA256SUMS}. A set is renamed into
 # place only when complete; the newest 7 complete sets are kept.

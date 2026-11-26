@@ -5,7 +5,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: default-deny
+  name: blog-default-deny
   namespace: blog
 spec:
   podSelector: {}
@@ -14,7 +14,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-dns
+  name: blog-allow-dns
   namespace: blog
 spec:
   podSelector: {}
@@ -37,7 +37,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: wordpress
+  name: blog-wordpress
   namespace: blog
 spec:
   podSelector:
@@ -75,7 +75,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: mariadb
+  name: blog-db
   namespace: blog
 spec:
   podSelector:
@@ -104,7 +104,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: cloudflared
+  name: blog-cloudflared
   namespace: blog
 spec:
   podSelector:
@@ -135,7 +135,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: worker
+  name: blog-worker
   namespace: blog
 spec:
   podSelector:
@@ -182,7 +182,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: wp-setup
+  name: blog-wp-setup
   namespace: blog
 spec:
   podSelector:
@@ -223,7 +223,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: backup
+  name: blog-backup
   namespace: blog
 spec:
   podSelector:
@@ -242,7 +242,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: visitors
+  name: blog-visitors
   namespace: blog
 spec:
   podSelector:

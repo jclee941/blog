@@ -67,7 +67,7 @@ configMapGenerator:
       - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080
   # WordPress configuration shared by the Deployment and the setup Job. wp-config.php reads every
   # WORDPRESS_* value at runtime; *_FILE values point at mounted Secret files, never values.
-  - name: wordpress-env
+  - name: blog-wordpress-env
     namespace: blog
     literals:
       - TZ=Asia/Seoul
@@ -86,22 +86,22 @@ configMapGenerator:
       - WORDPRESS_NONCE_SALT_FILE=/run/secrets/blog-wp-keys/NONCE_SALT
     files:
       - WORDPRESS_CONFIG_EXTRA=wordpress/config-extra.php
-  - name: wordpress-mu-plugins
+  - name: blog-wordpress-mu-plugins
     namespace: blog
     files:
       - wordpress/blog-analytics.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
       - wordpress/blog-magazine.css
-  - name: wordpress-php
+  - name: blog-wordpress-php
     namespace: blog
     files:
       - wordpress/php.ini
-  - name: wordpress-apache
+  - name: blog-wordpress-apache
     namespace: blog
     files:
       - wordpress/apache-blog.conf
-  - name: wordpress-scripts
+  - name: blog-wordpress-scripts
     namespace: blog
     files:
       - wordpress/core.sh

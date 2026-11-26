@@ -27,7 +27,7 @@ case "${GITHUB_EVENT_NAME:-}" in push | workflow_dispatch) ;; *) die "event ${GI
 
 # 2. Tooling and in-cluster identity (no kubeconfig fallback).
 for c in terraform kubectl jq curl base64; do command -v "$c" >/dev/null || die "missing command: $c"; done
-[ -n "${KUBERNETES_SERVICE_HOST:-}" ] || die "not running inside the cluster (blog/runner ServiceAccount required)"
+[ -n "${KUBERNETES_SERVICE_HOST:-}" ] || die "not running inside the cluster (blog/blog-runner ServiceAccount required)"
 
 # 3. Backend access: Secret + Lease in the state namespace, nothing else assumed.
 can() { [ "$(kubectl auth can-i "$1" "$2" -n "$STATE_NS" 2>/dev/null || true)" = "yes" ]; }

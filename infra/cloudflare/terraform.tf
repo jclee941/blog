@@ -19,7 +19,7 @@ terraform {
   # State lives in Secret tfstate-default-cloudflare and is locked through
   # Lease lock-tfstate-default-cloudflare, both in namespace blog.
   # Credentials are never written here: CI exports KUBE_IN_CLUSTER_CONFIG=true
-  # and uses the blog/runner ServiceAccount token.
+  # and uses the blog/blog-runner ServiceAccount token.
   backend "kubernetes" {
     secret_suffix = "cloudflare"
     namespace     = "blog"

@@ -14,11 +14,11 @@
 # Only repository workflows from jclee941/blog can reach this runner.
 #
 # The ServiceAccount token is mounted on purpose: infra/cloudflare authenticates to Kubernetes in-cluster
-# as blog/runner. See rbac.yaml for Terraform state, tunnel token and job monitoring grants.
+# as blog/blog-runner. See rbac.yaml for Terraform state, tunnel token and job monitoring grants.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: runner
+  name: blog-runner
   namespace: blog
 automountServiceAccountToken: false
 ---
@@ -28,19 +28,22 @@ metadata:
   name: blog-runner
   namespace: blog
   labels:
-    app.kubernetes.io/name: blog-runner
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: runner
 spec:
   serviceName: blog-runner
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: blog-runner
+      app.kubernetes.io/name: blog
+      app.kubernetes.io/component: runner
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: blog-runner
+        app.kubernetes.io/name: blog
+        app.kubernetes.io/component: runner
     spec:
-      serviceAccountName: runner
+      serviceAccountName: blog-runner
       automountServiceAccountToken: true
       enableServiceLinks: false
       terminationGracePeriodSeconds: 60

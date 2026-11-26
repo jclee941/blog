@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-time and repeatable WordPress bootstrap, run by the PostSync Job "wp-setup" (wp-setup.yaml).
+# One-time and repeatable WordPress bootstrap, run by the PostSync Job "blog-wp-setup" (wp-setup.yaml).
 # Idempotent: every step checks state first. Opinionated defaults (theme, comments, permalinks,
 # timezone, Site Kit activation) are applied once, recorded in option blog_setup_version, so later
 # changes made in wp-admin are not reverted by the next sync. Categories, the publisher account and

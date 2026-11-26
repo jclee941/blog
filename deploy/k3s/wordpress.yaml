@@ -10,7 +10,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: wordpress
+  name: blog-wordpress
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -82,7 +82,7 @@ spec:
           image: docker.io/library/wordpress:7.1.4-php8.5-apache@sha256:ad1f0968c4241a683a6ca827b2b584fb6a27aecc899641f5b2cac56ece8a8472
           envFrom:
             - configMapRef:
-                name: wordpress-env
+                name: blog-wordpress-env
           ports:
             - name: http
               containerPort: 80
@@ -165,16 +165,16 @@ spec:
             claimName: wp-content
         - name: mu-plugins
           configMap:
-            name: wordpress-mu-plugins
+            name: blog-wordpress-mu-plugins
         - name: php-ini
           configMap:
-            name: wordpress-php
+            name: blog-wordpress-php
         - name: apache-conf
           configMap:
-            name: wordpress-apache
+            name: blog-wordpress-apache
         - name: scripts
           configMap:
-            name: wordpress-scripts
+            name: blog-wordpress-scripts
         - name: db-secret
           secret:
             secretName: blog-db

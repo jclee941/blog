@@ -4,11 +4,11 @@
 # Init container "core" (wordpress/core.sh) copies core files and wp-config from the same pinned
 # WordPress image into an emptyDir, so WP-CLI runs against exactly the served version and config.
 # The only Kubernetes credential is a short-lived projected token mounted into the setup container;
-# Role wp-setup lets it write only Secret blog-wp-publisher (create cannot be limited by name).
+# Role blog-wp-setup lets it write only Secret blog-wp-publisher (create cannot be limited by name).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: wp-setup
+  name: blog-wp-setup
   namespace: blog
   labels:
     app.kubernetes.io/name: blog
@@ -67,7 +67,7 @@ spec:
           command: ["/bin/sh", "/scripts/wp-setup.sh"]
           envFrom:
             - configMapRef:
-                name: wordpress-env
+                name: blog-wordpress-env
           env:
             - name: POD_NAMESPACE
               valueFrom:
@@ -119,10 +119,10 @@ spec:
             claimName: wp-content
         - name: mu-plugins
           configMap:
-            name: wordpress-mu-plugins
+            name: blog-wordpress-mu-plugins
         - name: scripts
           configMap:
-            name: wordpress-scripts
+            name: blog-wordpress-scripts
         - name: db-secret
           secret:
             secretName: blog-db
