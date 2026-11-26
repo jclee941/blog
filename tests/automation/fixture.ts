@@ -43,6 +43,7 @@ export async function fixture() {
     modelDeny: [] as string[],
     // Category the safety classifier suggests per keyword; omitted keywords get none.
     modelCategories: {} as Record<string, string>,
+    invalidClassificationFor: "",
     classifyCount: 0,
     // response_format.type and model of every model call, in order.
     responseFormats: [] as string[],
@@ -167,6 +168,8 @@ export async function fixture() {
         }
         if (topics.success) {
           state.classifyCount++;
+          if (topics.data.topics.some(({ keyword }) => keyword === state.invalidClassificationFor))
+            return completion({});
           const decisions = topics.data.topics.map(({ keyword }) => ({
             keyword,
             allow: !state.modelDeny.includes(keyword),

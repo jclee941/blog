@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { ArticleIdSchema, BlogStore, StorageError } from "../../src/core";
 import { selectArticle } from "../../automation/candidates";
 import { WorkerError } from "../../automation/http";
@@ -132,13 +132,11 @@ test("a source's forbidden response is local to its candidate", async () => {
   expect(f.wp.posts).toHaveLength(1);
 });
 
-test("a Google News candidate generation failure allows its next cluster to publish", async () => {
-  const f = await candidatesFixture();
-  f.state.feed = "<rss><channel><title>Empty Trends</title></channel></rss>";
-  f.google.feed = `<rss><channel>${[
-    [A, "a"],
-    [B, "b"],
-  ]
+function googleNewsFeed(
+  f: Awaited<ReturnType<typeof candidatesFixture>>,
+  topics: [string, string][],
+) {
+  f.google.feed = `<rss><channel>${topics
     .map(
       ([headline, prefix]) =>
         `<item><title>${headline}</title><description><![CDATA[<ol>${[1, 2]
@@ -149,7 +147,111 @@ test("a Google News candidate generation failure allows its next cluster to publ
           .join("")}</ol>]]></description></item>`,
     )
     .join("")}</channel></rss>`;
-  for (const id of ["a1", "a2", "b1", "b2"]) f.google.publishers[id] = `${f.server.url}news/${id}`;
+  for (const [, prefix] of topics) {
+    for (const i of [1, 2])
+      f.google.publishers[`${prefix}${i}`] = `${f.server.url}news/${prefix}${i}`;
+  }
+}
+
+test("an invalid Trends safety reply leaves the job retryable and allows Google News to publish", async () => {
+  const f = await candidatesFixture();
+  const env = { ...f.env, GOOGLE_NEWS_FALLBACK: true };
+  f.state.invalidClassificationFor = A;
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+
+  const failure = await run({ command: "daily" }, env).catch((error: unknown) => error);
+  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({
+    status: "retryable",
+    result: null,
+    error: "all-candidates-transient",
+  });
+  expect(failure).toMatchObject({ transient: true });
+  expect(f.google.sections).toHaveLength(6);
+  expect(f.wp.posts).toHaveLength(0);
+  expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    expect.objectContaining({
+      code: "phase-rejected",
+      phase: "trends",
+      cause: "invalid-model-output",
+    }),
+  ]);
+
+  googleNewsFeed(f, [[B, "b"]]);
+  const result = await run({ command: "daily" }, env);
+  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2, result });
+  expect(f.wp.posts.map(({ id }) => String(id))).toEqual([result]);
+});
+
+test("a Google News cluster publishes in the same run after an invalid Trends safety reply", async () => {
+  const f = await candidatesFixture();
+  f.state.invalidClassificationFor = A;
+  googleNewsFeed(f, [[B, "b"]]);
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+
+  const result = await run({ command: "daily" }, { ...f.env, GOOGLE_NEWS_FALLBACK: true });
+  expect(f.wp.posts.map(({ id }) => String(id))).toEqual([result]);
+  expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    expect.objectContaining({ code: "phase-rejected", phase: "trends" }),
+  ]);
+});
+
+test("invalid candidate preparation data is recorded without failing the daily job", async () => {
+  const f = await candidatesFixture();
+  // The feed parses the finite count before applying the traffic multiplier. The pick rejects Infinity.
+  f.state.feed = f.state.feed.replace("1000+", `${"9".repeat(308)}M+`);
+  f.state.news["b1"] = 403;
+
+  const result = await run({ command: "daily" }, f.env);
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [
+      { keyword: A, code: "invalid-external-data" },
+      { keyword: B, code: "http-403" },
+    ],
+  });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", result });
+  expect(f.wp.posts).toHaveLength(0);
+});
+
+test("model gateway HTTP 400 leaves exhausted candidates reusable on a retry", async () => {
+  const f = await candidatesFixture();
+  f.state.generationStatus = { [A]: 400, [B]: 400 };
+
+  const failure = await run({ command: "daily" }, f.env).catch((error: unknown) => error);
+  expect(failure).toMatchObject({
+    code: "all-candidates-transient",
+    transient: true,
+    rejected: [
+      { keyword: A, code: "http-400" },
+      { keyword: B, code: "http-400" },
+    ],
+  });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({
+    status: "retryable",
+    result: null,
+    error: "all-candidates-transient",
+  });
+  expect(f.wp.posts).toHaveLength(0);
+
+  f.state.generationStatus = {};
+  const result = await run({ command: "daily" }, f.env);
+  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2, result });
+  expect(f.wp.posts.map(({ id }) => String(id))).toEqual([result]);
+});
+
+test("a Google News candidate generation failure allows its next cluster to publish", async () => {
+  const f = await candidatesFixture();
+  f.state.feed = "<rss><channel><title>Empty Trends</title></channel></rss>";
+  googleNewsFeed(f, [
+    [A, "a"],
+    [B, "b"],
+  ]);
   f.state.generationStatus[A] = 302;
   await run({ command: "daily" }, { ...f.env, GOOGLE_NEWS_FALLBACK: true });
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });

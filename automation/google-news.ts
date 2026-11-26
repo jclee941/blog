@@ -42,6 +42,7 @@ export type GoogleNewsCluster = {
 export async function* googleNews(env: Settings, signal: AbortSignal) {
   const start = Math.floor(Math.random() * SECTIONS.length);
   const feeds: z.infer<typeof ItemSchema>[][] = [];
+  let failure: WorkerError | z.ZodError | SyntaxError | undefined;
   for (const section of [...SECTIONS.slice(start), ...SECTIONS.slice(0, start)]) {
     // Section URLs now redirect within news.google.com to /rss/topics/<id>. A section that still
     // fails is skipped: the fallback works from whatever sections answer.
@@ -57,10 +58,20 @@ export async function* googleNews(env: Settings, signal: AbortSignal) {
       );
       feeds.push(FeedSchema.parse(Bun.XML.parse(body)).rss.channel.item);
     } catch (error) {
-      if (error instanceof WorkerError || error instanceof z.ZodError) continue;
-      throw error;
+      signal.throwIfAborted();
+      if (
+        !(
+          error instanceof WorkerError ||
+          error instanceof z.ZodError ||
+          error instanceof SyntaxError
+        )
+      )
+        throw error;
+      failure ??= error;
     }
   }
+  // An empty healthy feed is valid, but no readable feeds means discovery failed.
+  if (!feeds.length && failure) throw failure;
   for (let index = 0; index < Math.max(...feeds.map((feed) => feed.length)); index++) {
     for (const feed of feeds) {
       const item = feed[index];
