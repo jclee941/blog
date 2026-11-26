@@ -9,6 +9,8 @@ import { classify } from "./model";
 import { decodePublisher, googleNews, MAX_GOOGLE_NEWS_CLUSTERS } from "./google-news";
 import type { GoogleNewsCluster } from "./google-news";
 import { many } from "./rss";
+import { feedClusters, storyTokens } from "./feeds";
+import type { FeedCluster } from "./feeds";
 
 // A trend is written about only when at least this many of its news links yield article text.
 const MIN_SOURCES = 2;
@@ -57,7 +59,7 @@ const PickSchema = z.strictObject({
   config: SourcesSchema,
 });
 type Trend = z.output<typeof TrendSchema>;
-type Candidate = Trend | GoogleNewsCluster;
+type Candidate = Trend | GoogleNewsCluster | FeedCluster;
 export type TrendPick = z.infer<typeof PickSchema>;
 export type TrendContext = {
   readonly store: BlogStore;
@@ -78,22 +80,11 @@ const normalize = (text: string) =>
     .replace(/[\s\p{P}\p{S}]+/gu, "");
 
 /**
- * Words that can identify a story. Counts, dates and ordinals ("3분기", "20일", "2027학년도") start
- * with a digit and recur across unrelated news, and one-letter fragments are mostly particles.
- */
-const storyTokens = (text: string) =>
-  text
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[\s\p{P}\p{S}]+/u)
-    .filter((token) => /^(?!\p{Nd}).{2,}$/su.test(token));
-
-/**
  * Whether a candidate re-tells the story of an article published within STORY_WINDOW_MS: it links
  * a page the article cites, its top headline shares MIN_SHARED_HEADLINE_TOKENS words with the
  * article's title and tags, or the whole Trends search term is one of the article's tags (a single
  * shared word such as a company name would block that company's unrelated news). Google
- * News keywords are whole headlines, so only the headline rule applies to them.
+ * News and feed keywords are whole headlines, so only the URL and headline rules apply to them.
  */
 export function retellsStory(
   topic: Pick<Candidate, "kind" | "keyword" | "news">,
@@ -121,8 +112,9 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 }
 
 /**
- * Try Trends once, then at most six Google News clusters. Yield safety-approved candidates with
- * lazy source collection so article rejections share budgets instead of restarting discovery.
+ * Try Trends once, then at most six feed clusters, then at most six Google News clusters. Yield
+ * safety-approved candidates with lazy source collection so article rejections share budgets
+ * instead of restarting discovery.
  */
 export async function* chooseTopics(
   context: TrendContext,
@@ -133,7 +125,7 @@ export async function* chooseTopics(
   const approved = store.content.listApproved();
   const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
-  for (const phase of ["trends", "google-news"] as const) {
+  for (const phase of ["trends", "feeds", "google-news"] as const) {
     let classifying = false;
     let ordered: readonly Candidate[];
     try {
@@ -151,6 +143,11 @@ export async function* chooseTopics(
           limit = env.TRENDS_MAX_CANDIDATES;
           break;
         }
+        case "feeds":
+          if (!env.FEED_TOPICS) continue;
+          topics = feedClusters(env);
+          limit = MAX_GOOGLE_NEWS_CLUSTERS;
+          break;
         case "google-news":
           if (!env.GOOGLE_NEWS_FALLBACK) return;
           topics = googleNews(env, signal);
@@ -251,6 +248,7 @@ async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
       let url: string;
       switch (trend.kind) {
         case "trends":
+        case "feeds":
           url = news.url;
           break;
         case "google-news":

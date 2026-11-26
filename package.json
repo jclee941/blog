@@ -13,7 +13,8 @@
     "test:core": "bun test --timeout 30000 ./tests/core",
     "worker": "bun run automation/cli.ts",
     "job:daily": "bun run automation/cli.ts daily",
-    "job:digest": "bun run automation/cli.ts digest"
+    "job:digest": "bun run automation/cli.ts digest",
+    "job:feeds": "bun run automation/cli.ts feeds"
   },
   "dependencies": {
     "ky": "2.2.0",

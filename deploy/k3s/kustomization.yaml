@@ -39,6 +39,10 @@ configMapGenerator:
       - TMPDIR=/tmp
       - BLOG_DATA_DIR=/data
       - SOURCE_CONFIG_PATH=/app/config/sources.json
+      - FEED_CONFIG_PATH=/app/config/feeds.json
+      - FEED_RETENTION_HOURS=168
+      - FEED_WINDOW_HOURS=12
+      - FEED_TOPICS=true
       - HTTP_TIMEOUT_MS=15000
       - SOURCE_MAX_BYTES=500000
       - SOURCE_MAX_AGE_HOURS=168

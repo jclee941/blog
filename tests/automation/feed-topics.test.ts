@@ -1,0 +1,102 @@
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { BlogStore } from "../../src/core";
+import type { Settings } from "../../automation/config";
+import { collectFeeds } from "../../automation/feeds";
+import { run } from "../../automation/worker";
+import { fixture } from "./fixture";
+
+const HOUR = 3600000;
+const PAGE = `<article><p>${"예약 작업은 동시 실행을 제어해야 합니다. ".repeat(20)}</p></article>`;
+const GOOGLE_HEADLINE = "새로운 우주 관측 장비 공개";
+
+const rss = (items: readonly { title: string; url: string; hoursAgo: number }[]) =>
+  `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Feed</title>${items
+    .map(
+      (i) =>
+        `<item><title><![CDATA[${i.title}]]></title><link>${i.url}</link><pubDate>${new Date(Date.now() - i.hoursAgo * HOUR).toUTCString()}</pubDate></item>`,
+    )
+    .join("")}</channel></rss>`;
+
+async function feedFixture(titles: { a: string; b: string }) {
+  const f = await fixture();
+  const base = f.server.url.toString();
+  f.state.feed = "<rss><channel><title>Trends</title></channel></rss>";
+  for (const id of ["a", "b", "g1", "g2"]) f.state.news[id] = PAGE;
+  for (const id of ["g1", "g2"]) f.google.publishers[id] = `${base}news/${id}`;
+  f.google.feed = `<rss><channel><item><title>${GOOGLE_HEADLINE}</title><description><![CDATA[<ol>${[
+    "g1",
+    "g2",
+  ]
+    .map(
+      (id, index) =>
+        `<li><a href="${base}rss/articles/${id}?oc=5">${GOOGLE_HEADLINE} ${id}</a> <font>언론사 ${index}</font></li>`,
+    )
+    .join("")}</ol>]]></description></item></channel></rss>`;
+  f.state.news["feed-a.xml"] = rss([{ title: titles.a, url: `${base}news/a`, hoursAgo: 1 }]);
+  f.state.news["feed-b.xml"] = rss([{ title: titles.b, url: `${base}news/b`, hoursAgo: 2 }]);
+  const list = join(f.root, "feeds.json");
+  await Bun.write(
+    list,
+    JSON.stringify({
+      feeds: [
+        { url: `${base}news/feed-a.xml`, outlet: "가신문", category: "tech" },
+        { url: `${base}news/feed-b.xml`, outlet: "나일보", category: "tech" },
+      ],
+    }),
+  );
+  const env: Settings = {
+    ...f.env,
+    FEED_CONFIG_PATH: list,
+    TOPIC_MODE: "trends",
+    GOOGLE_NEWS_FALLBACK: true,
+  };
+  await collectFeeds(env, AbortSignal.timeout(10000));
+  return { ...f, env, base };
+}
+
+function approvedSources(root: string) {
+  using store = new BlogStore({ root });
+  return store.content.listApproved().map((a) => a.sources.map((s) => s.url));
+}
+
+const STORY = { a: "새 관측 위성 발사 성공", b: "관측 위성 발사 성공적 마무리" };
+
+test("without an eligible trend a two-outlet feed cluster is posted before Google News", async () => {
+  const f = await feedFixture(STORY);
+  await run({ command: "daily" }, f.env);
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([[`${f.base}news/a`, `${f.base}news/b`]]);
+  expect({ posts: f.wp.posts.length, sections: f.google.sections }).toEqual({
+    posts: 1,
+    sections: [],
+  });
+});
+
+test("FEED_TOPICS=false goes straight from Trends to Google News", async () => {
+  const f = await feedFixture(STORY);
+  await run({ command: "daily" }, { ...f.env, FEED_TOPICS: false });
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([[`${f.base}news/g1`, `${f.base}news/g2`]]);
+  expect(f.google.sections).toHaveLength(6);
+});
+
+test("a feed cluster that retells a recently approved article is skipped before classifying", async () => {
+  // The source-list article is titled "자동화 실행 first" and tagged "크론"; the feed headline
+  // shares two story words with it without being covered by keyword.
+  const f = await feedFixture({ a: "자동화 실행 크론 점검 강화", b: "크론 자동화 실행 점검 결과" });
+  await run({ command: "daily" }, { ...f.env, TOPIC_MODE: "sources" });
+  expect(f.wp.posts).toHaveLength(1);
+  const classified = f.state.classifyCount;
+  const result = await run(
+    { command: "daily", key: "feed-retell", forceNew: true },
+    { ...f.env, GOOGLE_NEWS_FALLBACK: false },
+  );
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
+  expect({ posts: f.wp.posts.length, classified: f.state.classifyCount }).toEqual({
+    posts: 1,
+    classified,
+  });
+});

@@ -18,7 +18,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list
+├── config/          # sources.json allow-list, feeds.json (51 feeds from 25 Korean outlets)
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
@@ -39,7 +39,8 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                         |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                      |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                       |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *`, `backup` `0 4 * * *` KST                                                                              |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `daily` `10 * * * *`, `digest` `30 21 * * *`, `visitors` `0 22 * * *`, `backup` `0 4 * * *` KST, `feeds` `*/15 * * * *`                                                      |
+| Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `selectArticle` clusters it (2+ outlets)                                                                            |
 | Evening digest post          | `automation/digest.ts`                                                                         | key `digest:YYYY-MM-DD` (KST), category `digest`, no model call                                                                                                              |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                    |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, NewsArticle/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver endpoint), Naver verification, ads.txt, sitemap scope |
@@ -122,13 +123,15 @@ bun run test           # all suites; needs kubectl (kustomize) + terraform 1.15.
 .cicd/build.sh identity   # print image tag, no Docker
 ops/validate.sh [--server]
 bun run job:daily | bun run worker publish|refresh <id> [key]
+bun run job:feeds             # collect config/feeds.json into feeds.sqlite (no lease, no model)
 bun run job:digest [YYYY-MM-DD]   # the Korean day's digest post; <3 articles -> skipped
 bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this period
 ```
 
 ## NOTES
 
-- No eligible trend -> Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
+- Topic order: Trends, then own feed clusters (`FEED_TOPICS=true`), then Google News clusters
+  (`GOOGLE_NEWS_FALLBACK=true`); still none -> `skipped`.
   Deployed `TOPIC_PRIORITY=none` keeps the trend feed order (the code default `economy` would try
   economy candidates first).
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
@@ -143,7 +146,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/daily` with an operator key.
-- `blog-data` (worker state, post-id mapping) is NOT backed up; slug adoption prevents duplicates.
+- `blog-data` (worker state, post-id mapping, `feeds.sqlite`) is NOT backed up; slug adoption prevents duplicates.
   WordPress DB + wp-content back up daily at 04:00 to the `blog-backup` claim (7 sets).
 - NetworkPolicy enforcement on the cluster is unproven; don't rely on it as the only control.
 - GA4 via Site Kit REST in-pod needs the admin user set before plugins load (pre-seeded

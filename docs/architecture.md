@@ -3,7 +3,7 @@
 blog.jclee.me ("오늘의 온도", a Korean news explainer blog with a warm serif theme) is a WordPress
 site (theme GeneratePress, plugin Site Kit by Google) running in the k3s namespace `blog`
 (`deploy/k3s`, see `ops/README.md`). This repository additionally ships the automated writer: a
-Bun 1.4.4 worker that picks a trending Korean topic (Google Trends KR, then Google News), collects
+Bun 1.4.4 worker that picks a trending Korean topic (Google Trends KR, then own feed clusters, then Google News), collects
 the news pages behind it, asks the model for one grounded Korean article per configured UTC period
 (one per hour in production), validates it, generates a featured image and in-body illustrations
 and publishes it through the WordPress REST API. Content
@@ -78,6 +78,10 @@ A successful idempotent replay returns the original job result without creating 
 | `TELEGRAM_DIR`          | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
 | `TELEGRAM_API_URL`      | `https://api.telegram.org`                                                                                                     |
 | `GOOGLE_NEWS_FALLBACK`  | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted                                              |
+| `FEED_CONFIG_PATH`      | `config/feeds.json`; feed list for the feed database                                                                           |
+| `FEED_RETENTION_HOURS`  | `168`; feed items kept in `feeds.sqlite` (max 720)                                                                             |
+| `FEED_WINDOW_HOURS`     | `12`; window of recent items clustered into stories (max 72)                                                                   |
+| `FEED_TOPICS`           | `true`; literal `true` or `false`, enabling feed clusters after Trends                                                         |
 | `GOOGLE_NEWS_BASE_URL`  | `https://news.google.com`; Google News feed and decoding endpoint base                                                         |
 | `MAX_NEW_ARTICLES`      | `1`; creation limit per configured period (`0` blocks creation)                                                                |
 | `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                                                      |
@@ -140,7 +144,9 @@ transient the job throws `all-candidates-transient` and stays retryable; otherwi
 as the skipped result below, whose `rejected` list names each candidate keyword and rejection code.
 
 Daily trends selection yields candidates once per run, in traffic order from
-Trends, followed by at most six eligible Google News clusters when
+Trends, then at most six eligible clusters from the self-hosted feed database
+(`FEED_TOPICS=true`; the `feeds` CronJob fills `feeds.sqlite` every 15 minutes, and a cluster
+needs two distinct outlets), followed by at most six eligible Google News clusters when
 `GOOGLE_NEWS_FALLBACK=true`. The fallback fetches BUSINESS, SPORTS, ENTERTAINMENT,
 TECHNOLOGY, SCIENCE and HEALTH section feeds, rotating section priority and
 interleaving their items. Cluster descriptions provide separate outlet links.
