@@ -1,6 +1,6 @@
 # Automated writer
 
-Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then Google News),
+Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then own feed clusters, then Google News),
 collects the news pages behind it, generates one Korean post through the CPA
 (OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
 the REST API. Production runs every hour at minute 10 KST with hourly job keys
@@ -37,6 +37,10 @@ bun test --timeout 30000 ./tests/automation
 | `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
 | `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                     |
 | `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                  |
+| `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category) for the feed database                                                   |
+| `FEED_RETENTION_HOURS`                                                                                                 | `168`; items older than this are deleted from `feeds.sqlite` (max 720)                                                         |
+| `FEED_WINDOW_HOURS`                                                                                                    | `12`; recent items clustered into stories (max 72)                                                                             |
+| `FEED_TOPICS`                                                                                                          | `true`; ask the feed database for stories after Trends; accepts `true` or `false`                                              |
 | `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base                                               |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
@@ -133,7 +137,18 @@ was already published in the current UTC period it stops with `daily-limit-reach
 `--force-new` to write a new post anyway. `--force-new` needs an operator key and does
 not override `MAX_NEW_ARTICLES=0`.
 
-When Trends has no eligible topic, `GOOGLE_NEWS_FALLBACK=true` tries Google News
+### Feed database
+
+`bun run job:feeds` (the `feeds` CronJob, every 15 minutes) reads `FEED_CONFIG_PATH`,
+stores new items in `feeds.sqlite` under `BLOG_DATA_DIR` and deletes items older than
+`FEED_RETENTION_HOURS`. It needs no model key or WordPress credential and skips the writer
+lease. Per-feed failures are reported in the result, not fatal. When Trends has no
+eligible topic and `FEED_TOPICS=true`, daily selection clusters the last `FEED_WINDOW_HOURS`
+of items: headlines sharing two uncommon words form a story, and a story needs two distinct
+outlets. At most six clusters are tried, with the same safety, coverage and rejection checks,
+before Google News.
+
+When Trends and the feed database have no eligible topic, `GOOGLE_NEWS_FALLBACK=true` tries Google News
 clusters from BUSINESS, SPORTS, ENTERTAINMENT, TECHNOLOGY, SCIENCE and HEALTH.
 Section priority rotates randomly per run and their items are interleaved.
 The same safety classifier, coverage and rejection checks run before

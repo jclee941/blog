@@ -459,8 +459,31 @@ describe("blog runtime", () => {
       "backup",
       "daily",
       "digest",
+      "feeds",
       "visitors",
     ]);
+    // The feed collector runs every 15 minutes with a short deadline and no credentials.
+    expect(only(cronPod("feeds").containers, "feeds").command).toEqual([
+      "bun",
+      "automation/cli.ts",
+      "feeds",
+    ]);
+    expect(named(cronJobs, "feeds").spec.suspend).toBeUndefined();
+    expect(named(cronJobs, "feeds").spec["schedule"]).toBe("*/15 * * * *");
+    expect(named(cronJobs, "feeds").spec.jobTemplate.spec["backoffLimit"]).toBe(1);
+    expect(named(cronJobs, "feeds").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(900);
+    expect(only(cronPod("feeds").initContainers, "wait").name).toBe("wait-network");
+    const feedsContainer = only(cronPod("feeds").containers, "feeds");
+    expect(feedsContainer.env).toEqual([]);
+    expect(feedsContainer.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
+    expect(cronPod("feeds").volumes.some((v) => v.secret !== undefined)).toBe(false);
+    const blogEnv = configMap("blog-env").data;
+    expect([
+      blogEnv["FEED_CONFIG_PATH"],
+      blogEnv["FEED_RETENTION_HOURS"],
+      blogEnv["FEED_WINDOW_HOURS"],
+      blogEnv["FEED_TOPICS"],
+    ]).toEqual(["/app/config/feeds.json", "168", "12", "true"]);
     expect(only(cronPod("daily").containers, "daily").command).toEqual([
       "bun",
       "automation/cli.ts",

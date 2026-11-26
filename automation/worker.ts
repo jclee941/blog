@@ -11,8 +11,9 @@ import { rememberTrend, trendPick } from "./trends";
 import { selectArticle } from "./candidates";
 import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
+import { collectFeeds } from "./feeds";
 
-export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh"]);
+export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "feeds"]);
 export class PermanentJobFailure extends WorkerError {
   constructor(
     code: string,
@@ -52,6 +53,10 @@ type RunInput = {
   readonly day?: string;
 };
 export async function run(input: RunInput, env: Settings): Promise<string> {
+  // Feed collection keeps its own database and never contends for the writer lease.
+  if (input.command === "feeds") {
+    return JSON.stringify(await collectFeeds(env, AbortSignal.timeout(600000)));
+  }
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
   const day = z.iso.date().parse(input.day ?? kstDay(new Date()));

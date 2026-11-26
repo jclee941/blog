@@ -8,25 +8,26 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## WHERE TO LOOK
 
-| Task                                  | File             | Notes                                                                |
-| ------------------------------------- | ---------------- | -------------------------------------------------------------------- |
-| CLI arg parsing, exit/JSON line       | `cli.ts`         | Prints one `{"status":...}` line; nonzero exit on failure            |
-| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json` |
-| Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`         |
-| Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                   |
-| Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                               |
-| Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                       |
-| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, safety classifier, remembered picks            |
-| Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`   |
-| Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call  |
-| RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)   |
-| Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding |
-| Illustrations                         | `images.ts`      | gpt-image-2.6 -> WebP; failures are warnings, never block the post   |
-| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)     |
-| Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                      |
-| Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                              |
-| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; `핵심 요약` box first, appends `참고 자료`        |
-| WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                           |
+| Task                                  | File             | Notes                                                                   |
+| ------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
+| CLI arg parsing, exit/JSON line       | `cli.ts`         | Prints one `{"status":...}` line; nonzero exit on failure               |
+| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json`    |
+| Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`            |
+| Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                      |
+| Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                                  |
+| Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                          |
+| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, safety classifier, remembered picks               |
+| Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`      |
+| Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call     |
+| RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)      |
+| Feed database, clusters               | `feeds.ts`       | `collectFeeds` (CronJob), `feedClusters`, `storyTokens`; `feeds.sqlite` |
+| Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding    |
+| Illustrations                         | `images.ts`      | gpt-image-2.6 -> WebP; failures are warnings, never block the post      |
+| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)        |
+| Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                         |
+| Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                                 |
+| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; `핵심 요약` box first, appends `참고 자료`           |
+| WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                              |
 
 ## FLOW FACTS
 
@@ -35,6 +36,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   `daily-limit-reached` unless `--force-new`. `refresh` drafts under `refresh-<digest(key)>`.
 - `digest:YYYY-MM-DD` (`kstDay`), slug `digest-YYYY-MM-DD`: not an `Article` (no sources, not counted);
   <3 posts -> `skipped` / `too-few-articles`; posts deleted in WordPress (404) are left out.
+- `feeds` skips the writer lease and uses its own `/data/feeds.sqlite` (rows older than
+  `FEED_RETENTION_HOURS` are deleted). `feedClusters` groups the last `FEED_WINDOW_HOURS` around
+  each cluster's newest headline (2+ uncommon shared story tokens, no chaining); 2+ outlets each.
 - `chooseTopics` tries `TOPIC_PRIORITY` candidates first per provider; `classify` suggests a category.
 - `chat()` resends a timed-out request (3 attempts); `http-*` failures go once to `LLM_FALLBACK_MODEL`
   (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
@@ -48,7 +52,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   last 30 days, most used first; local store only) so tag archives grow into hubs.
 - Unusable model output retries up to `MAX_OUTPUT_ATTEMPTS = 3` per key, then fails permanently.
 - `selectArticle`: a local discovery or classifier failure logs `phase-rejected` and advances to the
-  next phase (Trends, then Google News). If no candidate is selected, any phase failure is retryable.
+  next phase (Trends, feeds, then Google News). If no candidate is selected, any phase failure is retryable.
 - Per candidate, prepare -> write -> validate; local `WorkerError`s and Zod/JSON errors (mapped to
   `invalid-external-data`) log `candidate-rejected` and advance to the next candidate. Global codes,
   model 401/403/404/405/415, cancellation, storage failures and unexpected errors still propagate.

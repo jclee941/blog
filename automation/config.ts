@@ -55,6 +55,15 @@ const EnvSchema = z.object({
   // News pages carry heavy markup around a short article; only the extracted text is stored.
   NEWS_MAX_BYTES: positive.max(5_000_000).default(3_000_000),
   NEWS_MAX_AGE_HOURS: positive.max(8760).default(72),
+  // Self-hosted feed database (automation/feeds.ts): seed list, kept history, clustering window.
+  FEED_CONFIG_PATH: z.string().default(resolve("config/feeds.json")),
+  FEED_RETENTION_HOURS: positive.max(720).default(168),
+  FEED_WINDOW_HOURS: positive.max(72).default(12),
+  // Whether topic selection asks the feed database for stories.
+  FEED_TOPICS: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
   // Operator Secret blog-telegram mounted as files; without its token and chat id no alert is sent.
   TELEGRAM_DIR: z.string().default("/run/secrets/blog-telegram"),
   TELEGRAM_API_URL: HttpUrlSchema.default("https://api.telegram.org"),
