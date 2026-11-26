@@ -87,7 +87,7 @@ A successful idempotent replay returns the original job result without creating 
 | `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                                                      |
 | `LLM_BASE_URL`          | `http://192.168.50.220:8317/v1`                                                                                                |
 | `LLM_MODEL`             | `gemini-4-neon`                                                                                                                |
-| `LLM_FALLBACK_MODEL`    | `gemini-4-hydrogen` deployed (unset by default); asked when `LLM_MODEL` fails at the HTTP level                                |
+| `LLM_FALLBACK_MODEL`    | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
 | `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                                                     |
 | `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                                                                |
 | `LLM_STRICT_JSON`       | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                    |

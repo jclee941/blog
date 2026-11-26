@@ -1,6 +1,7 @@
 import { createServer, connect } from "node:net";
 import { expect, onTestFinished, test } from "bun:test";
 import { BlogStore } from "../../src/core";
+import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
 import { dailyKey, fixture, swallow } from "./fixture";
 
@@ -321,7 +322,7 @@ test("a model connection dropped by a restarting proxy is retried after a pause 
 test("a model id the gateway no longer serves falls back to LLM_FALLBACK_MODEL and publishes", async () => {
   const f = await fixture();
   f.state.unknownModels = [f.env.LLM_MODEL];
-  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: "fixture-fallback" });
+  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: ["fixture-fallback"] });
   expect(f.wp.posts).toHaveLength(1);
   // The primary is asked first on every call; its 400 is not retried before the fallback.
   expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-fallback"]);
@@ -329,15 +330,32 @@ test("a model id the gateway no longer serves falls back to LLM_FALLBACK_MODEL a
   expect(store.content.listApproved().map((a) => a.generation.model)).toEqual(["fixture-fallback"]);
 });
 
-test("a failing fallback model reports its own failure", async () => {
+test("fallback models are asked in order until one answers", async () => {
   const f = await fixture();
-  f.state.unknownModels = [f.env.LLM_MODEL, "fixture-fallback"];
-  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: "fixture-fallback" }).catch(
-    swallow,
-  );
+  f.state.unknownModels = [f.env.LLM_MODEL, "fixture-first"];
+  const chain = settings({ LLM_FALLBACK_MODEL: " fixture-first , fixture-second ," });
+  await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: chain.LLM_FALLBACK_MODEL });
+  expect(f.wp.posts).toHaveLength(1);
+  expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-first", "fixture-second"]);
+});
+
+test("replies wrapped in a Markdown code fence still publish", async () => {
+  const f = await fixture();
+  f.state.fencedReplies = true;
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts).toHaveLength(1);
+});
+
+test("a failing last fallback model reports its own failure", async () => {
+  const f = await fixture();
+  f.state.unknownModels = [f.env.LLM_MODEL, "fixture-first", "fixture-second"];
+  await run(
+    { command: "daily" },
+    { ...f.env, LLM_FALLBACK_MODEL: ["fixture-first", "fixture-second"] },
+  ).catch(swallow);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect(store.jobs.get(dailyKey())?.error).toBe("http-400");
-  expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-fallback"]);
+  expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-first", "fixture-second"]);
   expect(f.wp.posts).toEqual([]);
 });
 

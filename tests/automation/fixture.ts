@@ -54,6 +54,8 @@ export async function fixture() {
     unknownModels: [] as string[],
     // Body length: filler repeats in the first answer and in an answer to an expansion request.
     repeats: 1,
+    // Replies wrapped in a Markdown code fence, as some gateway models send even strict JSON.
+    fencedReplies: false,
     expandedRepeats: null as number | null,
     expansions: 0,
     // Trends whose answers stay short even when expansion is requested.
@@ -178,7 +180,7 @@ export async function fixture() {
             ...(state.modelCategories[keyword] ? { category: state.modelCategories[keyword] } : {}),
             lasting: state.modelLasting.includes(keyword),
           }));
-          return completion({ decisions });
+          return completion({ decisions }, state.fencedReplies);
         }
         state.generationCount++;
         if (state.model === "rate") return new Response("limited", { status: 429 });
@@ -277,7 +279,7 @@ export async function fixture() {
                 ? template.evidence.map((e) => ({ ...e, quote: "본문 전체 붙여넣기 ".repeat(250) }))
                 : template.evidence,
         };
-        return completion({ outline: ["실행 정책"], article });
+        return completion({ outline: ["실행 정책"], article }, state.fencedReplies);
       }
       return new Response("private endpoint", { status: 404 });
     },
@@ -321,9 +323,18 @@ export async function fixture() {
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
 const XML = { "content-type": "text/xml; charset=utf-8" };
 const TopicsSchema = z.strictObject({ topics: z.array(z.object({ keyword: z.string() })) });
-const completion = (output: unknown) =>
+const completion = (output: unknown, fenced = false) =>
   Response.json({
-    choices: [{ message: { content: JSON.stringify(output) }, finish_reason: "stop" }],
+    choices: [
+      {
+        message: {
+          content: fenced
+            ? `\`\`\`json\n${JSON.stringify(output)}\n\`\`\``
+            : JSON.stringify(output),
+        },
+        finish_reason: "stop",
+      },
+    ],
   });
 
 export const dailyKey = () => `daily:${new Date().toISOString().slice(0, 10)}`;

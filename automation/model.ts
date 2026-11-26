@@ -98,18 +98,22 @@ const MODEL_ATTEMPTS = 3;
 type Reply = { readonly content: string; readonly model: string };
 
 /**
- * Asks LLM_MODEL; when its requests fail at the HTTP level (an id the gateway no longer serves, an
- * outage, every attempt timed out), the same request goes to LLM_FALLBACK_MODEL once more.
+ * Asks LLM_MODEL, then each LLM_FALLBACK_MODEL in order while requests fail at the HTTP level (an
+ * id the gateway no longer serves, an outage, every attempt timed out). Any other failure, or the
+ * last model's HTTP failure, is final.
  */
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<Reply> {
-  try {
-    return await chatWith(env.LLM_MODEL, input, env, signal);
-  } catch (error) {
-    const fallback = env.LLM_FALLBACK_MODEL;
-    const httpFailure = error instanceof WorkerError && error.code.startsWith("http-");
-    if (!fallback || !httpFailure || signal.aborted) throw error;
-    return chatWith(fallback, input, env, signal);
+  let model = env.LLM_MODEL;
+  for (const next of env.LLM_FALLBACK_MODEL) {
+    try {
+      return await chatWith(model, input, env, signal);
+    } catch (error) {
+      const httpFailure = error instanceof WorkerError && error.code.startsWith("http-");
+      if (!httpFailure || signal.aborted) throw error;
+    }
+    model = next;
   }
+  return chatWith(model, input, env, signal);
 }
 
 async function chatWith(
@@ -218,7 +222,9 @@ async function chatOnce(
   const completion = modelOutput(() => CompletionSchema.parse(JSON.parse(response))).choices[0];
   if (!completion) throw new WorkerError("model-empty-response");
   if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
-  return completion.message.content;
+  // Some gateway models wrap even strict JSON in a Markdown fence (gemini-4-carbon, 2026-11-26).
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(completion.message.content.trim());
+  return fenced?.[1] ?? completion.message.content;
 }
 
 /**
