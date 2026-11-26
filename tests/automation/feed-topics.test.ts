@@ -62,6 +62,46 @@ function approvedSources(root: string) {
 
 const STORY = { a: "새 관측 위성 발사 성공", b: "관측 위성 발사 성공적 마무리" };
 
+/** A Trends feed in traffic order; each trend links two fetchable news pages <keyword-index>-1/-2. */
+function trends(f: Awaited<ReturnType<typeof feedFixture>>, keywords: readonly string[]) {
+  f.state.feed = `<?xml version="1.0" encoding="UTF-8"?><rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel><title>Trends</title>${keywords
+    .map((keyword, index) => {
+      const links = [1, 2].map((n) => {
+        f.state.news[`t${index}-${n}`] = PAGE;
+        return `<ht:news_item><ht:news_item_title>${keyword} 소식 ${n}</ht:news_item_title><ht:news_item_url>${f.base}news/t${index}-${n}</ht:news_item_url></ht:news_item>`;
+      });
+      return `<item><title>${keyword}</title><ht:approx_traffic>${(keywords.length - index) * 1000}+</ht:approx_traffic>${links.join("")}</item>`;
+    })
+    .join("")}</channel></rss>`;
+}
+
+test("a news-of-the-moment trend still goes before a feed cluster of the same kind", async () => {
+  const f = await feedFixture(STORY);
+  trends(f, ["인기 가수 콘서트"]);
+  await run({ command: "daily" }, f.env);
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([
+    [`${f.base}news/t0-1`, `${f.base}news/t0-2`],
+  ]);
+});
+
+test("a lasting feed cluster goes before a news-of-the-moment trend", async () => {
+  const f = await feedFixture(STORY);
+  trends(f, ["인기 가수 콘서트"]);
+  f.state.modelLasting = [STORY.a];
+  await run({ command: "daily" }, f.env);
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([[`${f.base}news/a`, `${f.base}news/b`]]);
+});
+
+test("among trends a lasting one goes before higher-traffic news of the moment", async () => {
+  const f = await feedFixture(STORY);
+  trends(f, ["인기 가수 콘서트", "청년 월세 지원 신청"]);
+  f.state.modelLasting = ["청년 월세 지원 신청"];
+  await run({ command: "daily" }, { ...f.env, FEED_TOPICS: false });
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([
+    [`${f.base}news/t1-1`, `${f.base}news/t1-2`],
+  ]);
+});
+
 test("without an eligible trend a two-outlet feed cluster is posted before Google News", async () => {
   const f = await feedFixture(STORY);
   await run({ command: "daily" }, f.env);

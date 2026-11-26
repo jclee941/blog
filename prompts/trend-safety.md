@@ -34,5 +34,14 @@ For every topic also give the one category that best fits its headlines:
 "economy" (markets, prices, companies, jobs, real estate, policy on money),
 "entertainment", "sports", "tech", "society" or "life".
 
+Also say whether search demand for the subject lasts ("lasting"): true when
+readers will still search for it weeks from now because it is practical
+information they act on, such as a housing subscription (청약) or loan
+schedule, eligibility and how to apply for a government policy or benefit, a
+change to taxes, fees, prices, rules or public services, or a seasonal or
+everyday guide; false for news of the moment such as a celebrity's personal
+news, a single match or result, a market move, a company's earnings or a
+one-off event.
+
 Give exactly one decision per input topic, in input order, with the keyword
 exactly as given.

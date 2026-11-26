@@ -112,9 +112,10 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 }
 
 /**
- * Try Trends once, then at most six feed clusters, then at most six Google News clusters. Yield
- * safety-approved candidates with lazy source collection so article rejections share budgets
- * instead of restarting discovery.
+ * Screen Trends and at most six feed clusters, then try every topic with lasting search demand
+ * (practical information such as subscriptions, benefits and rules) before news of the moment;
+ * at most six Google News clusters stay the fallback. Yield safety-approved candidates with lazy
+ * source collection so article rejections share budgets instead of restarting discovery.
  */
 export async function* chooseTopics(
   context: TrendContext,
@@ -125,9 +126,11 @@ export async function* chooseTopics(
   const approved = store.content.listApproved();
   const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
-  for (const phase of ["trends", "feeds", "google-news"] as const) {
+  /** One provider's eligible, safety-approved topics: lasting first, then TOPIC_PRIORITY. */
+  async function screen(
+    phase: Candidate["kind"],
+  ): Promise<readonly { topic: Candidate; lasting: boolean }[]> {
     let classifying = false;
-    let ordered: readonly Candidate[];
     try {
       let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
       let limit: number;
@@ -144,12 +147,10 @@ export async function* chooseTopics(
           break;
         }
         case "feeds":
-          if (!env.FEED_TOPICS) continue;
           topics = feedClusters(env);
           limit = MAX_GOOGLE_NEWS_CLUSTERS;
           break;
         case "google-news":
-          if (!env.GOOGLE_NEWS_FALLBACK) return;
           topics = googleNews(env, signal);
           limit = MAX_GOOGLE_NEWS_CLUSTERS;
           break;
@@ -172,7 +173,7 @@ export async function* chooseTopics(
         candidates.set(keyword, topic);
         if (candidates.size === limit) break;
       }
-      if (!candidates.size) continue;
+      if (!candidates.size) return [];
       classifying = true;
       const allowed = await classify(
         [...candidates.values()].map((t) => ({
@@ -184,31 +185,39 @@ export async function* chooseTopics(
       );
       // A failed batch did not vet its topics; do not hide them from the next phase.
       for (const keyword of candidates.keys()) seen.add(keyword);
-      // The priority category goes first; a stable sort keeps traffic/section order otherwise.
-      const rank = (t: Candidate) => (allowed.get(t.keyword) === env.TOPIC_PRIORITY ? 0 : 1);
-      ordered = [...candidates.values()]
-        .filter((t) => allowed.has(t.keyword))
-        .toSorted((a, b) => rank(a) - rank(b));
+      // A stable sort keeps traffic/section order within each rank.
+      const screened = [...candidates.values()].flatMap((topic) => {
+        const decision = allowed.get(topic.keyword);
+        if (!decision) return [];
+        const rank =
+          (decision.lasting ? 0 : 2) + (decision.category === env.TOPIC_PRIORITY ? 0 : 1);
+        return [{ topic, lasting: decision.lasting, rank }];
+      });
+      return screened.toSorted((a, b) => a.rank - b.rank);
     } catch (error) {
       onPhaseFailure(phase, error, classifying);
-      continue;
-    }
-    for (const topic of ordered) {
-      yield {
-        keyword: topic.keyword,
-        async prepare() {
-          const sources = await fetchNews(topic, env, signal);
-          if (sources.length < MIN_SOURCES) return null;
-          const pick = PickSchema.parse({
-            keyword: topic.keyword,
-            traffic: topic.traffic,
-            config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
-          });
-          return { pick, sources };
-        },
-      };
+      return [];
     }
   }
+  const offer = (topic: Candidate) => ({
+    keyword: topic.keyword,
+    async prepare() {
+      const sources = await fetchNews(topic, env, signal);
+      if (sources.length < MIN_SOURCES) return null;
+      const pick = PickSchema.parse({
+        keyword: topic.keyword,
+        traffic: topic.traffic,
+        config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
+      });
+      return { pick, sources };
+    },
+  });
+  const pooled = [...(await screen("trends")), ...(env.FEED_TOPICS ? await screen("feeds") : [])];
+  // Lasting topics from either provider first; the stable sort keeps Trends ahead of feeds.
+  for (const { topic } of pooled.toSorted((a, b) => Number(b.lasting) - Number(a.lasting)))
+    yield offer(topic);
+  if (!env.GOOGLE_NEWS_FALLBACK) return;
+  for (const { topic } of await screen("google-news")) yield offer(topic);
 }
 
 /** Marks the trend covered and keeps its sources for a retry or refresh of this article. */

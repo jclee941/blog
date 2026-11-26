@@ -39,7 +39,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `feeds` skips the writer lease and uses its own `/data/feeds.sqlite` (rows older than
   `FEED_RETENTION_HOURS` are deleted). `feedClusters` groups the last `FEED_WINDOW_HOURS` around
   each cluster's newest headline (2+ uncommon shared story tokens, no chaining); 2+ outlets each.
-- `chooseTopics` tries `TOPIC_PRIORITY` candidates first per provider; `classify` suggests a category.
+- `chooseTopics` screens Trends and feeds before yielding: `classify` marks each safe topic `lasting`
+  (still searched in weeks) and suggests a category; lasting topics from both go first, then the rest
+  of Trends, then feeds; within a provider `TOPIC_PRIORITY` breaks ties. Google News stays last.
 - `chat()` resends a timed-out request (3 attempts); `http-*` failures go once to `LLM_FALLBACK_MODEL`
   (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
   `json_object` instead of strict `json_schema` for models that stall. Replies Zod-checked.

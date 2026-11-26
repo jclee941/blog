@@ -43,6 +43,8 @@ const DecisionsSchema = z.strictObject({
         allow: z.boolean(),
         // Only orders candidates; an unknown or missing category never denies a topic.
         category: TopicCategorySchema.optional().catch(undefined),
+        // Also only ordering: whether readers will still search for the subject weeks from now.
+        lasting: z.boolean().optional().catch(undefined),
       }),
     )
     .max(50)
@@ -233,15 +235,18 @@ function modelOutput<T>(parse: () => T): T {
   }
 }
 
+export type TopicDecision = { readonly category: string | null; readonly lasting: boolean };
+
 /**
  * Keywords the model judged safe for an ad-supported general blog, each with the topic category
- * it suggested (null when none). A topic it omits, or answers both ways, counts as denied.
+ * it suggested (null when none) and whether search demand for it lasts (false when unanswered).
+ * A topic it omits, or answers both ways, counts as denied.
  */
 export async function classify(
   topics: readonly TopicSummary[],
   env: Settings,
   signal: AbortSignal,
-): Promise<ReadonlyMap<string, string | null>> {
+): Promise<ReadonlyMap<string, TopicDecision>> {
   const { content } = await chat(
     {
       prompt: "trend-safety.md",
@@ -256,10 +261,14 @@ export async function classify(
   );
   const { decisions } = modelOutput(() => DecisionsSchema.parse(JSON.parse(content)));
   const denied = new Set(decisions.filter((d) => !d.allow).map((d) => d.keyword));
-  const allowed = new Map<string, string | null>();
+  const allowed = new Map<string, TopicDecision>();
   for (const { keyword } of topics) {
     const decision = decisions.find((d) => d.allow && d.keyword === keyword);
-    if (decision && !denied.has(keyword)) allowed.set(keyword, decision.category ?? null);
+    if (decision && !denied.has(keyword))
+      allowed.set(keyword, {
+        category: decision.category ?? null,
+        lasting: decision.lasting === true,
+      });
   }
   return allowed;
 }

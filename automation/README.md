@@ -128,8 +128,10 @@ The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
 deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
 21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key
 `digest:YYYY-MM-DD`; with fewer than three articles it succeeds as `skipped` /
-`too-few-articles`. `TOPIC_PRIORITY=economy` (default; `none` disables) tries safe trend
-candidates that the safety classifier placed in that category first.
+`too-few-articles`. The safety classifier also marks topics whose search demand lasts
+(subscriptions, benefits, rules, prices, guides); those from Trends and the feed database are
+tried before any news of the moment. `TOPIC_PRIORITY=economy` (default; `none` disables) then
+tries safe candidates that the classifier placed in that category first.
 
 `bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
 its own article (the public slug always comes from the model, never the date). If a post

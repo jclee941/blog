@@ -43,6 +43,8 @@ export async function fixture() {
     modelDeny: [] as string[],
     // Category the safety classifier suggests per keyword; omitted keywords get none.
     modelCategories: {} as Record<string, string>,
+    // Keywords the classifier marks as lasting search demand; every other topic gets false.
+    modelLasting: [] as string[],
     invalidClassificationFor: "",
     classifyCount: 0,
     // response_format.type and model of every model call, in order.
@@ -174,6 +176,7 @@ export async function fixture() {
             keyword,
             allow: !state.modelDeny.includes(keyword),
             ...(state.modelCategories[keyword] ? { category: state.modelCategories[keyword] } : {}),
+            lasting: state.modelLasting.includes(keyword),
           }));
           return completion({ decisions });
         }
