@@ -44,4 +44,7 @@ news, a single match or result, a market move, a company's earnings or a
 one-off event.
 
 Give exactly one decision per input topic, in input order, with the keyword
-exactly as given.
+exactly as given. Reply with only this JSON shape and no other fields or
+explanations:
+`{"decisions": [{"keyword": "...", "allow": true, "category": "tech", "lasting": false}]}`
+where "allow" is the boolean true or false.

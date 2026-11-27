@@ -52,6 +52,13 @@ test("trends daily posts the top safe, sourced trend in its classified category 
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
 });
 
+test("classifier replies with decision and reason fields still deny and allow topics", async () => {
+  const f = await trendsFixture();
+  f.state.decisionReplies = true;
+  await run({ command: "daily" }, f.env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([[f.url("a1"), f.url("a2")]]);
+});
+
 test("a source the model leaves out as an unrelated story is not cited or referenced", async () => {
   const f = await trendsFixture();
   f.state.dropSources = 1;

@@ -56,6 +56,8 @@ export async function fixture() {
     repeats: 1,
     // Replies wrapped in a Markdown code fence, as some gateway models send even strict JSON.
     fencedReplies: false,
+    // Classifier replies say "decision": "allow" | "deny" with a reason, ignoring the schema.
+    decisionReplies: false,
     expandedRepeats: null as number | null,
     expansions: 0,
     // Trends whose answers stay short even when expansion is requested.
@@ -176,7 +178,12 @@ export async function fixture() {
             return completion({});
           const decisions = topics.data.topics.map(({ keyword }) => ({
             keyword,
-            allow: !state.modelDeny.includes(keyword),
+            ...(state.decisionReplies
+              ? {
+                  decision: state.modelDeny.includes(keyword) ? "deny" : "allow",
+                  reason: "Clear subject.",
+                }
+              : { allow: !state.modelDeny.includes(keyword) }),
             ...(state.modelCategories[keyword] ? { category: state.modelCategories[keyword] } : {}),
             lasting: state.modelLasting.includes(keyword),
           }));
