@@ -37,6 +37,16 @@ How the post should read:
   first one or two sentences, then give the sourced detail. Use a factual
   heading when the sources cannot answer a question; do not add a routine
   FAQ block or invent answers to fill a format.
+- Length: the visible Korean prose of the body must reach
+  "requirements.minBodyChars" characters (whitespace, link addresses and
+  heading markers do not count); posts below it are rejected. Reach it with
+  depth drawn from the sources: every concrete fact, number, date, name,
+  quote and step they report, the background they give, how the outlets'
+  accounts differ, and what readers can check next. Explain each fact in
+  full sentences instead of compressing several into one. Never pad with
+  filler, repetition or invented facts. When "expandFrom" is present it is a
+  draft that was too short: write a fuller version from the same sources that
+  meets the length.
 - Write about one story. When the sources cover several unrelated stories
   that happen to share the keyword, pick the story with the most supported
   detail and leave the others out entirely; do not join them with "한편" or

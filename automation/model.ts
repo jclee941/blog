@@ -113,7 +113,7 @@ const KEY_POINT_PLACEHOLDERS = [
   "출처가 전하는 가장 중요한 사실 한 줄",
   "독자가 알아 둘 다음 사실 한 줄",
 ];
-const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v10" } as const;
+const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v11" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -173,13 +173,39 @@ const VALUE_CONSTRAINTS = new Set([
   "minItems",
   "maxItems",
 ]);
+// OpenAI strict mode also wants every property listed in `required` (HTTP 400 invalid_json_schema
+// from gpt-6.2-sol on 2026-11-27), so an optional property is sent as required-or-null and
+// chatOnce drops the nulls again: the reply then parses as if the property were left out.
 function shapeOnly(node: unknown, names = false): unknown {
   if (Array.isArray(node)) return node.map((item) => shapeOnly(item));
   if (typeof node !== "object" || node === null) return node;
-  return Object.fromEntries(
+  const shaped: Record<string, unknown> = Object.fromEntries(
     Object.entries(node)
       .filter(([key]) => names || !VALUE_CONSTRAINTS.has(key))
       .map(([key, value]) => [key, shapeOnly(value, !names && key === "properties")]),
+  );
+  const properties = shaped["properties"];
+  if (names || typeof properties !== "object" || properties === null) return shaped;
+  const required = new Set(Array.isArray(shaped["required"]) ? shaped["required"] : []);
+  return {
+    ...shaped,
+    properties: Object.fromEntries(
+      Object.entries(properties).map(([key, value]) => [
+        key,
+        required.has(key) ? value : { anyOf: [value, { type: "null" }] },
+      ]),
+    ),
+    required: Object.keys(properties),
+  };
+}
+
+function withoutNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== null)
+      .map(([key, item]) => [key, withoutNulls(item)]),
   );
 }
 
@@ -249,7 +275,14 @@ async function chatOnce(
   if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
   // Some gateway models wrap even strict JSON in a Markdown fence (gemini-4-carbon, 2026-11-26).
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/.exec(completion.message.content.trim());
-  return fenced?.[1] ?? completion.message.content;
+  const content = fenced?.[1] ?? completion.message.content;
+  try {
+    return JSON.stringify(withoutNulls(JSON.parse(content)));
+  } catch (error) {
+    // Not JSON: the caller's parse reports it as invalid model output.
+    if (error instanceof SyntaxError) return content;
+    throw error;
+  }
 }
 
 /**
@@ -306,11 +339,16 @@ export async function classify(
 
 /** At most one length expansion and one section-link repair; unusable output rejects the topic. */
 export async function generateLongEnough(input: Generation, env: Settings, signal: AbortSignal) {
-  const first = await generate(input, env, signal);
-  const article =
-    bodyLength(first.markdown) >= env.MIN_ARTICLE_CHARS
-      ? first
-      : await generate({ ...input, expand: first.markdown }, env, signal);
+  let article = await generate(input, env, signal);
+  // On thin news the primary model often stays short even when asked to expand (1 of 3 real
+  // topics on 2026-11-27), so the first fallback model gets one more expansion of the longest draft.
+  const [next, ...rest] = env.LLM_FALLBACK_MODEL;
+  const expanders = next ? [env, { ...env, LLM_MODEL: next, LLM_FALLBACK_MODEL: rest }] : [env];
+  for (const expander of expanders) {
+    if (bodyLength(article.markdown) >= env.MIN_ARTICLE_CHARS) break;
+    const longer = await generate({ ...input, expand: article.markdown }, expander, signal);
+    if (bodyLength(longer.markdown) > bodyLength(article.markdown)) article = longer;
+  }
   if (bodyLength(article.markdown) < env.MIN_ARTICLE_CHARS)
     throw new WorkerError("article-too-short");
   checkPublicContent(article, env);

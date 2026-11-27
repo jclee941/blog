@@ -42,7 +42,8 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   `cpa-admission` 8080), not the externalIP; a proxy port change needs a `networkpolicy.yaml` edit.
 - Secrets appear only as `secretKeyRef` or `/run/secrets/...` files; `*_FILE` env vars for WP.
 - The per-post AI disclosure in `wordpress/blog-magazine.php` names the model as literal text
-  (`GEMINI-4-NEON`); a `LLM_MODEL` switch in `kustomization.yaml` must update it too.
+  (`GEMINI-4-NEON(보조 GPT-6.2-SOL)`); a switch of `LLM_MODEL` or the first
+  `LLM_FALLBACK_MODEL` (it can write expansions) in `kustomization.yaml` must update it too.
 
 ## ANTI-PATTERNS
 

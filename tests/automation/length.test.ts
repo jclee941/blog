@@ -40,6 +40,28 @@ test("a short article is expanded once and the fuller version is published", asy
   }).toEqual({ posts: 1, generations: 2, expansions: 1 });
 });
 
+test("an expansion the primary model leaves short is expanded once more by the first fallback model", async () => {
+  const f = await fixture();
+  f.state.expandedRepeats = LONG;
+  f.state.shortModels = [f.env.LLM_MODEL];
+  await run(
+    { command: "daily" },
+    { ...f.env, MIN_ARTICLE_CHARS: MIN, LLM_FALLBACK_MODEL: ["fixture-second", "fixture-third"] },
+  );
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect({
+    posts: f.wp.posts.length,
+    expansions: f.state.expansions,
+    models: f.state.models,
+    published: store.content.listApproved().map((a) => a.generation.model),
+  }).toEqual({
+    posts: 1,
+    expansions: 2,
+    models: [f.env.LLM_MODEL, f.env.LLM_MODEL, "fixture-second"],
+    published: ["fixture-second"],
+  });
+});
+
 test("an article that is long enough is published without an expansion request", async () => {
   const f = await fixture();
   f.state.repeats = LONG;

@@ -62,6 +62,8 @@ export async function fixture() {
     expansions: 0,
     // Trends whose answers stay short even when expansion is requested.
     shortTrends: [] as string[],
+    // Models whose expansions stay short too.
+    shortModels: [] as string[],
     // Trailing sources the model leaves out as an unrelated story.
     dropSources: 0,
     // Leave the intro and a section unlinked; selected trends also resist repair.
@@ -172,6 +174,13 @@ export async function fixture() {
         ) {
           return new Response("too many states", { status: 400 });
         }
+        // Like OpenAI: strict mode needs every property of an object listed in `required`.
+        if (
+          input.response_format.type === "json_schema" &&
+          !everyPropertyRequired(input.response_format.json_schema.schema)
+        ) {
+          return new Response("invalid_json_schema", { status: 400 });
+        }
         if (topics.success) {
           state.classifyCount++;
           if (topics.data.topics.some(({ keyword }) => keyword === state.invalidClassificationFor))
@@ -238,7 +247,9 @@ export async function fixture() {
         state.existingTags = request.existingTags;
         const expanding = request.expandFrom !== undefined;
         if (expanding) state.expansions++;
-        const stayShort = state.shortTrends.includes(request.trend?.keyword ?? "");
+        const stayShort =
+          state.shortTrends.includes(request.trend?.keyword ?? "") ||
+          state.shortModels.includes(input.model);
         const repeats =
           expanding && !stayShort ? (state.expandedRepeats ?? state.repeats) : state.repeats;
         const broadening = request.broadenFrom !== undefined;
@@ -330,6 +341,23 @@ export async function fixture() {
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
 const XML = { "content-type": "text/xml; charset=utf-8" };
 const TopicsSchema = z.strictObject({ topics: z.array(z.object({ keyword: z.string() })) });
+const everyPropertyRequired = (node: unknown): boolean => {
+  if (Array.isArray(node)) return node.every(everyPropertyRequired);
+  if (typeof node !== "object" || node === null) return true;
+  const { properties, required } = node as { properties?: unknown; required?: unknown };
+  const listed =
+    typeof properties !== "object" ||
+    properties === null ||
+    Object.keys(properties).every((key) => Array.isArray(required) && required.includes(key));
+  return (
+    listed &&
+    Object.entries(node).every(([key, value]) =>
+      key === "properties" && typeof value === "object" && value !== null
+        ? Object.values(value).every(everyPropertyRequired)
+        : everyPropertyRequired(value),
+    )
+  );
+};
 const completion = (output: unknown, fenced = false) =>
   Response.json({
     choices: [

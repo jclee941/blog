@@ -45,6 +45,10 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `chat()` resends a timed-out request (3 attempts); `http-*` failures walk the comma-separated `LLM_FALLBACK_MODEL` chain in order
   (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
   `json_object` instead of strict `json_schema` for models that stall. Replies Zod-checked.
+  The strict schema lists every property in `required` (optional ones as `anyOf [..., null]`, the
+  OpenAI rule) and `chatOnce` drops null fields from the reply before parsing.
+- `generateLongEnough`: a short draft is expanded by `LLM_MODEL`; still short, the first
+  `LLM_FALLBACK_MODEL` (deployed `gpt-6.2-sol`) expands the longest draft once more.
 - One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
 - Trend sources persist across retry/refresh (`trendPick`); sources another approved article cites
   are ineligible (`no-new-source-revisions`).
