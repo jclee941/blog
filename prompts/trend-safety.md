@@ -18,6 +18,11 @@ Also deny a topic when a meaningful explanatory post is not possible:
 
 - a single game, match or score (for example "team A vs team B") whose
   headlines only report that one result, line-ups or a preview;
+- one broadcast episode or a celebrity's passing remarks: headlines that only
+  preview or recap what someone said or did on a TV show, radio, video
+  channel or social media post, with no event beyond the appearance itself
+  (a debut, release, award, schedule or official announcement is an event and
+  may be allowed);
 - a one-word or very generic keyword (for example "울음", "수입") whose
   headlines are about unrelated stories, so there is no single subject to
   explain;

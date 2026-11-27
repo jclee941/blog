@@ -25,12 +25,20 @@ const MAX_BODY_IMAGES = 3;
 // The first body role keeps its original slug so earlier posts recover their uploaded figure.
 const BODY_ROLES = ["body", "body-2", "body-3"] as const;
 type Role = "featured" | (typeof BODY_ROLES)[number];
+// Camera positions, not layouts: each role is a different shot so the figures of one post differ.
 const COMPOSITION: Record<Role, string> = {
-  featured: "wide cover with one visual metaphor",
-  body: "complementary detail illustration with a different arrangement",
-  "body-2": "close-up of one symbolic object on a plain ground",
-  "body-3": "open scene seen from above with a different color emphasis",
+  featured: "wide establishing shot of the place, at eye level",
+  body: "medium shot of a detail of the scene, from a different angle",
+  "body-2": "close-up of one real object where it is used, background out of focus",
+  "body-3": "the scene from a distance or from above, at a different time of day",
 };
+
+/** Body figure i sits before section i + 2 (render.ts), so it pictures that section's subject. */
+function sectionHeading(markdown: string, role: Role): string | undefined {
+  const index = (BODY_ROLES as readonly Role[]).indexOf(role);
+  const headings = [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+  return index < 0 ? undefined : headings[index + 1];
+}
 
 /** Body figures go before the second and later sections, so a post with n sections has n - 1. */
 export function bodyImageCount(markdown: string): number {
@@ -82,7 +90,7 @@ async function articleImage(
     form.set("file", blob, `${slug}.webp`);
     form.set("slug", slug);
     form.set("title", `${article.title} 삽화`);
-    form.set("alt_text", `${article.title} 주제를 추상적으로 표현한 일러스트`);
+    form.set("alt_text", `${article.title} 관련 AI 생성 사진`);
     form.set("caption", "AI로 생성한 이미지");
     return MediaSchema.parse(await context.call("/media", form));
   } catch (error) {
@@ -112,6 +120,13 @@ async function generateImage(article: Article, role: Role, context: ImageContext
   const instructions = await Bun.file(
     new URL("../prompts/article-image.md", import.meta.url),
   ).text();
+  const section = sectionHeading(article.markdown, role);
+  const topic = {
+    title: article.title,
+    category: article.category,
+    description: article.description,
+    ...(section ? { section } : {}),
+  };
   const response = await timed(`image-${role}`, () =>
     request(
       `${env.LLM_BASE_URL.replace(/\/$/, "")}/images/generations`,
@@ -126,7 +141,7 @@ async function generateImage(article: Article, role: Role, context: ImageContext
           model: "gpt-image-2.6",
           n: 1,
           size: "1536x1024",
-          prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify({ title: article.title, category: article.category })}`,
+          prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify(topic)}`,
         }),
       },
     ),
