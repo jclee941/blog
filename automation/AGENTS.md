@@ -48,7 +48,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   The strict schema lists every property in `required` (optional ones as `anyOf [..., null]`, the
   OpenAI rule) and `chatOnce` drops null fields from the reply before parsing.
 - `generateLongEnough`: a short draft is expanded by `LLM_MODEL`; still short, the first
-  `LLM_FALLBACK_MODEL` (deployed `gpt-6.2-sol`) expands the longest draft once more.
+  `LLM_FALLBACK_MODEL` (deployed `gemini-4-hydrogen`) expands the longest draft once more.
 - One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
 - Trend sources persist across retry/refresh (`trendPick`); sources another approved article cites
   are ineligible (`no-new-source-revisions`).
