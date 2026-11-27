@@ -21,8 +21,8 @@ test("publication uploads two compact illustrations and places the disclosed bod
     `<figcaption>AI로 생성한 이미지</figcaption></figure>\n<h2>다음 섹션</h2>`,
   );
   expect(f.wp.media.map((m) => [m.alt_text, m.file.type])).toEqual([
-    ["자동화 실행 first 주제를 추상적으로 표현한 일러스트", "image/webp"],
-    ["자동화 실행 first 주제를 추상적으로 표현한 일러스트", "image/webp"],
+    ["자동화 실행 first 관련 AI 생성 사진", "image/webp"],
+    ["자동화 실행 first 관련 AI 생성 사진", "image/webp"],
   ]);
   for (const media of f.wp.media) {
     const metadata = await new Bun.Image(await media.file.arrayBuffer()).metadata();

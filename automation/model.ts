@@ -113,7 +113,7 @@ const KEY_POINT_PLACEHOLDERS = [
   "출처가 전하는 가장 중요한 사실 한 줄",
   "독자가 알아 둘 다음 사실 한 줄",
 ];
-const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v11" } as const;
+const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v12" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).

@@ -26,9 +26,10 @@ How the post should read:
   Open with the news itself: the first sentence states the concrete fact
   behind the keyword (who did what, when, the key number). Do not open with
   stock phrases about the keyword trending, being searched or drawing
-  attention, and vary the wording from post to post. Then write 3-5 "##"
+  attention, and vary the wording from post to post. Then write 2-5 "##"
   sections covering what happened, the background, and what readers should
-  know or check next. End with a short section only if it adds something new,
+  know or check next; the amount of sourced material sets the number, so a
+  story with little detail gets fewer sections, never thinner ones. End with a short section only if it adds something new,
   such as the next date or step to watch; never restate the article as a
   recap ("정리하면" summaries). Make section headings short and scannable,
   naming the concrete question or fact each section explains.
@@ -44,7 +45,16 @@ How the post should read:
   quote and step they report, the background they give, how the outlets'
   accounts differ, and what readers can check next. Explain each fact in
   full sentences instead of compressing several into one. Never pad with
-  filler, repetition or invented facts. When "expandFrom" is present it is a
+  filler, repetition or invented facts.
+- Every sentence must tell the reader something the sources report. State a
+  fact once: do not repeat it in other words in a later sentence or section,
+  and do not open a section by retelling the previous one. Leave out
+  reaction and mood phrases that carry no fact, such as "눈길을 끌었다",
+  "화제를 모았다", "관심이 쏠린다", "훈훈함을 더했다", "감탄을 자아냈다" or
+  "주목된다", and hearsay endings such as "~라는 후문이다" or "~라는
+  전언이다": say who said or did what, when, and with which number. Prefer
+  the specifics a reader would look up (amounts, dates, conditions, places,
+  how to apply or check) over description of atmosphere. When "expandFrom" is present it is a
   draft that was too short: write a fuller version from the same sources that
   meets the length.
 - Write about one story. When the sources cover several unrelated stories

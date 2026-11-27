@@ -75,12 +75,14 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
-Each publication requests editorial illustrations from `gpt-image-2.6` through
+Each publication requests photo-style images from `gpt-image-2.6` through
 `LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
 or environment variable is needed; the `daily` Job already receives these settings.
 The image prompt lives in `prompts/article-image.md`: topics are untrusted data,
-and only abstract objects and scenery are allowed, with no people, likenesses,
-logos, trademarks or news photography. Bun converts generated PNGs to WebP at
+and only ordinary places and objects of the subject are shown as a real camera
+would (no illustration or designed layout), with no people, likenesses, logos,
+trademarks or recreation of the reported event. The request carries the title,
+category and description, and each body figure the heading of its section. Bun converts generated PNGs to WebP at
 most 1600 pixels wide before uploading to the media library with Korean alt text.
 The cover is `featured_media`. One to three body figures follow, one before each section
 from the second on (at the end when the body has a single section); each visibly says
