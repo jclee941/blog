@@ -50,6 +50,31 @@ const DecisionsSchema = z.strictObject({
     .max(50)
     .readonly(),
 });
+// gemini-4-neon ignores the strict schema in about half its replies (2026-11-27): each decision
+// says `"decision": "allow" | "deny"` with a free-text `reason` instead of `allow`. The request
+// still advertises DecisionsSchema; only parsing accepts this shape too.
+const DecisionRepliesSchema = z.strictObject({
+  decisions: z
+    .array(
+      z.union([
+        DecisionsSchema.shape.decisions.unwrap().element,
+        z
+          .strictObject({
+            keyword: z.string(),
+            decision: z.enum(["allow", "deny"]),
+            reason: z.string().optional(),
+            category: TopicCategorySchema.optional().catch(undefined),
+            lasting: z.boolean().optional().catch(undefined),
+          })
+          .transform(({ decision, reason: _reason, ...rest }) => ({
+            ...rest,
+            allow: decision === "allow",
+          })),
+      ]),
+    )
+    .max(50)
+    .readonly(),
+});
 /** The search trend a post explains; absent for posts written from the official source list. */
 type TrendTopic = {
   readonly keyword: string;
@@ -265,7 +290,7 @@ export async function classify(
     env,
     signal,
   );
-  const { decisions } = modelOutput(() => DecisionsSchema.parse(JSON.parse(content)));
+  const { decisions } = modelOutput(() => DecisionRepliesSchema.parse(JSON.parse(content)));
   const denied = new Set(decisions.filter((d) => !d.allow).map((d) => d.keyword));
   const allowed = new Map<string, TopicDecision>();
   for (const { keyword } of topics) {
