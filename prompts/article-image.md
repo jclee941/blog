@@ -20,7 +20,8 @@ percent signs, prices, dates, scores or labels on charts, signs, screens or
 gauges. Keep screens, papers and signs blank or out of focus.
 Show an ordinary scene of the subject, not the reported event itself: never
 recreate a specific incident, a disaster, a crime scene or an accident, and
-never claim to show what happened.
+never claim to show what happened. Do not reproduce a recognizable real
+landmark, building or venue; show an unnamed place of the same kind.
 For a person-related topic, show the place or objects of the activity as they
 are when empty, such as a stage before a show, a dressing room table or a
 training ground.
