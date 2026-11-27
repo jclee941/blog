@@ -3,7 +3,11 @@
 // Reads GA4 through blog_visitor_stats() (mu-plugin blog-analytics.php, Site Kit inside WordPress),
 // so it needs no Google credential of its own. Site Kit checks capabilities while plugins load, so
 // the admin user is set on plugins_loaded before wp-load.php runs. Telegram settings come from Secret "blog-telegram" mounted as files; the
-// token is never printed. Any failure exits non-zero.
+// token is never printed. A GA4 failure exits non-zero.
+// Two lines say how the blog does in Google Search: impressions, clicks and top queries of the last
+// 7 days (blog_search_stats) and the index status of the newest posts (blog_index_stats, 10 to 15 s
+// per inspected post). They are a bonus: when one fails the reason goes to STDERR, the message says
+// "확인 실패" and the visitor figures are still sent.
 declare(strict_types=1);
 
 $secrets = '/run/secrets/blog-telegram';
@@ -58,6 +62,26 @@ $lines = [
 if ($pages) {
 	$lines[] = '많이 본 글:';
 	array_push($lines, ...$pages);
+}
+// Search Console reports two to three days late, so the newest days of this window are usually empty.
+$search = blog_search_stats($now->modify('-6 days')->format('Y-m-d'), $today);
+if (is_wp_error($search)) {
+	fwrite(STDERR, 'visitors: search report failed (' . ($search->get_error_data()['upstream'] ?? '-') . ")\n");
+	$lines[] = '구글 검색: 확인 실패';
+} else {
+	$lines[] = "구글 검색 (최근 7일): 노출 {$search['totals']['impressions']}회 · 클릭 {$search['totals']['clicks']}회";
+	if ($search['queries']) {
+		$lines[] = '검색어: ' . implode(', ', array_column(array_slice($search['queries'], 0, 3), 'query'));
+	}
+}
+$index = blog_index_stats();
+if (is_wp_error($index)) {
+	fwrite(STDERR, 'visitors: index report failed (' . ($index->get_error_data()['upstream'] ?? '-') . ")\n");
+	$lines[] = '구글 색인: 확인 실패';
+} elseif ($index['checked'] > 0) {
+	// Why the others are missing, in Google's own words ("발견됨 - 현재 색인이 생성되지 않음 7").
+	$missing = array_map(static fn (string $state, int $count): string => "$state $count", array_keys($index['states']), $index['states']);
+	$lines[] = "구글 색인: 최근 글 {$index['checked']}편 중 {$index['indexed']}편" . ($missing ? ' (' . implode(', ', $missing) . ')' : '');
 }
 $lines[] = "오늘($today) KST " . $now->format('H:i') . "까지 방문자 {$sofar['totals']['users']}명 (GA4 집계가 늦어 늘어날 수 있습니다)";
 
