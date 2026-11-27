@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog visitor statistics (managed in deploy/k3s, read-only mount)
- * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; the visitor part also feeds the nightly Telegram report (scripts/visitors.php).
+ * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; the visitor part also feeds the nightly Telegram report (scripts/visitors.php), which adds a Search Console index sample of recent posts (blog_index_stats(), not on the REST route).
  */
 
 // Site Kit's own REST routes run the Google API calls with the connected Google account, so no
@@ -60,6 +60,68 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
 		)),
 		'queries' => array_map(static fn (array $row): array => ['query' => (string) $row['keys'][0]] + $numbers($row), $queries),
 	];
+}
+
+/**
+ * Google's index status of the $sample newest posts, asked one by one from the Search Console URL
+ * Inspection API with Site Kit's own Google connection: ['checked' => inspections that returned a
+ * result, 'indexed' => of those with verdict PASS, 'states' => Google's coverage state of the
+ * posts that are not indexed => count, most frequent first]. Posts younger than two days and digest posts are skipped: Google rarely knows
+ * a same-day post yet, and the digest is noindex on purpose, so both would only add noise. Every
+ * inspection takes 10 to 15 seconds, so this belongs in the nightly job, never in the REST route.
+ */
+function blog_index_stats(int $sample = 10): array|WP_Error {
+	$posts = get_posts([
+		'post_type' => 'post',
+		'post_status' => 'publish',
+		'numberposts' => $sample,
+		'orderby' => 'date',
+		'order' => 'DESC',
+		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
+		'date_query' => [['column' => 'post_date_gmt', 'before' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
+	] + blog_digest_exclusion());
+	if (!$posts) {
+		return ['checked' => 0, 'indexed' => 0, 'states' => []];
+	}
+	$failed = static fn (int|string $upstream): WP_Error => new WP_Error('blog_index_report_failed', 'index report failed', ['status' => 502, 'upstream' => $upstream]);
+	$checked = 0;
+	$indexed = 0;
+	$states = [];
+	$upstream = 0;
+	try {
+		// The same authorized client Site Kit uses for its own Search Console calls.
+		$context = new Google\Site_Kit\Context(GOOGLESITEKIT_PLUGIN_MAIN_FILE);
+		$http = (new Google\Site_Kit\Core\Authentication\Authentication($context))->get_oauth_client()->get_client()->authorize();
+		$property = (string) (get_option('googlesitekit_search-console_settings')['propertyID'] ?? '');
+		foreach ($posts as $post) {
+			$response = $http->request('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
+				'json' => ['inspectionUrl' => get_permalink($post), 'siteUrl' => $property, 'languageCode' => 'ko'],
+				'http_errors' => false,
+				'timeout' => 25,
+				'connect_timeout' => 8,
+			]);
+			$upstream = $response->getStatusCode();
+			$result = json_decode((string) $response->getBody(), true)['inspectionResult']['indexStatusResult'] ?? null;
+			if (!is_array($result)) {
+				continue;
+			}
+			$checked++;
+			if (($result['verdict'] ?? '') === 'PASS') {
+				$indexed++;
+				continue;
+			}
+			$state = (string) ($result['coverageState'] ?? 'unknown');
+			$states[$state] = ($states[$state] ?? 0) + 1;
+		}
+	} catch (Throwable $error) {
+		// Site Kit internals and the Google API are third-party: any failure becomes the 502.
+		return $failed($error::class);
+	}
+	if (!$checked) {
+		return $failed($upstream);
+	}
+	arsort($states);
+	return ['checked' => $checked, 'indexed' => $indexed, 'states' => $states];
 }
 
 /**
