@@ -58,7 +58,7 @@ configMapGenerator:
       - LLM_MODEL=gemini-4-neon
       # Asked in order while requests fail at the HTTP level (400 unknown id, outage, timeouts); measured
       # 2026-11-26: hydrogen 54 s, argon 36 s, carbon 82 s; neon, ais-*, *-flash, xhigh failed or timed out.
-      - LLM_FALLBACK_MODEL=gpt-6.2-sol,gemini-4-hydrogen,gemini-argon,gemini-4-carbon
+      - LLM_FALLBACK_MODEL=gemini-4-hydrogen,gemini-argon,gemini-4-carbon
       # Per model request; a stalled request is retried up to 3 times (automation/model.ts chat()).
       - LLM_TIMEOUT_MS=300000
       # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).
