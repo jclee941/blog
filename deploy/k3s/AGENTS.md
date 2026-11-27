@@ -15,7 +15,7 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 | Root resources, ConfigMaps, image | `kustomization.yaml`                               | `blog-env`, `blog-wordpress-*` generators; `images:` = bot                        |
 | Worker/backup schedules           | `jobs.yaml`                                        | `blog-daily` :10, `-feeds` */15, `-digest` 21:30, `-visitors` 22:00, `-backup` 04 |
 | WordPress Deployment / Service    | `wordpress.yaml`                                   | 1 replica, surge rollout; Service `blog` keeps port 8080                          |
-| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; local-path + `nfs-nas` (backup)                         |
+| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; every claim local-path, no NFS (backup too)             |
 | Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`          | PostSync; init `core.sh` copies pinned core first                                 |
 | Namespace RBAC                    | `rbac.yaml`, `serviceaccounts.yaml`                | Roles: Terraform state, connector token, `blog-wp-setup`                          |
 | Cloudflare tunnel connector       | `connector.yaml`                                   | token Secret written by `blog-connector-token-writer`                             |

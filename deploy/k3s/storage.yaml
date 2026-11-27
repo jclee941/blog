@@ -33,8 +33,9 @@ spec:
     requests:
       storage: 10Gi
 ---
-# Off-node copies: the daily WordPress backup sets (written by the backup CronJob). NFS is only a
-# copy target; the live database is never placed here. The provisioner retains released volumes.
+# The daily WordPress backup sets (written by the backup CronJob). local-path like the rest: the
+# blog keeps no NFS dependency (the NAS provisioner was retired on 2026-11-27), so these copies sit
+# on the same node disk as the data; the old NAS sets stay on the NAS (released volume, Retain).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -44,7 +45,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: nfs-nas
+  storageClassName: local-path
   resources:
     requests:
       storage: 5Gi
