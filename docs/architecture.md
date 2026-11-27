@@ -68,7 +68,7 @@ A successful idempotent replay returns the original job result without creating 
 | `HTTP_TIMEOUT_MS`       | `15000`; bounded source and REST requests                                                                                      |
 | `SOURCE_MAX_BYTES`      | `500000`; bounded source response body                                                                                         |
 | `SOURCE_MAX_AGE_HOURS`  | `168`; publication freshness policy                                                                                            |
-| `MIN_ARTICLE_CHARS`     | `2000`; minimum visible body characters per article                                                                            |
+| `MIN_ARTICLE_CHARS`     | `1500`; minimum visible body characters per article                                                                            |
 | `TOPIC_MODE`            | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                                                      |
 | `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                   |
 | `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                                                             |

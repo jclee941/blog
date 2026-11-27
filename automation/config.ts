@@ -24,7 +24,7 @@ const EnvSchema = z.object({
   // How long a run waits for another worker's writer lease before failing as storage-busy.
   LEASE_WAIT_MS: z.coerce.number().int().min(0).max(3_600_000).default(0),
   // Minimum visible body characters per article (see length.ts for what is counted).
-  MIN_ARTICLE_CHARS: positive.max(20000).default(2000),
+  MIN_ARTICLE_CHARS: positive.max(20000).default(1500),
   LLM_BASE_URL: HttpUrlSchema.default("http://192.168.50.220:8317/v1"),
   LLM_MODEL: z.string().min(1).max(120).default("gemini-4-neon"),
   // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); unset: none.
