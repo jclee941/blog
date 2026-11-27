@@ -455,7 +455,7 @@ describe("blog runtime", () => {
     const pvcs = select(blog, "PersistentVolumeClaim", Claim);
     expect(named(pvcs, "blog-data").spec.storageClassName).toBe("local-path");
     expect(named(pvcs, "wp-content").spec.storageClassName).toBe("local-path");
-    expect(named(pvcs, "blog-backup").spec.storageClassName).toBe("nfs-nas");
+    expect(named(pvcs, "blog-backup").spec.storageClassName).toBe("local-path");
     for (const p of pvcs) {
       expect(p.metadata.annotations?.["argocd.argoproj.io/sync-options"]).toContain("Prune=false");
     }

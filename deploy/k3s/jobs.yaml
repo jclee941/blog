@@ -401,7 +401,7 @@ spec:
                 sizeLimit: 128Mi
 ---
 # WordPress backup (script: wordpress/backup.sh): mariadb-dump of the wordpress database plus a tar of
-# wp-content, written to the NFS claim blog-backup as /backup/wordpress/<UTC stamp>/, newest 7 kept.
+# wp-content, written to the local-path claim blog-backup as /backup/wordpress/<UTC stamp>/, newest 7 kept.
 # Same pinned MariaDB image as the database, run as its mysql user. wp-content is mounted read-only;
 # the dump uses the application account from Secret blog-db through a 0600 client options file.
 apiVersion: batch/v1
