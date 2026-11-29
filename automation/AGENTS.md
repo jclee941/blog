@@ -39,6 +39,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `feeds` and `runs` take no writer lease; `feeds` has its own `/data/feeds.sqlite` and a 600 s limit.
 - `chooseTopics` screens Trends and feeds first (`classify`: safe, `lasting`, category), yields lasting
   topics of both, then the rest of Trends, then feeds (`TOPIC_PRIORITY` ranks within a provider).
+  Only six feed clusters are screened per run: `practicalFirst` puts those whose headline has a
+  practical word (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금, 출시 ...) ahead of the largest ones.
 - `chat()`: a timed-out request is resent once (a dropped connection 3 times); `http-*` failures
   walk `LLM_FALLBACK_MODEL` in order (timing `<call>@<model>`); a model that timed out is skipped for
   the rest of the run (`stalledModels`, keyed by the run signal) while a later model remains.
