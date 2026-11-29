@@ -16,20 +16,20 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 
 ## Operator-created Secrets (never in Git)
 
-| Namespace | Secret                                                          | Keys                                                                                                                                                               | Needed by                                      |
-| --------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| `argocd`  | `repo-blog` (label `argocd.argoproj.io/secret-type=repository`) | `type=git`, `url=git@github.com:jclee941/blog.git`, `sshPrivateKey` (new read-only deploy key)                                                                     | Argo CD                                        |
-| `blog`    | `blog-runner-registration` (optional)                           | `registration_token` (1-hour token from `gh api -X POST repos/jclee941/blog/actions/runners/registration-token --jq .token`; first start only, delete afterwards)  | runner                                         |
-| `blog`    | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`)    |
-| `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                         |
-| `blog`    | `tfstate-default-cloudflare`                                    | `tfstate` (written by Terraform; preserve the data, labels and annotations during migration)                                                                       | Terraform Kubernetes backend                   |
-| `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily (required)                               |
-| `blog`    | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                      |
-| `blog`    | `blog-db`                                                       | `MARIADB_ROOT_PASSWORD`, `MARIADB_PASSWORD` (random, no `"` or `\`; e.g. `openssl rand -hex 24`)                                                                   | MariaDB, WordPress, wp-setup, backup, visitors |
-| `blog`    | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup, visitors                  |
-| `blog`    | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                       |
-| `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, digest                                  |
-| `blog`    | `blog-telegram`                                                 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (from 1Password `homelab/telegram`: @qws941_bot and its chat), optional `TELEGRAM_THREAD_ID` (a forum topic)              | visitors, daily, digest (alerts)               |
+| Namespace | Secret                                                          | Keys                                                                                                                                                               | Needed by                                   |
+| --------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `argocd`  | `repo-blog` (label `argocd.argoproj.io/secret-type=repository`) | `type=git`, `url=git@github.com:jclee941/blog.git`, `sshPrivateKey` (new read-only deploy key)                                                                     | Argo CD                                     |
+| `blog`    | `blog-runner-registration` (optional)                           | `registration_token` (1-hour token from `gh api -X POST repos/jclee941/blog/actions/runners/registration-token --jq .token`; first start only, delete afterwards)  | runner                                      |
+| `blog`    | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`) |
+| `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                      |
+| `blog`    | `tfstate-default-cloudflare`                                    | `tfstate` (written by Terraform; preserve the data, labels and annotations during migration)                                                                       | Terraform Kubernetes backend                |
+| `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily (required)                            |
+| `blog`    | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                   |
+| `blog`    | `blog-db`                                                       | `MARIADB_ROOT_PASSWORD`, `MARIADB_PASSWORD` (random, no `"` or `\`; e.g. `openssl rand -hex 24`)                                                                   | MariaDB, WordPress, wp-setup, visitors      |
+| `blog`    | `blog-wp-keys`                                                  | `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY`, `AUTH_SALT`, `SECURE_AUTH_SALT`, `LOGGED_IN_SALT`, `NONCE_SALT` (random, e.g. `openssl rand -hex 32`) | WordPress, wp-setup, visitors               |
+| `blog`    | `blog-wp-admin`                                                 | `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` (used once by `wp core install`)                                                                            | wp-setup                                    |
+| `blog`    | `blog-wp-publisher`                                             | `WP_USER`, `WP_APP_PASSWORD` (written by the wp-setup Job; never create by hand)                                                                                   | daily, digest                               |
+| `blog`    | `blog-telegram`                                                 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (from 1Password `homelab/telegram`: @qws941_bot and its chat), optional `TELEGRAM_THREAD_ID` (a forum topic)              | visitors, daily, digest (alerts)            |
 
 Create each from a file or stdin so the value never appears in argv or shell history, for example
 `kubectl -n blog create secret generic blog-llm --from-file=LLM_API_KEY=/dev/stdin`.
@@ -89,13 +89,13 @@ only. A later PR may need its branch updated after a pin commit. Rollback is a r
 
 - The node's CPU requests are 6000m of 6000m (other namespaces reserve far more than they use), so a new
   pod schedules only into requests a running pod gives back. Long-running blog pods (WordPress, MariaDB,
-  connector) request 1m each and wp-setup 1m; the 2m daily/backup Jobs fit into that slack. Limits are real.
-  The backup Job also waits, bounded (60 pings), for MariaDB before dumping, since a new pod races kube-router.
+  connector) request 1m each and wp-setup 1m; the 2m daily Jobs fit into that slack. Limits are real.
   Memory is not constrained.
 - Namespace Pod Security enforces `privileged` for the runner's host Docker socket and audits/warns
   at `restricted`. Manifest tests check the restricted baseline for all other pods. WordPress and MariaDB
-  run non-root (Apache binds port 80 through `net.ipv4.ip_unprivileged_port_start=0`). Backups: `/backup/wordpress/<stamp>` on
-  `blog-backup`, newest 7 kept; restore steps are in `deploy/k3s/wordpress/backup.sh`.
+  run non-root (Apache binds port 80 through `net.ipv4.ip_unprivileged_port_start=0`). There are no backups
+  (the backup CronJob and its claim were removed on 2026-11-29); the last sets are on the NAS under
+  `/volume1/data/k8s-pv/blog-blog-backup-pvc-8b0eccaf-e738-4bc8-837d-324f2da4a0a7`.
 - local-path reclaims with Delete. The PVCs carry `Prune=false,Delete=false`, but deleting the claim by
   hand still deletes the data.
 - NetworkPolicy enforcement by the cluster's network plugin is unproven.

@@ -455,7 +455,6 @@ describe("blog runtime", () => {
     const pvcs = select(blog, "PersistentVolumeClaim", Claim);
     expect(named(pvcs, "blog-data").spec.storageClassName).toBe("local-path");
     expect(named(pvcs, "wp-content").spec.storageClassName).toBe("local-path");
-    expect(named(pvcs, "blog-backup").spec.storageClassName).toBe("local-path");
     for (const p of pvcs) {
       expect(p.metadata.annotations?.["argocd.argoproj.io/sync-options"]).toContain("Prune=false");
     }
@@ -463,7 +462,6 @@ describe("blog runtime", () => {
 
   test("scheduled jobs forbid overlap and stay on the data node", () => {
     expect(cronJobs.map((j) => j.metadata.name).toSorted()).toEqual([
-      "blog-backup",
       "blog-daily",
       "blog-digest",
       "blog-feeds",
@@ -584,18 +582,6 @@ describe("blog runtime", () => {
     }
   });
 
-  test("backup dumps with the database image and reads wp-content read-only", () => {
-    const pod = cronPod("blog-backup");
-    const c = only(pod.containers, "backup container");
-    expect(c.image).toBe(only(db.spec.template.spec.containers, "mariadb").image);
-    expect(c.command).toEqual(["/bin/bash", "/scripts/backup.sh"]);
-    expect(volumeNamed(pod.volumes, "wp-content").persistentVolumeClaim).toEqual({
-      claimName: "wp-content",
-      readOnly: true,
-    });
-    expect(volumeNamed(pod.volumes, "backup").persistentVolumeClaim?.claimName).toBe("blog-backup");
-  });
-
   test("writers require the publisher credential and only article writers get the model key", () => {
     for (const job of ["daily", "digest"]) {
       const env = only(cronPod(`blog-${job}`).containers, `${job} container`).env;
@@ -643,7 +629,6 @@ describe("blog runtime", () => {
       "wp-setup",
     ]);
     expect(peers(policy("blog-db").ingress, 3306, "from")).toEqual([
-      "backup",
       "visitors",
       "wordpress",
       "wp-setup",
@@ -656,7 +641,6 @@ describe("blog runtime", () => {
     expect(peers(policy("blog-worker").egress, 80, "to")).toEqual(["wordpress"]);
     expect(peers(policy("blog-wp-setup").egress, 3306, "to")).toEqual(["mariadb"]);
     expect(peers(policy("blog-wp-setup").egress, 6443, "to")).toEqual(["192.168.50.220/32"]);
-    expect(peers(policy("blog-backup").egress, 3306, "to")).toEqual(["mariadb"]);
   });
 });
 
