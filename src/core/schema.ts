@@ -62,13 +62,37 @@ export const CitationSchema = z
   })
   .readonly();
 export const MAX_EVIDENCE_QUOTE_CHARS = 2000;
+const noMarkupOrLinks = (value: string) => !/[<>]|\]\(|https?:\/\/|www\./i.test(value);
 /** One line of the summary shown above the body: plain text, no links or markup. */
 export const KeyPointSchema = z
   .string()
   .trim()
   .min(1)
   .max(80)
-  .refine((value) => !/[<>]|\]\(|https?:\/\/|www\./i.test(value), "key points carry no links");
+  .refine(noMarkupOrLinks, "key points carry no links");
+/** Editorial scene brief and localized metadata for one generated photograph. */
+export const IllustrationBriefSchema = z
+  .strictObject({
+    scene: z
+      .string()
+      .trim()
+      .min(10)
+      .max(400)
+      .refine(noMarkupOrLinks, "illustration scene carries no links"),
+    alt: z
+      .string()
+      .trim()
+      .min(4)
+      .max(140)
+      .refine(noMarkupOrLinks, "illustration alt carries no links"),
+    caption: z
+      .string()
+      .trim()
+      .min(4)
+      .max(80)
+      .refine(noMarkupOrLinks, "illustration caption carries no links"),
+  })
+  .readonly();
 export const ArticleSchema = z
   .strictObject({
     id: ArticleIdSchema,
@@ -82,6 +106,8 @@ export const ArticleSchema = z
     updatedAt: TimestampSchema,
     // Absent in articles stored before key points existed.
     keyPoints: z.array(KeyPointSchema).min(2).max(3).readonly().optional(),
+    // Absent in articles stored before editorial illustration briefs existed.
+    illustrations: z.array(IllustrationBriefSchema).min(1).max(3).readonly().optional(),
     markdown: z.string().trim().min(1).max(100_000),
     sources: z.array(CitationSchema).min(1).max(20).readonly(),
     evidence: z
@@ -129,6 +155,7 @@ export const ReportSchema = z
   .readonly();
 
 export type Article = z.infer<typeof ArticleSchema>;
+export type IllustrationBrief = z.infer<typeof IllustrationBriefSchema>;
 export type ArticleId = z.infer<typeof ArticleIdSchema>;
 export type Source = z.infer<typeof SourceSchema>;
 export type SourceId = z.infer<typeof SourceIdSchema>;

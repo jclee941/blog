@@ -21,6 +21,11 @@ export async function fixture() {
     image: "valid",
     // Image requests after this many answer 429.
     imagesBeforeFailure: Number.POSITIVE_INFINITY,
+    imageModels: [] as string[],
+    imagePrompts: [] as string[],
+    unknownImageModels: [] as string[],
+    imageStatuses: {} as Record<string, number>,
+    imageTransientOnce: false,
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     trendCategory: "life",
@@ -75,8 +80,9 @@ export async function fixture() {
     // Leave the intro and a section unlinked; selected trends also resist repair.
     missingSectionLinks: false,
     unlinkedTrends: [] as string[],
-    // Key points of every answer; null leaves the field out.
+    // Key points and illustration briefs of every answer; null leaves the field out.
     keyPoints: null as unknown[] | null,
+    illustrations: null as unknown[] | null,
     // First answers cite only the first source; a request to use more sources answers with all
     // of them, only the first again, or unusable output.
     citeOne: false,
@@ -120,13 +126,23 @@ export async function fixture() {
       if (path === "/images/generations") {
         const input = z
           .object({
-            model: z.literal("gpt-image-2.6"),
+            model: z.string().min(1),
             size: z.literal("1536x1024"),
             n: z.literal(1),
             prompt: z.string().min(1),
           })
           .parse(await req.json());
         state.imageCount += input.n;
+        state.imageModels.push(input.model);
+        state.imagePrompts.push(input.prompt);
+        if (state.unknownImageModels.includes(input.model)) {
+          return Response.json({ error: { code: "model_not_found" } }, { status: 400 });
+        }
+        const modelStatus = state.imageStatuses[input.model];
+        if (modelStatus) return new Response("model failure", { status: modelStatus });
+        if (state.imageTransientOnce && state.imageCount === 1) {
+          return new Response("temporary outage", { status: 503 });
+        }
         if (state.image === "rate" || state.imageCount > state.imagesBeforeFailure)
           return new Response("limited", { status: 429 });
         return Response.json({
@@ -272,10 +288,11 @@ export async function fixture() {
             ? template.sources.slice(0, 1)
             : template.sources.slice(0, template.sources.length - state.dropSources);
         const links = used.map((s, i) => `[공식 문서 ${i + 1}](${s.url})`).join(" ");
-        const { keyPoints: _placeholders, ...fields } = template;
+        const { keyPoints: _placeholders, illustrations: _illPlaceholders, ...fields } = template;
         const article = {
           ...fields,
           ...(state.keyPoints ? { keyPoints: state.keyPoints } : {}),
+          ...(state.illustrations ? { illustrations: state.illustrations } : {}),
           category: request.trend ? state.trendCategory : state.sourceCategory || template.category,
           slug: state.slug,
           title: `자동화 실행 ${state.revision}`,

@@ -51,9 +51,11 @@ configMapGenerator:
       - GOOGLE_NEWS_BASE_URL=https://news.google.com
       - MAX_NEW_ARTICLES=1
       # Safe trend candidates in this category are tried first (none keeps traffic order).
-      - TOPIC_PRIORITY=none
+      - TOPIC_PRIORITY=economy
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=1500
+      - IMAGE_MODEL=gpt-image-2.6
+      - IMAGE_FALLBACK_MODEL=gpt-image-2.5,gpt-image-1.5,grok-imagine-image
       - LLM_BASE_URL=http://192.168.50.220:8317/v1
       - LLM_MODEL=gemini-4-neon
       # Asked in order while requests fail at the HTTP level (400 unknown id, outage, timeouts); measured

@@ -772,6 +772,27 @@ body .grid-container {
   color: var(--bm-ink-3);
   text-align: left;
 }
+.entry-content table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 1.8em 0;
+  border-collapse: collapse;
+  font-size: var(--bm-fs-sm);
+  line-height: 1.55;
+}
+.entry-content th,
+.entry-content td {
+  padding: var(--bm-s2) var(--bm-s3);
+  border: 1px solid var(--bm-line);
+  text-align: left;
+  vertical-align: top;
+}
+.entry-content th {
+  background: var(--bm-surface-2);
+  font-weight: 700;
+  color: var(--bm-ink);
+}
 
 /* Sources: a compact, muted list under a hairline. */
 .entry-content .bm-sources__title {
@@ -1059,6 +1080,51 @@ body .grid-container {
   color: var(--bm-on-accent);
 }
 
+/* Homepage topic-hub bar above the lead story. */
+.bm-home-hubs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bm-s2);
+  padding: 0 0 var(--bm-s3);
+  border-bottom: 1px solid var(--bm-line);
+}
+.bm-home-hubs__label {
+  font-size: var(--bm-fs-xs);
+  font-weight: 700;
+  color: var(--bm-accent-ink);
+  margin-right: var(--bm-s1);
+}
+.bm-home-hubs__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bm-s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bm-home-hubs__list a {
+  display: inline-flex;
+  gap: 0.35em;
+  align-items: baseline;
+  padding: 0.25rem var(--bm-s3);
+  border: 1px solid var(--bm-line);
+  border-radius: 999px;
+  background: var(--bm-surface-2);
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink);
+  text-decoration: none;
+}
+.bm-home-hubs__list a span {
+  color: var(--bm-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.bm-home-hubs__list a:hover,
+.bm-home-hubs__list a:focus-visible {
+  border-color: var(--bm-accent);
+  color: var(--bm-accent-ink);
+}
+
 /* Topic hubs: tag chips above the related posts. */
 .bm-hubs {
   margin-top: var(--bm-s6);
@@ -1236,9 +1302,6 @@ body .grid-container {
   .search .site-main,
   .bm-related__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .bm-related__grid > :nth-child(3) {
-    display: none;
   }
 }
 /* Archives and search with two results use two columns, with one the card becomes a lead story. */

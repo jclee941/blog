@@ -6,46 +6,128 @@ import { request, requestBytes, timed, WorkerError } from "./http";
 import type { WordPressCall } from "./wordpress";
 import { record } from "./runlog";
 
+const CaptionSchema = z
+  .union([
+    z.string(),
+    z
+      .object({ raw: z.string().optional(), rendered: z.string().optional() })
+      .transform((c) => (c.raw ?? c.rendered ?? "").replace(/<[^>]+>/g, "").trim()),
+  ])
+  .optional();
+
 const MediaSchema = z.object({
   id: z.number().int().positive(),
   source_url: HttpUrlSchema,
   alt_text: z.string(),
+  caption: CaptionSchema,
 });
 const GeneratedSchema = z.object({
   data: z
     .array(z.union([z.object({ b64_json: z.string().min(1) }), z.object({ url: HttpUrlSchema })]))
     .length(1),
 });
-type Media = z.infer<typeof MediaSchema>;
+export type Media = {
+  readonly id: number;
+  readonly source_url: string;
+  readonly alt_text: string;
+  readonly caption?: string;
+};
 export type ArticleImages = {
   readonly featured: Media;
-  /** One figure before each section from the second on (render.ts), in order. */
+  /** Body figures placed evenly before selected sections from the second on (render.ts). */
   readonly body: readonly Media[];
 };
-const MAX_BODY_IMAGES = 3;
+const MAX_BODY_IMAGES = 2;
+const TRANSIENT_IMAGE_ATTEMPTS = 2;
+const MAX_SECTION_EXCERPT_CHARS = 180;
 // The first body role keeps its original slug so earlier posts recover their uploaded figure.
-const BODY_ROLES = ["body", "body-2", "body-3"] as const;
+const BODY_ROLES = ["body", "body-2"] as const;
 type Role = "featured" | (typeof BODY_ROLES)[number];
 // Camera positions, not layouts: each role is a different shot so the figures of one post differ.
 const COMPOSITION: Record<Role, string> = {
-  featured: "wide establishing shot of the place, at eye level",
-  body: "medium shot of a detail of the scene, from a different angle",
-  "body-2": "close-up of one real object where it is used, background out of focus",
-  "body-3": "the scene from a distance or from above, at a different time of day",
+  featured: "wide establishing shot of the real place or main subject, eye level, natural light",
+  body: "medium shot of a distinct scene or operational setting related to this section, different angle",
+  "body-2": "close-up detail of tangible materials, tools or architecture in natural light",
 };
 
-/** Body figure i sits before section i + 2 (render.ts), so it pictures that section's subject. */
-function sectionHeading(markdown: string, role: Role): string | undefined {
-  const index = (BODY_ROLES as readonly Role[]).indexOf(role);
-  const headings = [...markdown.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-  return index < 0 ? undefined : headings[index + 1];
+/** Evenly spaced H2 section indices (0-based) where body figures sit before their section. */
+export function bodySectionIndices(sections: number): readonly number[] {
+  if (sections <= 1) return [];
+  if (sections === 2) return [1];
+  if (sections === 3) return [1, 2];
+  return [1, 3];
 }
 
-/** Body figures go before the second and later sections, so a post with n sections has n - 1. */
+/** Body figures go before selected sections from the second on: 1 for <=2 sections, 2 for 3+. */
 export function bodyImageCount(markdown: string): number {
   const sections = markdown.match(/^## /gm)?.length ?? 0;
   return Math.min(MAX_BODY_IMAGES, Math.max(1, sections - 1));
 }
+
+function sectionContext(
+  markdown: string,
+  role: Role,
+): { readonly section?: string; readonly excerpt?: string } {
+  if (role === "featured") return {};
+  const bodyIndex = (BODY_ROLES as readonly Role[]).indexOf(role);
+  const headings = [...markdown.matchAll(/^## (.+)$/gm)];
+  const targetIndex = bodySectionIndices(headings.length)[bodyIndex];
+  if (targetIndex === undefined) return {};
+  const match = headings[targetIndex];
+  const section = match?.[1]?.trim();
+  if (!match || !section) return {};
+  const start = (match.index ?? 0) + match[0].length;
+  const end = headings[targetIndex + 1]?.index ?? markdown.length;
+  const rawExcerpt = markdown
+    .slice(start, end)
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  const excerpt = rawExcerpt.slice(0, MAX_SECTION_EXCERPT_CHARS);
+  return { section, ...(excerpt ? { excerpt } : {}) };
+}
+
+type ImageCopy = {
+  readonly scene?: string;
+  readonly alt: string;
+  readonly caption: string;
+  readonly title: string;
+};
+
+function imageCopy(article: Article, role: Role, section: string | undefined): ImageCopy {
+  const slotIndex = role === "featured" ? 0 : role === "body" ? 1 : 2;
+  const brief = article.illustrations?.[slotIndex];
+  if (brief) {
+    const cleanCaption = brief.caption.replace(/\s*\(AI 생성 이미지\)\s*$/, "").trim();
+    return {
+      scene: brief.scene,
+      alt: brief.alt,
+      caption: `${cleanCaption} (AI 생성 이미지)`,
+      title: cleanCaption,
+    };
+  }
+  if (role === "featured") {
+    return {
+      alt: `${article.title} 대표 이미지 (AI 생성)`,
+      caption: "AI로 생성한 대표 이미지",
+      title: `${article.title} 대표 이미지`,
+    };
+  }
+  const bodyNum = role === "body" ? 1 : 2;
+  if (section) {
+    return {
+      alt: `${section} 관련 이미지 (AI 생성)`,
+      caption: `${section} (AI 생성 이미지)`,
+      title: `${section} 삽화`,
+    };
+  }
+  return {
+    alt: `${article.title} 본문 이미지 ${bodyNum} (AI 생성)`,
+    caption: "AI로 생성한 이미지",
+    title: `${article.title} 본문 이미지 ${bodyNum}`,
+  };
+}
+
 type ImageContext = {
   readonly env: Settings;
   readonly signal: AbortSignal;
@@ -80,20 +162,36 @@ async function articleImage(
   let stage = "lookup";
   try {
     const slug = `illustration-${digest(article.id).slice(0, 24)}-${role}`;
+    const { section, excerpt } = sectionContext(article.markdown, role);
+    const copy = imageCopy(article, role, section);
     const [existing] = z
       .array(MediaSchema)
       .parse(await context.call(`/media?context=edit&slug=${slug}`));
-    if (existing) return existing;
+    if (existing) {
+      return {
+        id: existing.id,
+        source_url: existing.source_url,
+        alt_text: existing.alt_text,
+        caption: existing.caption || copy.caption,
+      };
+    }
     stage = "generation";
-    const blob = await generateImage(article, role, context);
+    const blob = await generateImage(article, role, copy, section, excerpt, context);
     stage = "upload";
+    const filenameBase = article.slug || slug;
     const form = new FormData();
-    form.set("file", blob, `${slug}.webp`);
+    form.set("file", blob, `${filenameBase}-${role}.webp`);
     form.set("slug", slug);
-    form.set("title", `${article.title} 삽화`);
-    form.set("alt_text", `${article.title} 관련 AI 생성 사진`);
-    form.set("caption", "AI로 생성한 이미지");
-    return MediaSchema.parse(await context.call("/media", form));
+    form.set("title", copy.title);
+    form.set("alt_text", copy.alt);
+    form.set("caption", copy.caption);
+    const uploaded = MediaSchema.parse(await context.call("/media", form));
+    return {
+      id: uploaded.id,
+      source_url: uploaded.source_url,
+      alt_text: uploaded.alt_text,
+      caption: uploaded.caption || copy.caption,
+    };
   } catch (error) {
     // Image publication is an optional external boundary. Article publication still succeeds.
     if (context.signal.aborted) throw error;
@@ -113,20 +211,71 @@ async function articleImage(
   }
 }
 
-async function generateImage(article: Article, role: Role, context: ImageContext): Promise<Blob> {
+async function generateImage(
+  article: Article,
+  role: Role,
+  copy: ImageCopy,
+  section: string | undefined,
+  excerpt: string | undefined,
+  context: ImageContext,
+): Promise<Blob> {
   const { env, signal } = context;
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const instructions = await Bun.file(
     new URL("../prompts/article-image.md", import.meta.url),
   ).text();
-  const section = sectionHeading(article.markdown, role);
   const topic = {
     title: article.title,
     category: article.category,
     description: article.description,
     ...(section ? { section } : {}),
+    ...(excerpt ? { excerpt } : {}),
   };
-  const response = await timed(`image-${role}`, () =>
+  const prompt = [
+    instructions.trim(),
+    `Shot style: ${COMPOSITION[role]}.`,
+    ...(copy.scene ? [`Scene to photograph: ${copy.scene}`] : []),
+    `Topic context: ${JSON.stringify(topic)}`,
+  ].join("\n");
+
+  const chain = [env.IMAGE_MODEL, ...env.IMAGE_FALLBACK_MODEL];
+  const last = chain.at(-1) ?? env.IMAGE_MODEL;
+  for (const model of chain.slice(0, -1)) {
+    try {
+      return await generateImageWith(model, role, prompt, context);
+    } catch (error) {
+      const code = error instanceof WorkerError ? error.code : "";
+      if (!code.startsWith("http-") || signal.aborted) throw error;
+    }
+  }
+  return generateImageWith(last, role, prompt, context);
+}
+
+async function generateImageWith(
+  model: string,
+  role: Role,
+  prompt: string,
+  context: ImageContext,
+): Promise<Blob> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await generateImageOnce(model, role, prompt, context);
+    } catch (error) {
+      const transient = error instanceof WorkerError && error.transient;
+      if (context.signal.aborted || !transient || attempt >= TRANSIENT_IMAGE_ATTEMPTS) throw error;
+    }
+  }
+}
+
+async function generateImageOnce(
+  model: string,
+  role: Role,
+  prompt: string,
+  context: ImageContext,
+): Promise<Blob> {
+  const { env, signal } = context;
+  const call = model === env.IMAGE_MODEL ? `image-${role}` : `image-${role}@${model}`;
+  const response = await timed(call, () =>
     request(
       `${env.LLM_BASE_URL.replace(/\/$/, "")}/images/generations`,
       { timeout: env.LLM_TIMEOUT_MS, maxBytes: 32_000_000, signal },
@@ -137,10 +286,10 @@ async function generateImage(article: Article, role: Role, context: ImageContext
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "gpt-image-2.6",
+          model,
           n: 1,
           size: "1536x1024",
-          prompt: `${instructions}\nComposition: ${COMPOSITION[role]}.\nTopic data: ${JSON.stringify(topic)}`,
+          prompt,
         }),
       },
     ),

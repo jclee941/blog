@@ -247,7 +247,15 @@ add_action('wp_head', function () {
 			printf("<meta property=\"%s\" content=\"%s\">\n", esc_attr($property), esc_attr($content));
 		}
 	}
+	$twitterImage = $image !== '' ? $image : home_url('/apple-touch-icon.png');
+	$twitterAlt = $imageAlt !== '' ? $imageAlt : $title;
 	printf("<meta name=\"twitter:card\" content=\"%s\">\n", $image !== '' ? 'summary_large_image' : 'summary');
+	printf("<meta name=\"twitter:title\" content=\"%s\">\n", esc_attr($title));
+	if ($description !== '') {
+		printf("<meta name=\"twitter:description\" content=\"%s\">\n", esc_attr($description));
+	}
+	printf("<meta name=\"twitter:image\" content=\"%s\">\n", esc_url($twitterImage));
+	printf("<meta name=\"twitter:image:alt\" content=\"%s\">\n", esc_attr($twitterAlt));
 
 	$owner = ['@type' => 'Organization', 'name' => $site, 'url' => $home];
 	// Article rich results want a publisher logo; the author points at the About page, which says who
@@ -258,9 +266,27 @@ add_action('wp_head', function () {
 	if ($article) {
 		$categories = get_the_category($post->ID);
 		$section = $categories ? [[blog_plain_text($categories[0]->name), (string) get_term_link($categories[0])]] : [];
+		$imageSchema = [];
+		if ($image !== '') {
+			$imageSchema = [
+				'image' => $thumbnail
+					? [
+						'@type' => 'ImageObject',
+						'url' => $image,
+						'width' => (int) $thumbnail[1],
+						'height' => (int) $thumbnail[2],
+						'caption' => $imageAlt,
+					]
+					: [$image],
+			];
+		}
+		$postTags = get_the_tags($post->ID);
+		$keywords = is_array($postTags) && $postTags
+			? ['keywords' => array_values(array_map(static fn(WP_Term $t): string => blog_plain_text($t->name), $postTags))]
+			: [];
 		$graph = [
 			[
-				'@type' => 'NewsArticle',
+				'@type' => 'Article',
 				'headline' => $title,
 				'description' => $description,
 				'url' => $url,
@@ -271,7 +297,7 @@ add_action('wp_head', function () {
 				'author' => $author,
 				'publisher' => $publisher,
 				'articleSection' => wp_list_pluck($categories, 'name'),
-			] + ($image !== '' ? ['image' => [$image]] : []),
+			] + $imageSchema + $keywords,
 			blog_breadcrumbs(array_merge([['홈', $home]], $section, [[$title, $url]])),
 		];
 	} elseif ($term !== null) {
@@ -320,10 +346,19 @@ add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 // browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
 add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
-// Only the hubs are listed in the tag sitemap. Core has no minimum-count argument, so the listing and
-// its page count are limited to the ids of the tags that qualify (an include of [0] matches nothing,
-// while an empty include would match every tag).
+// Only indexable categories and topic hubs appear in taxonomy sitemaps.
 add_filter('wp_sitemaps_taxonomies_query_args', function ($args, $taxonomy) {
+	if ($taxonomy === 'category') {
+		$exclude = [(int) get_option('default_category')];
+		foreach (['digest', 'automation'] as $slug) {
+			$cat = get_category_by_slug($slug);
+			if ($cat instanceof WP_Term) {
+				$exclude[] = (int) $cat->term_id;
+			}
+		}
+		$args['exclude'] = array_values(array_unique(array_filter($exclude)));
+		return $args;
+	}
 	if ($taxonomy !== 'post_tag') {
 		return $args;
 	}
@@ -355,8 +390,57 @@ function blog_digest_exclusion(): array {
 }
 
 add_filter('wp_sitemaps_posts_query_args', function ($args, $post_type) {
-	return $post_type === 'post' ? $args + blog_digest_exclusion() : $args;
+	if ($post_type !== 'post') {
+		return $args;
+	}
+	$args['orderby'] = 'modified';
+	$args['order'] = 'DESC';
+	return $args + blog_digest_exclusion();
 }, 10, 2);
+
+function blog_latest_modified_w3c(array $queryArgs): ?string {
+	$posts = get_posts($queryArgs + [
+		'post_status' => 'publish',
+		'has_password' => false,
+		'numberposts' => 1,
+		'orderby' => 'modified',
+		'order' => 'DESC',
+		'no_found_rows' => true,
+		'update_post_meta_cache' => false,
+		'update_post_term_cache' => false,
+	]);
+	if (!$posts) {
+		return null;
+	}
+	$time = strtotime($posts[0]->post_modified_gmt . ' UTC');
+	return $time ? wp_date(DATE_W3C, $time) : null;
+}
+
+add_filter('wp_sitemaps_index_entry', function ($entry, $object_type, $object_subtype) {
+	$args = $object_type === 'post' && $object_subtype === 'page'
+		? ['post_type' => 'page']
+		: ['post_type' => 'post'] + blog_digest_exclusion();
+	$lastmod = blog_latest_modified_w3c($args);
+	if ($lastmod !== null) {
+		$entry['lastmod'] = $lastmod;
+	}
+	return $entry;
+}, 10, 3);
+
+add_filter('wp_sitemaps_taxonomies_entry', function ($entry, $term_id, $taxonomy) {
+	$lastmod = blog_latest_modified_w3c([
+		'post_type' => 'post',
+		'tax_query' => [[
+			'taxonomy' => $taxonomy,
+			'field' => 'term_id',
+			'terms' => [(int) $term_id],
+		]],
+	] + blog_digest_exclusion());
+	if ($lastmod !== null) {
+		$entry['lastmod'] = $lastmod;
+	}
+	return $entry;
+}, 10, 3);
 
 // Google News sitemap (served by the 'init' hook above): posts of the last 48 hours, the window
 // Google News reads, newest first and at most the 1000 URLs one news sitemap may hold. An empty
@@ -451,15 +535,19 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
 		return;
 	}
+	if ($post->post_type === 'post' && has_category('digest', $post)) {
+		return;
+	}
 	// Only the public host owns the key; a local or staging copy must not announce its URLs.
 	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
 		return;
 	}
 	$urls = [(string) get_permalink($post)];
 	if ($post->post_type === 'post') {
-		$urls[] = home_url('/');
 		foreach (get_the_category($post->ID) as $term) {
-			$urls[] = (string) get_term_link($term);
+			if ($term->slug !== 'digest') {
+				$urls[] = (string) get_term_link($term);
+			}
 		}
 		foreach (get_the_tags($post->ID) ?: [] as $term) {
 			if (blog_is_hub($term)) {
@@ -467,15 +555,23 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 			}
 		}
 	}
-	$body = wp_json_encode([
-		'host' => (string) wp_parse_url(home_url(), PHP_URL_HOST),
-		'key' => BLOG_INDEXNOW_KEY,
-		'keyLocation' => home_url('/' . BLOG_INDEXNOW_KEY . '.txt'),
-		'urlList' => $urls,
-	]);
-	// The shared endpoint forwards to the participating engines, but Naver documents its own endpoint
-	// (searchadvisor.naver.com/guide/indexnow-request), so both get the same body.
-	foreach (['https://api.indexnow.org/indexnow', 'https://searchadvisor.naver.com/indexnow'] as $endpoint) {
+	$urls = array_values(array_unique($urls));
+	// Naver Search Advisor rejects the root URL ("/") in urlList with HTTP 422 Invalid urls,
+	// whereas the shared IndexNow endpoint accepts both root and post/term URLs.
+	$sharedUrls = $post->post_type === 'post' ? array_values(array_unique(array_merge($urls, [home_url('/')]))) : $urls;
+	$targets = [
+		'https://api.indexnow.org/indexnow' => $sharedUrls,
+		'https://searchadvisor.naver.com/indexnow' => $urls,
+	];
+	$host = (string) wp_parse_url(home_url(), PHP_URL_HOST);
+	$keyLocation = home_url('/' . BLOG_INDEXNOW_KEY . '.txt');
+	foreach ($targets as $endpoint => $urlList) {
+		$body = wp_json_encode([
+			'host' => $host,
+			'key' => BLOG_INDEXNOW_KEY,
+			'keyLocation' => $keyLocation,
+			'urlList' => $urlList,
+		], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 		$response = wp_remote_post($endpoint, [
 			'timeout' => 5,
 			'headers' => ['Content-Type' => 'application/json; charset=utf-8'],

@@ -38,6 +38,11 @@ How the post should read:
   first one or two sentences, then give the sourced detail. Use a factual
   heading when the sources cannot answer a question; do not add a routine
   FAQ block or invent answers to fill a format.
+  When the sources present structured criteria, before/after rule changes,
+  schedules, limits or financial figures across categories, include one concise
+  Markdown comparison or summary table (`| 구분 | ... |`) in the relevant section
+  so readers can scan the differences quickly. Keep every table cell grounded in
+  the sources and do not repeat the same numbers word-for-word in prose.
 - Length: the visible Korean prose of the body must reach
   "requirements.minBodyChars" characters (whitespace, link addresses and
   heading markers do not count); posts below it are rejected. Reach it with
@@ -97,6 +102,22 @@ How the post should read:
   story, each stated in the sources. No links, URLs, markdown or "<"/">",
   and no opinions or predictions. The template's entries are placeholders;
   replace them.
+- "illustrations" holds 2 or 3 visual briefs matching the cover and body
+  figures (`[0]` for the cover/featured image, `[1]` for the first body figure
+  before section 2, `[2]` for the second body figure before section 4 when the
+  article has 4+ sections):
+  - "scene": 1-2 crisp English sentences describing a distinct, visually
+    appealing real-world environment, architecture or tangible object in natural
+    light (morning sun, golden hour or clean daylight) for a photographer to
+    shoot. Give each entry a DIFFERENT place or subject that fits its section;
+    avoid generic empty office desks or turned-off black monitors. Keep zero
+    people/faces/body parts, zero text/numbers/signs/logos and no named real
+    landmarks or disaster scenes.
+  - "alt": specific Korean alt text (10-80 chars) describing what the photo
+    shows in relation to this topic or section.
+  - "caption": short concise Korean scene caption (6-40 chars, without
+    appending "AI 생성 이미지" — the system adds the disclosure automatically).
+    The template's entries are placeholders; replace them.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
   describing the topic, 2-6 words, e.g. "autumn-foliage-spots". Use common
   English words a reader would type into a search box (for a proper name, its

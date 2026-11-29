@@ -27,6 +27,12 @@ How the post should read:
   characters) summarizing what the post explains, each stated in the
   sources. No links, URLs, markdown or "<"/">". The template's entries are
   placeholders; replace them.
+- "illustrations" holds 2 or 3 visual briefs (`[0]` for the cover image, `[1]`
+  and `[2]` for body figures): each with an English "scene" (1-2 sentences
+  describing a distinct, sunlit real-world tech/engineering environment or
+  hardware object with no people, no text/numbers/logos and no blank monitors),
+  a Korean "alt" description and a short Korean "caption" (without repeating
+  "AI 생성 이미지"). Replace the template's placeholders.
 - "slug" (new posts only) is a short lowercase English kebab-case phrase
   describing the topic, 2-6 words, e.g. "bun-cron-vs-kubernetes-cronjob".
   No dates and no "daily". When the template already has a real slug, keep it.

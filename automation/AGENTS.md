@@ -23,7 +23,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)      |
 | Feed database, clusters               | `feeds.ts`       | `collectFeeds` (CronJob), `feedClusters`, `storyTokens`; `feeds.sqlite` |
 | Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding    |
-| Illustrations                         | `images.ts`      | gpt-image-2.6 -> WebP; failures are warnings, never block the post      |
+| Illustrations                         | `images.ts`      | `IMAGE_MODEL` + fallback chain -> WebP; failures never block the post   |
 | LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)        |
 | Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                         |
 | Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                                 |

@@ -3,7 +3,7 @@
 Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then own feed clusters, then Google News),
 collects the news pages behind it, generates one Korean post through the CPA
 (OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
-the REST API. Production runs every hour at minute 10 KST with hourly job keys
+the REST API. Production runs six times a day (`10 7,10,13,16,19,21 * * *` KST) with hourly job keys
 (`PUBLISH_PERIOD=hour`). Run from the package root (`/app` in the container).
 
 ```sh
@@ -24,6 +24,8 @@ bun test --timeout 30000 ./tests/automation
 | `LLM_BASE_URL`                                                                                                         | `http://192.168.50.220:8317/v1`                                                                                                |
 | `LLM_MODEL`                                                                                                            | `gemini-4-neon`                                                                                                                |
 | `LLM_FALLBACK_MODEL`                                                                                                   | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
+| `IMAGE_MODEL`                                                                                                          | `gpt-image-2.6`                                                                                                                |
+| `IMAGE_FALLBACK_MODEL`                                                                                                 | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
 | `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                    |
 | `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                 |
 | `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                                                      |
@@ -76,18 +78,20 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
-Each publication requests photo-style images from `gpt-image-2.6` through
-`LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
+Each publication requests photo-style images from `IMAGE_MODEL` (default `gpt-image-2.6`,
+falling back across `IMAGE_FALLBACK_MODEL` on HTTP errors with one retry per transient failure)
+through `LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
 or environment variable is needed; the `daily` Job already receives these settings.
 The image prompt lives in `prompts/article-image.md`: topics are untrusted data,
 and only ordinary places and objects of the subject are shown as a real camera
 would (no illustration or designed layout), with no people, likenesses, logos,
-trademarks or recreation of the reported event. The request carries the title,
-category and description, and each body figure the heading of its section. Bun converts generated PNGs to WebP at
-most 1600 pixels wide before uploading to the media library with Korean alt text.
-The cover is `featured_media`. One to three body figures follow, one before each section
-from the second on (at the end when the body has a single section); each visibly says
-`AI로 생성한 이미지`.
+trademarks or recreation of the reported event. Articles may also supply `illustrations`
+briefs (scene, alt text, caption); otherwise the request falls back to the title,
+category, description, and each body figure's section heading and excerpt. Bun converts generated
+images to WebP at most 1600 pixels wide before uploading to the media library with Korean alt text
+and captions.
+The cover is `featured_media`. One to two body figures follow, spaced across sections from the
+second on (at the end when the body has a single section), each carrying an AI image disclosure caption.
 
 Image failures do not block text publication. A sanitized JSON warning reports
 `article-image-lookup-failed`, `article-image-generation-failed` or
@@ -126,7 +130,7 @@ A succeeded key replays its result without another post or image upload.
 `MAX_NEW_ARTICLES=1` limits operator runs within the selected period; `0` disables
 creation even with `--force-new`.
 
-The deployed `daily` CronJob runs at minute 10 of every hour (`10 * * * *`,
+The deployed `daily` CronJob runs six times a day at minute 10 (`10 7,10,13,16,19,21 * * *`,
 `Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
 deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
 21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key

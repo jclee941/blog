@@ -31,6 +31,7 @@ export function checkPublicContent(article: Article, env: Settings): void {
     article.description,
     ...article.tags,
     ...(article.keyPoints ?? []),
+    ...(article.illustrations?.flatMap((brief) => [brief.alt, brief.caption]) ?? []),
   ];
   if (fields.some((field) => /[<>]/.test(field))) throw new WorkerError("unsafe-markdown");
   const prose = article.sources.reduce(

@@ -10,6 +10,17 @@ const optionalSecret = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().min(1).optional(),
 );
+const commaList = (max: number) =>
+  z
+    .string()
+    .default("")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().max(120)).max(max));
 const EnvSchema = z.object({
   BLOG_DATA_DIR: z
     .string()
@@ -28,16 +39,10 @@ const EnvSchema = z.object({
   LLM_BASE_URL: HttpUrlSchema.default("http://192.168.50.220:8317/v1"),
   LLM_MODEL: z.string().min(1).max(120).default("gemini-4-neon"),
   // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); unset: none.
-  LLM_FALLBACK_MODEL: z
-    .string()
-    .default("")
-    .transform((value) =>
-      value
-        .split(",")
-        .map((model) => model.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(z.string().max(120)).max(8)),
+  LLM_FALLBACK_MODEL: commaList(8),
+  IMAGE_MODEL: z.string().min(1).max(120).default("gpt-image-2.6"),
+  // Asked when IMAGE_MODEL fails at the HTTP level (automation/images.ts); unset: none.
+  IMAGE_FALLBACK_MODEL: commaList(4),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
   // Wait before a model request is sent again after a dropped connection.

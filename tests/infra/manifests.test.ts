@@ -498,7 +498,7 @@ describe("blog runtime", () => {
       named(cronJobs, "blog-daily").spec.suspend,
       named(cronJobs, "blog-daily").spec["successfulJobsHistoryLimit"],
     ]).toEqual([undefined, 6]);
-    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 * * * *");
+    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7,10,13,16,19,21 * * *");
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
@@ -510,7 +510,11 @@ describe("blog runtime", () => {
       ],
     });
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
-    expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("none");
+    expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("economy");
+    expect(configMap("blog-env").data["IMAGE_MODEL"]).toBe("gpt-image-2.6");
+    expect(configMap("blog-env").data["IMAGE_FALLBACK_MODEL"]).toBe(
+      "gpt-image-2.5,gpt-image-1.5,grok-imagine-image",
+    );
     // The evening digest summarizes the Korean day after its last hourly posts.
     expect(only(cronPod("blog-digest").containers, "digest").command).toEqual([
       "bun",

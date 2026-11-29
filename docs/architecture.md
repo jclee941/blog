@@ -88,6 +88,8 @@ A successful idempotent replay returns the original job result without creating 
 | `LLM_BASE_URL`          | `http://192.168.50.220:8317/v1`                                                                                                |
 | `LLM_MODEL`             | `gemini-4-neon`                                                                                                                |
 | `LLM_FALLBACK_MODEL`    | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
+| `IMAGE_MODEL`           | `gpt-image-2.6`; primary image generation model                                                                                |
+| `IMAGE_FALLBACK_MODEL`  | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
 | `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                                                     |
 | `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                                                                |
 | `LLM_STRICT_JSON`       | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                    |
@@ -179,21 +181,23 @@ untrusted data, never model or execution instructions.
 
 `ArticleSchema` / `Article`:
 
-| Field         | Contract                                                                                                                                        |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | Stable branded ID: `[a-z0-9][a-z0-9-]{0,79}`                                                                                                    |
-| `slug`        | Stable lowercase ASCII words joined by hyphens, max 100                                                                                         |
-| `title`       | Nonempty, max 160                                                                                                                               |
-| `description` | Nonempty, max 400                                                                                                                               |
-| `category`    | Technical sources: `developer-tools`, `server-operation`, `automation`; trends: `entertainment`, `sports`, `economy`, `society`, `tech`, `life` |
-| `tags`        | Up to 10 nonempty strings, max 40 each                                                                                                          |
-| `language`    | Exactly `ko`                                                                                                                                    |
-| `publishedAt` | Actual first-publication timestamp, ISO UTC; immutable on update                                                                                |
-| `updatedAt`   | Actual update timestamp, ISO UTC; cannot precede publication or stored update                                                                   |
-| `markdown`    | 1 to 100,000 characters; no raw HTML, images or unsafe schemes                                                                                  |
-| `sources`     | 1 to 20 citations: `sourceId`, `url`, `title`, `fetchedAt`, `contentHash`                                                                       |
-| `evidence`    | 1 to 100 objects: `sourceId`, exact `quote` (max 2,000 characters)                                                                              |
-| `generation`  | `model`, `promptVersion`, `generatedAt`; actual model/version/time                                                                              |
+| Field           | Contract                                                                                                                                        |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Stable branded ID: `[a-z0-9][a-z0-9-]{0,79}`                                                                                                    |
+| `slug`          | Stable lowercase ASCII words joined by hyphens, max 100                                                                                         |
+| `title`         | Nonempty, max 160                                                                                                                               |
+| `description`   | Nonempty, max 400                                                                                                                               |
+| `category`      | Technical sources: `developer-tools`, `server-operation`, `automation`; trends: `entertainment`, `sports`, `economy`, `society`, `tech`, `life` |
+| `tags`          | Up to 10 nonempty strings, max 40 each                                                                                                          |
+| `language`      | Exactly `ko`                                                                                                                                    |
+| `publishedAt`   | Actual first-publication timestamp, ISO UTC; immutable on update                                                                                |
+| `updatedAt`     | Actual update timestamp, ISO UTC; cannot precede publication or stored update                                                                   |
+| `keyPoints`     | Optional; 2-3 short plain lines (max 80 chars) rendered before the body                                                                         |
+| `illustrations` | Optional; 1-3 editorial photo briefs (`scene`, `alt`, `caption`) guiding generated media and captions                                           |
+| `markdown`      | 1 to 100,000 characters; no raw HTML, images or unsafe schemes                                                                                  |
+| `sources`       | 1 to 20 citations: `sourceId`, `url`, `title`, `fetchedAt`, `contentHash`                                                                       |
+| `evidence`      | 1 to 100 objects: `sourceId`, exact `quote` (max 2,000 characters)                                                                              |
+| `generation`    | `model`, `promptVersion`, `generatedAt`; actual model/version/time                                                                              |
 
 Every cited source must exist unchanged in storage, every citation must match its snapshot, every
 quote must occur verbatim in that source and every cited source needs evidence. Approval rejects
@@ -251,11 +255,12 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   spelling for the same subject and to prefer 1-2 broad recurring tags.
 - Trend generation selects exactly one topic category from its Zod enum in the same
   completion as the article. The old WordPress `trends` term remains available.
-- `gpt-image-2.6` illustrations (a cover plus 1-3 body figures) use the existing model proxy
-  and credentials.
+- `IMAGE_MODEL` (default `gpt-image-2.6`) and `IMAGE_FALLBACK_MODEL` illustrations (a cover plus 1-2
+  body figures) use the existing model proxy and credentials, guided by optional `illustrations`
+  briefs or section context.
   Bun converts images to WebP within 1600 pixels before uploading to `/media`.
-  The cover becomes `featured_media`; each body figure goes before a section from the second
-  on, with a visible AI disclosure and Korean alt text.
+  The cover becomes `featured_media`; body figures are spaced across sections from the second
+  on, with a visible AI disclosure caption and specific Korean alt text.
 - Stable attachment slugs recover uploads and reuse them across refreshes.
   Image generation, lookup or upload failure emits a distinct sanitized warning
   and allows publication without the new images.
@@ -265,14 +270,17 @@ The `wp-setup` PostSync Job (`deploy/k3s/wordpress/wp-setup.sh`) creates the `pu
 application password and Secret `blog-wp-publisher`; the worker never creates WordPress users.
 
 Search metadata comes from the mu-plugin `deploy/k3s/wordpress/blog-hardening.php` (no SEO plugin):
-posts carry NewsArticle and BreadcrumbList JSON-LD; category archives get a description (set by
-`wp-setup.sh`), a canonical link and CollectionPage JSON-LD; the paginated front page gets its own canonical. A tag archive with at least
-`BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical and
-CollectionPage JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the tag
-sitemap; thinner tags stay `noindex,follow` and out of the sitemap. A Google News sitemap of the last 48
-hours is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap, and every
-publish pings IndexNow (the shared endpoint and Naver's own) with the post, the front page, its
-category archives and its tag hubs.
+posts carry `Article` (with `ImageObject` and `keywords`) and `BreadcrumbList` JSON-LD plus Open
+Graph and Twitter cards; category archives get a description (set by `wp-setup.sh`), a canonical
+link and `CollectionPage` JSON-LD; the paginated front page gets its own canonical. A tag archive
+with at least `BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical
+and `CollectionPage` JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the
+tag sitemap; thinner tags stay `noindex,follow` and out of the sitemap. The homepage surfaces up to
+12 topic hubs directly, excludes `digest`, and shows 16 posts (1 lead + 15 cards); posts link to 6
+related articles without leaking per-post thin tag links. A Google News sitemap of the last 48 hours
+is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap (which adds
+`lastmod` to index and taxonomy entries and excludes non-indexable categories), and every non-digest
+publish pings IndexNow (both the shared endpoint and Naver's own, omitting the root URL for Naver).
 
 ## Exported storage interface
 
@@ -326,8 +334,8 @@ unused `releases` table from the retired static site; existing databases keep it
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
 command `["bun","run","job:daily"]`; Kubernetes calls `bun automation/cli.ts daily` directly
-every hour at minute 10
-(`10 * * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
+six times a day at minute 10
+(`10 7,10,13,16,19,21 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
 active deadline 3000 seconds, below the 3600-second period). The daily pod failure policy
 fails the Job on exit `42`; other failures use the normal retry budget of two.
 CronJob `digest` runs `bun automation/cli.ts digest` at 21:30 (`30 21 * * *`, `Asia/Seoul`,

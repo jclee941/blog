@@ -195,6 +195,20 @@ test("an over-long description is cut at a sentence end, else a space, within 15
   expect(renderPost(article(short)).excerpt).toBe(short);
 });
 
+test("renderPost keeps quotes unescaped in title and excerpt and renders Markdown tables", () => {
+  const post = renderPost(
+    sample({
+      title: "KT, 소상공인 '소마AI' 출시",
+      description: "KT가 '소마AI'를 선보이고 10% 할인 이벤트를 진행한다.",
+      markdown: "## 비교표\n\n| 구분 | 기준 |\n|---|---|\n| 코스피 | 30억 원 |\n",
+    }),
+  );
+  expect(post.title).toBe("KT, 소상공인 '소마AI' 출시");
+  expect(post.excerpt).toBe("KT가 '소마AI'를 선보이고 10% 할인 이벤트를 진행한다.");
+  expect(post.content).toContain("<table>");
+  expect(post.content).toContain("<td>30억 원</td>");
+});
+
 test("key points render as a summary box before the body, leaving figures before the second section", () => {
   const media = (id: number) => ({
     id,

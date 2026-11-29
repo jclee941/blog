@@ -1,4 +1,5 @@
 import type { Article } from "../src/core";
+import { bodySectionIndices } from "./images";
 import type { ArticleImages } from "./images";
 
 export type PostBody = {
@@ -38,14 +39,19 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
     autolinks: false,
   });
   if (images) {
-    // Figure i goes before section i + 2, or at the end when the body has a single section.
-    // Inserting from the last offset keeps the earlier offsets valid.
+    // Body figures are spaced across sections from the second H2 on, or placed at the end for
+    // single-section bodies. Inserting from the last offset keeps earlier offsets valid.
     const headings = [...body.matchAll(/<h2(?:\s[^>]*)?>/g)];
+    const targets = bodySectionIndices(headings.length);
     for (let i = images.body.length - 1; i >= 0; i--) {
       const media = images.body[i];
       if (!media) continue;
-      const figure = `<figure class="wp-block-image"><img src="${Bun.escapeHTML(media.source_url)}" alt="${Bun.escapeHTML(media.alt_text)}" loading="lazy" decoding="async"><figcaption>AI로 생성한 이미지</figcaption></figure>\n`;
-      const offset = headings[i + 1]?.index ?? body.length;
+      const caption =
+        media.caption && media.caption.length > 0 ? media.caption : "AI로 생성한 이미지";
+      const figure = `<figure class="wp-block-image"><img class="wp-image-${media.id}" src="${Bun.escapeHTML(media.source_url)}" alt="${Bun.escapeHTML(media.alt_text)}" loading="lazy" decoding="async"><figcaption>${Bun.escapeHTML(caption)}</figcaption></figure>\n`;
+      const targetIndex = targets[i];
+      const offset =
+        targetIndex !== undefined ? (headings[targetIndex]?.index ?? body.length) : body.length;
       body = `${body.slice(0, offset)}${figure}${body.slice(offset)}`;
     }
   }
@@ -62,8 +68,8 @@ export function renderPost(article: Article, images?: ArticleImages): PostBody {
     )
     .join("\n");
   return {
-    title: Bun.escapeHTML(article.title),
-    excerpt: Bun.escapeHTML(cutExcerpt(article.description)),
+    title: article.title,
+    excerpt: cutExcerpt(article.description),
     content: `${summary}${body}\n<h2>참고 자료</h2>\n<ul>\n${references}\n</ul>\n`,
     ...(images && { featured_media: images.featured.id }),
   };
