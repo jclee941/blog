@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import type { Settings } from "../../automation/config";
 import { collectFeeds } from "../../automation/feeds";
+import { practicalFirst } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
 
@@ -139,4 +140,21 @@ test("a feed cluster that retells a recently approved article is skipped before 
     posts: 1,
     classified,
   });
+});
+
+test("feed clusters with a practical headline are screened first, each half in its given order", () => {
+  const keywords = [
+    "총선 개표 결과 발표",
+    "해상 충돌 사고 수색",
+    "내년 공시가 오르면 보유세 얼마",
+    "감독 교체 발표",
+    "외국인 전용 교통카드 출시",
+  ];
+  expect(practicalFirst(keywords.map((keyword) => ({ keyword }))).map((c) => c.keyword)).toEqual([
+    "내년 공시가 오르면 보유세 얼마",
+    "외국인 전용 교통카드 출시",
+    "총선 개표 결과 발표",
+    "해상 충돌 사고 수색",
+    "감독 교체 발표",
+  ]);
 });

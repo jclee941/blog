@@ -24,6 +24,26 @@ const STORY_WINDOW_MS = 48 * 3600000;
 // and article published within 48 h before it shared at most 1, including same-day CSAT angles.
 const MIN_SHARED_HEADLINE_TOKENS = 2;
 const MIN_COMPOUND_TOKEN_CHARS = 4;
+// Headline words of practical information readers keep searching for: housing subscriptions, taxes,
+// pensions and labor rules, benefits, loans, fees, launches. Measured on the feed database of
+// 2026-11-29: every run had 600 to 750 clusters, 40 to 50 of them with such a word and none among
+// the six largest, which stayed the day's politics and accidents from morning to night.
+const PRACTICAL_HEADLINE =
+  /청약|분양|재건축|재개발|공시가|보유세|종부세|양도세|상속세|증여세|세액공제|연말정산|환급|연금|정년|최저임금|실업급여|육아휴직|지원금|보조금|장려금|바우처|금리|주담대|대출|전세|월세|보험료|건보료|요금|교통카드|출시|사전예약|리콜/u;
+
+/**
+ * Feed clusters with a practical headline first; the stable sort keeps the size and recency order
+ * within each half. The classifier still decides what is safe and lasting: this only chooses which
+ * clusters it gets to see.
+ */
+export function practicalFirst<T extends { readonly keyword: string }>(
+  clusters: readonly T[],
+): T[] {
+  return clusters.toSorted(
+    (a, b) =>
+      Number(PRACTICAL_HEADLINE.test(b.keyword)) - Number(PRACTICAL_HEADLINE.test(a.keyword)),
+  );
+}
 
 function tokensMatch(a: string, b: string): boolean {
   if (a === b) return true;
@@ -126,8 +146,9 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 }
 
 /**
- * Screen Trends and at most six feed clusters, then try every topic with lasting search demand
- * (practical information such as subscriptions, benefits and rules) before news of the moment;
+ * Screen Trends and at most six feed clusters (practical headlines first), then try every topic
+ * with lasting search demand (practical information such as subscriptions, benefits and rules)
+ * before news of the moment;
  * at most six Google News clusters stay the fallback. Yield safety-approved candidates with lazy
  * source collection so article rejections share budgets instead of restarting discovery.
  */
@@ -161,7 +182,7 @@ export async function* chooseTopics(
           break;
         }
         case "feeds":
-          topics = feedClusters(env);
+          topics = practicalFirst(feedClusters(env));
           limit = MAX_GOOGLE_NEWS_CLUSTERS;
           break;
         case "google-news":
