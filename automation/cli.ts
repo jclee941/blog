@@ -84,6 +84,7 @@ async function settle(outcome: Outcome, result?: string) {
         ...(outcome.ok
           ? { status: result?.startsWith('{"status":"skipped"') ? "skipped" : "succeeded" }
           : { status: "failed", code: outcome.code }),
+        ...(outcome.ok && result && /^\d+$/.test(result) ? { post: Number(result) } : {}),
       });
     } catch (error) {
       console.error(`Run not recorded: ${failureCode(error)}`);

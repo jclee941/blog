@@ -20,6 +20,9 @@ const MAX_TOKEN_SHARE = 0.01;
 const MIN_COMMON_TOKEN_COUNT = 5;
 const MIN_OUTLETS = 2;
 const MAX_NEWS_PER_CLUSTER = 5;
+// A news outlet without one new item for a day has a stuck feed (seen 2026-11-29: one outlet's RSS
+// stopped at 10:18 and was still reported as fetched the next morning).
+const STALE_AFTER_HOURS = 24;
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
 
 /** Feeds are fetched over https; plain http is accepted only for a loopback test server. */
@@ -120,6 +123,7 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
     "INSERT OR IGNORE INTO feed_items (url, outlet, category, title, summary, published_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
   const failed: { outlet: string; code: string }[] = [];
+  const answered = new Set<string>();
   let ok = 0;
   let inserted = 0;
   for (const feed of list.feeds) {
@@ -148,6 +152,7 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
           0,
         ),
       )();
+      answered.add(feed.outlet);
       ok++;
     } catch (error) {
       signal.throwIfAborted();
@@ -161,7 +166,17 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
   const pruned = db
     .query("DELETE FROM feed_items WHERE published_at < ?")
     .run(Date.now() - env.FEED_RETENTION_HOURS * HOUR_MS).changes;
-  return { feeds: list.feeds.length, ok, inserted, pruned, failed };
+  // An outlet whose feed still answers but has stopped moving looks healthy otherwise.
+  const fresh = new Set(
+    db
+      .query<{ outlet: string }, [number]>(
+        "SELECT DISTINCT outlet FROM feed_items WHERE published_at >= ?",
+      )
+      .all(Date.now() - STALE_AFTER_HOURS * HOUR_MS)
+      .map((row) => row.outlet),
+  );
+  const stale = [...answered].filter((outlet) => !fresh.has(outlet));
+  return { feeds: list.feeds.length, ok, inserted, pruned, failed, stale };
 }
 
 /**
