@@ -508,18 +508,31 @@ add_action('do_robotstxt', function () {
 });
 
 // On a single-author blog the author archive repeats the front page and exposes the login slug
-// (also reachable as /?author=1), so it is sent home.
+// (also reachable as /?author=1), so it is sent home. Priority 1: core's redirect_canonical runs at
+// 10 and would first answer /?author=1 with a Location that spells the slug.
 add_action('template_redirect', function () {
 	if (is_author()) {
 		wp_safe_redirect(home_url('/'), 301);
 		exit;
 	}
+}, 1);
+// The REST user list spells the same slugs to anyone. Signed-in requests keep it (the admin screens
+// use it), and /users/me, which the worker asks with its application password, is not touched.
+add_filter('rest_endpoints', function ($endpoints) {
+	if (!is_user_logged_in()) {
+		unset($endpoints['/wp/v2/users'], $endpoints['/wp/v2/users/(?P<id>[\d]+)']);
+	}
+	return $endpoints;
+});
+// The site is HTTPS only (the tunnel redirects plain HTTP); browsers are told to stay on it.
+add_action('send_headers', function () {
+	header('Strict-Transport-Security: max-age=31536000');
 });
 
-// Thin listings (tags under BLOG_HUB_MIN_POSTS posts) and the digest post stay out of the index;
-// their links are still followed.
+// Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, the digest category) and the
+// digest post stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if ((is_tag() && blog_hub_term() === null) || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
+	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category('digest') || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
