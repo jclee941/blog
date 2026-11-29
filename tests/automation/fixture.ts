@@ -52,6 +52,10 @@ export async function fixture() {
     models: [] as string[],
     // Model ids the gateway no longer serves: 400 model_not_found, like a renamed gateway id.
     unknownModels: [] as string[],
+    // Model ids whose requests never finish, like a web-app model that stopped answering.
+    stalledModels: [] as string[],
+    // Called each time a request starts to stall, so a test can act while the run is waiting.
+    onStall: null as (() => void) | null,
     // Body length: filler repeats in the first answer and in an answer to an expansion request.
     repeats: 1,
     // Replies wrapped in a Markdown code fence, as some gateway models send even strict JSON.
@@ -209,8 +213,10 @@ export async function fixture() {
         // timeout-once: only the first generation request stalls, like a web-app model that drops one.
         if (
           state.model === "timeout" ||
-          (state.model === "timeout-once" && state.generationCount === 1)
+          (state.model === "timeout-once" && state.generationCount === 1) ||
+          state.stalledModels.includes(input.model)
         ) {
+          state.onStall?.();
           return new Response(
             new ReadableStream({
               start(controller) {

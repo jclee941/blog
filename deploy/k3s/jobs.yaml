@@ -20,7 +20,8 @@ spec:
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 6
-  failedJobsHistoryLimit: 5
+  # Each failed Job keeps up to three Error pods; two Jobs are enough to read the last outage.
+  failedJobsHistoryLimit: 2
   jobTemplate:
     spec:
       backoffLimit: 2
@@ -100,6 +101,11 @@ spec:
                 # Topic from Google Trends (KR) and its news links; "sources" uses config/sources.json.
                 - name: TOPIC_MODE
                   value: trends
+                # Another worker (digest, an operator run, a pod still shutting down) may hold the
+                # writer lease for a moment; wait instead of spending the pod retries in a minute.
+                # The wait counts against the run's own 2700 s limit.
+                - name: LEASE_WAIT_MS
+                  value: "300000"
                 - name: LLM_API_KEY
                   valueFrom:
                     secretKeyRef:

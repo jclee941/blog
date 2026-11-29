@@ -119,26 +119,37 @@ const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v12" } as
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
 // The run's own signal still bounds the total.
 const MODEL_ATTEMPTS = 3;
+// A request that timed out is sent once more; a model that stalls twice is slow, not unlucky.
+const TIMEOUT_ATTEMPTS = 2;
+// Models that timed out during a run, keyed by that run's signal: later calls of the same run go
+// straight to the next model instead of waiting out the same timeouts again (2026-11-27 18:10 KST:
+// six 300 s waits on the primary model used up the run).
+const stalledModels = new WeakMap<AbortSignal, Set<string>>();
 
 type Reply = { readonly content: string; readonly model: string };
 
 /**
  * Asks LLM_MODEL, then each LLM_FALLBACK_MODEL in order while requests fail at the HTTP level (an
  * id the gateway no longer serves, an outage, every attempt timed out). Any other failure, or the
- * last model's HTTP failure, is final.
+ * last model's HTTP failure, is final. A model that timed out is not asked again in the same run
+ * while a later model remains.
  */
 async function chat(input: Chat, env: Settings, signal: AbortSignal): Promise<Reply> {
-  let model = env.LLM_MODEL;
-  for (const next of env.LLM_FALLBACK_MODEL) {
+  const stalled = stalledModels.get(signal) ?? new Set<string>();
+  stalledModels.set(signal, stalled);
+  const chain = [env.LLM_MODEL, ...env.LLM_FALLBACK_MODEL];
+  const last = chain.at(-1) ?? env.LLM_MODEL;
+  for (const model of chain.slice(0, -1)) {
+    if (stalled.has(model)) continue;
     try {
       return await chatWith(model, input, env, signal);
     } catch (error) {
-      const httpFailure = error instanceof WorkerError && error.code.startsWith("http-");
-      if (!httpFailure || signal.aborted) throw error;
+      const code = error instanceof WorkerError ? error.code : "";
+      if (!code.startsWith("http-") || signal.aborted) throw error;
+      if (code === "http-timeout-or-cancelled") stalled.add(model);
     }
-    model = next;
   }
-  return chatWith(model, input, env, signal);
+  return chatWith(last, input, env, signal);
 }
 
 async function chatWith(
@@ -152,8 +163,13 @@ async function chatWith(
       return { content: await chatOnce(model, input, env, signal), model };
     } catch (error) {
       const code = error instanceof WorkerError ? error.code : null;
-      const retryable = code === "http-timeout-or-cancelled" || code === "http-network-or-redirect";
-      if (!retryable || signal.aborted || attempt === MODEL_ATTEMPTS) throw error;
+      const attempts =
+        code === "http-timeout-or-cancelled"
+          ? TIMEOUT_ATTEMPTS
+          : code === "http-network-or-redirect"
+            ? MODEL_ATTEMPTS
+            : 1;
+      if (signal.aborted || attempt >= attempts) throw error;
       if (code === "http-network-or-redirect") {
         const resumed = await pause(env.LLM_NETWORK_RETRY_MS, signal);
         if (!resumed) throw error;
