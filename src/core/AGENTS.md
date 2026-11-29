@@ -23,8 +23,9 @@ Leased, crash-safe local storage for sources, drafts, approved articles and job 
 
 ## INVARIANTS (do not break)
 
-- Every mutation rechecks the lease token inside a synchronous `BEGIN IMMEDIATE` transaction.
-  An expired writer must never commit. Never `await` inside a transaction.
+- Every content/job mutation rechecks the lease token inside a synchronous `BEGIN IMMEDIATE`
+  transaction (`State.write`). An expired writer must never commit. Never `await` inside a
+  transaction. `release` alone deletes its own token's row without that check.
 - Files under `sources/`, `drafts/`, `approved/` are immutable and content-addressed; the file
   is durably written BEFORE the SQLite row referencing it commits.
 - Source identity: `id = sha256(url + "\n" + sha256(content))`; same URL+content returns the
@@ -33,7 +34,7 @@ Leased, crash-safe local storage for sources, drafts, approved articles and job 
   Permanent failure needs a new operator key, never a status rewrite.
 - `JobKindSchema` keeps `reports`, `backup`, `recover` although unused: old rows must still parse.
 - `saveIntegration` / `saveReport` are retained but unwritten (Site Kit took over); keep, don't extend.
-- `Article.keyPoints` (2-3 plain lines, no links/markup) stays optional: older approved files lack it.
+- `Article.keyPoints` (2-3 strings; the worker keeps them plain) stays optional: older approved files lack it.
 - Approved `publishedAt` is immutable; `updatedAt` cannot go backwards; future dates rejected.
 - PRAGMAs: WAL, `synchronous = FULL`, `foreign_keys = ON`, `busy_timeout = 5000`. Not for NFS.
 

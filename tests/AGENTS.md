@@ -1,0 +1,51 @@
+# tests - five suites, each with its own harness
+
+**Why this file:** score 9 (33 files, own tsconfig, `fixture()` referenced 66x). Distinct domain:
+the suites drive real processes, real SQLite and rendered manifests, each through its own harness.
+
+## OVERVIEW
+
+`bun run test` runs everything; it needs `kubectl` (client-side kustomize) and `terraform` 1.15.8.
+
+## WHERE TO LOOK
+
+| Suite        | Harness                                  | Notes                                                                    |
+| ------------ | ---------------------------------------- | ------------------------------------------------------------------------ |
+| `automation` | `fixture.ts`                             | One loopback `Bun.serve` plays model, sources, Trends, images, WordPress |
+| `automation` | `wordpress-fixture.ts`                   | Wire-level REST subset; `wp.posts`, lost create/media responses          |
+| `automation` | `google-news-fixture.ts`                 | RSS sections, article pages, batchexecute decode log                     |
+| `core`       | `fixtures.ts`                            | Real `BlogStore` on a temp dir; `clock.now` is the only clock            |
+| `ci`         | `sh.ts` (`sh`, `must`, `root`)           | Spawns the `.cicd` shell scripts and reads workflow YAML                 |
+| `infra`      | `manifests.test.ts`                      | `kubectl kustomize` render of every root, Zod-parsed, then asserted      |
+| `domain`     | `run-terraform-tests.sh`, `*.tftest.hcl` | Mock-provider `terraform test` on a throwaway copy of `infra/cloudflare` |
+| `domain`     | `ci.test.ts`                             | `.cicd/cloudflare/run.sh` with stubbed binaries on `PATH`                |
+
+## CONVENTIONS
+
+- `fixture()` returns `{ env, state, wp, google, server }`. A test steers the fake services by
+  setting `state` knobs before `run()`: `model` (`valid`, `invalid`, `rate`, `timeout`,
+  `timeout-once`, `prose`, `linkified`, `pasted`), `unknownModels`, `stalledModels`, `servedModels`,
+  `generationStatus`, `repeats` / `expandedRepeats` (body length), `feed` + `news` (trend topics),
+  `modelDeny` / `modelLasting` / `modelCategories` (classifier). It records what the worker sent:
+  `models`, `responseFormats`, `generationCount`, `classifyCount`, `expansions`.
+- Default fixture env is `TOPIC_MODE=sources`, `MIN_ARTICLE_CHARS=1`, `GOOGLE_NEWS_FALLBACK=false`;
+  a trend test spreads `{ ...f.env, TOPIC_MODE: "trends" }` and fills `state.feed` / `state.news`.
+- Behavior of the CLI itself (exit codes, SIGTERM, alerts, run records) is tested by spawning
+  `automation/cli.ts` with `Bun.spawn([process.execPath, ...])` against the fixture server, never by
+  calling its internals.
+- No sleeps. To act while the worker waits, hand the fixture a callback and await it
+  (`state.onStall` resolves a `Promise.withResolvers()`); for dates use `setSystemTime` and restore
+  it in `onTestFinished`. Timeouts are provoked with `LLM_TIMEOUT_MS: 50`, not by waiting.
+- Warnings are asserted through `spyOn(console, "warn")`: `record()` must keep printing
+  `status: "warning"` lines with `console.warn` (timings go to `console.error`).
+- Every temp dir and server is released in `onTestFinished`; nothing is written under the repo.
+- `tests/core` belongs to `tsconfig.core.json` and must not import `automation/`;
+  `tests/automation/tsconfig.json` type-checks `automation/` + `src/core/` + the suite.
+
+## ANTI-PATTERNS
+
+- Mocking SQLite, `fetch` or the worker's own modules: the fakes sit behind real HTTP on purpose.
+- Asserting prompt wording or log prose. Assert codes, counts, model order and parsed fields.
+- Extending `manifests.test.ts` with a rule for one object when the convention is "every workload":
+  loop over the rendered documents, as the existing tests do.
+- A test that publishes: `f.wp.posts` is the fake's memory, and no suite may reach a real endpoint.
