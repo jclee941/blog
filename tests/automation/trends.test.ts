@@ -1,5 +1,6 @@
 import { expect, onTestFinished, setSystemTime, spyOn, test } from "bun:test";
 import { BlogStore } from "../../src/core";
+import { runEvents } from "../../automation/runlog";
 import { retellsStory } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { dailyKey, fixture, swallow } from "./fixture";
@@ -50,6 +51,7 @@ test("trends daily posts the top safe, sourced trend in its classified category 
   expect(
     f.wp.posts.map((p) => ({ categories: p.categories, references: references(p.content) })),
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
+  expect(runEvents()).toContainEqual({ status: "pick", keyword: "가을 단풍 명소" });
 });
 
 test("classifier replies with decision and reason fields still deny and allow topics", async () => {

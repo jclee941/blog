@@ -13,7 +13,7 @@ import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
 import { collectFeeds } from "./feeds";
 import { summarizeRuns } from "./alerts";
-import { readRuns } from "./runlog";
+import { readRuns, record } from "./runlog";
 
 export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "feeds", "runs"]);
 export class PermanentJobFailure extends WorkerError {
@@ -199,6 +199,7 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
                 config = selected.pick.config;
                 validated = true;
                 rememberTrend(context, selected.pick, id);
+                record({ status: "pick", keyword: selected.pick.keyword });
                 break;
               default:
                 assertNever(selected);

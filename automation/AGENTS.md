@@ -55,8 +55,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Outcomes: a retryable failure left over -> `all-candidates-transient` / `remaining-candidates-transient`;
   none -> `skipped` / `no-eligible-trend`. Unusable model output: `MAX_OUTPUT_ATTEMPTS = 3` per key.
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
-- `record()` lines (`timing` per model/image call, `warning` per rejection) go to the pod log and, for
-  `daily`, to `/data/runs.jsonl` (30 days). `runs [YYYY-MM-DD]`: the day's summary; digest sends it.
+- `record()` lines (`timing` per model/image call, `warning` per rejection with its `keyword`, `pick`
+  with the written topic) go to the pod log and, for `daily`, to `/data/runs.jsonl` (30 days, plus
+  the WordPress `post` id of a succeeded run). `runs [YYYY-MM-DD]`: the day's summary; digest sends it.
 - A succeeded daily whose `LLM_MODEL` call got a 4xx (not 408/429) alerts once as `daily-model` /
   `primary-model-http-<status>` with the ids `/models` serves now, and once when it answers again.
 - Lease: 60 s heartbeat (failure aborts every call); busy -> `storage-busy` unless `LEASE_WAIT_MS`.
