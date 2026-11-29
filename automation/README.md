@@ -11,6 +11,7 @@ bun run job:daily                                      # scheduled post for the 
 bun run job:digest [YYYY-MM-DD] [job-key]              # the Korean day's digest post (no model call)
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
+bun run worker runs [YYYY-MM-DD]                       # that Korean day's run summary (runs.jsonl)
 bun test --timeout 30000 ./tests/automation
 ```
 

@@ -2,7 +2,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Settings } from "./config";
+import { kstDay } from "./digest";
 import { requestBytes } from "./http";
+import { readRuns } from "./runlog";
+import type { Run } from "./runlog";
 
 // Scheduled commands report their outcome to the operator's Telegram chat (Secret blog-telegram,
 // the same chat as the visitor report). An outage is told once when it starts, again only when
@@ -47,6 +50,92 @@ export async function reportOutcome(
     next = { ...state, [command]: { code: outcome.code, since } };
   }
   // Remember the alert only after Telegram took it, so a failed send is tried on the next run.
+  await send(chat, text, env);
+  writeFileSync(`${path}.tmp`, JSON.stringify(next));
+  renameSync(`${path}.tmp`, path);
+}
+
+export type RunSummary = {
+  readonly day: string;
+  readonly runs: number;
+  readonly succeeded: number;
+  readonly skipped: number;
+  readonly failed: number;
+  /** Failed runs per failure code. */
+  readonly failures: Readonly<Record<string, number>>;
+  /** Rejected candidates and phases per cause. */
+  readonly rejections: Readonly<Record<string, number>>;
+  /** Model calls a fallback model answered. */
+  readonly fallbackAnswers: number;
+  /** Requests to the primary model that timed out. */
+  readonly primaryTimeouts: number;
+  readonly slowestCallMs: number;
+};
+
+/** The Korean day's daily runs (one per pod, so a retried hour counts each attempt). */
+export function summarizeRuns(runs: readonly Run[], day: string): RunSummary {
+  const daily = runs.filter((run) => run.command === "daily" && kstDay(run.at) === day);
+  const events = daily.flatMap((run) => run.events);
+  const calls = events.filter((event) => event.status === "timing");
+  const modelCalls = calls.filter((event) => event.call?.includes(".md"));
+  return {
+    day,
+    runs: daily.length,
+    succeeded: daily.filter((run) => run.status === "succeeded").length,
+    skipped: daily.filter((run) => run.status === "skipped").length,
+    failed: daily.filter((run) => run.status === "failed").length,
+    failures: tally(daily.flatMap((run) => (run.status === "failed" ? [run.code] : []))),
+    rejections: tally(
+      events
+        .filter((event) => event.code === "candidate-rejected" || event.code === "phase-rejected")
+        .map((event) => event.cause),
+    ),
+    fallbackAnswers: modelCalls.filter(
+      (event) => event.call?.includes("@") && event.outcome === "ok",
+    ).length,
+    primaryTimeouts: modelCalls.filter(
+      (event) => !event.call?.includes("@") && event.outcome === "http-timeout-or-cancelled",
+    ).length,
+    slowestCallMs: Math.max(0, ...calls.map((event) => event.ms ?? 0)),
+  };
+}
+
+function tally(codes: readonly (string | undefined)[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const code of codes) {
+    const name = code ?? "unknown";
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Sends the day's run summary to the operator's chat; a day without recorded runs sends nothing. */
+export async function reportRuns(day: string, env: Settings): Promise<void> {
+  const chat = telegramChat(env.TELEGRAM_DIR);
+  if (!chat) return;
+  const summary = summarizeRuns(readRuns(env.BLOG_DATA_DIR), day);
+  if (!summary.runs) return;
+  const list = (counts: Readonly<Record<string, number>>) =>
+    Object.entries(counts)
+      .toSorted(([, a], [, b]) => b - a)
+      .map(([code, count]) => `${code} ${count}`)
+      .join(", ");
+  const rejected = Object.values(summary.rejections).reduce((sum, count) => sum + count, 0);
+  await send(
+    chat,
+    [
+      `[오늘의 온도] ${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 발행 실행 ${summary.runs}회: 성공 ${summary.succeeded}, 건너뜀 ${summary.skipped}, 실패 ${summary.failed}`,
+      ...(summary.failed ? [`실패: ${list(summary.failures)}`] : []),
+      ...(rejected ? [`탈락한 후보 ${rejected}건: ${list(summary.rejections)}`] : []),
+      `보조 모델 응답 ${summary.fallbackAnswers}회, 주 모델 시간 초과 ${summary.primaryTimeouts}회, 가장 느린 호출 ${Math.round(summary.slowestCallMs / 1000)}초`,
+    ].join("\n"),
+    env,
+  );
+}
+
+type Chat = NonNullable<ReturnType<typeof telegramChat>>;
+
+async function send(chat: Chat, text: string, env: Settings): Promise<void> {
   await requestBytes(
     `${env.TELEGRAM_API_URL.replace(/\/$/, "")}/bot${chat.token}/sendMessage`,
     { timeout: 10_000, maxBytes: 100_000, signal: AbortSignal.timeout(15_000) },
@@ -61,8 +150,6 @@ export async function reportOutcome(
       }),
     },
   );
-  writeFileSync(`${path}.tmp`, JSON.stringify(next));
-  renameSync(`${path}.tmp`, path);
 }
 
 function telegramChat(dir: string) {

@@ -1,7 +1,10 @@
 import { CommandSchema, failureCode, PermanentJobFailure, run } from "./worker";
 import { settings, type Settings } from "./config";
 import { WorkerError } from "./http";
-import { reportOutcome, type Outcome } from "./alerts";
+import { reportOutcome, reportRuns, type Outcome } from "./alerts";
+import { kstDay } from "./digest";
+import { servedModels } from "./model";
+import { pruneRuns, runEvents, saveRun } from "./runlog";
 
 function operationalDiagnostic(error: unknown): string {
   const cause = error instanceof PermanentJobFailure ? error.cause : error;
@@ -26,18 +29,85 @@ function operationalDiagnostic(error: unknown): string {
   return `${redacted(cause.name)}: ${redacted(cause.message)}`.replace(/\s+/g, " ").slice(0, 300);
 }
 
-// Only the scheduled commands alert; publish and refresh are run by an operator who sees the result.
-async function alert(env: Settings | undefined, command: string | undefined, outcome: Outcome) {
-  if (!env || (command !== "daily" && command !== "digest")) return;
+async function alert(env: Settings, name: string, outcome: Outcome) {
   try {
-    await reportOutcome(command, outcome, env);
+    await reportOutcome(name, outcome, env);
   } catch (error) {
     console.error(`Alert not sent: ${failureCode(error)}`);
   }
 }
 
+/**
+ * A run can publish while the gateway refuses LLM_MODEL (a renamed id answers 400) because a
+ * fallback model writes instead. That outage is reported once, with the ids served now; null
+ * when the primary model was not asked or only timed out.
+ */
+async function primaryModel(env: Settings): Promise<Outcome | null> {
+  const asked = runEvents().filter(
+    (event) =>
+      event.status === "timing" && event.call?.includes(".md") && !event.call.includes("@"),
+  );
+  const refused = asked.find(
+    ({ outcome = "" }) =>
+      /^http-4\d\d$/.test(outcome) && !["http-408", "http-429"].includes(outcome),
+  );
+  if (!refused) return asked.some((event) => event.outcome === "ok") ? { ok: true } : null;
+  let served: string;
+  try {
+    served = (await servedModels(env, AbortSignal.timeout(20_000))).join(", ");
+  } catch (error) {
+    served = `목록 조회 실패(${failureCode(error)})`;
+  }
+  return {
+    ok: false,
+    code: `primary-model-${refused.outcome}`,
+    detail:
+      `LLM_MODEL=${env.LLM_MODEL} 요청이 거절되어 보조 모델이 글을 썼습니다. 제공 중인 모델: ${served}`.slice(
+        0,
+        900,
+      ),
+  };
+}
+
+/**
+ * What follows a finished run. Only the scheduled commands alert and leave a record; publish and
+ * refresh are run by an operator who sees the result.
+ */
+async function settle(outcome: Outcome, result?: string) {
+  if (!env) return;
+  if (command === "daily") {
+    try {
+      saveRun(env.BLOG_DATA_DIR, {
+        at: new Date(began).toISOString(),
+        command,
+        ms: Date.now() - began,
+        ...(outcome.ok
+          ? { status: result?.startsWith('{"status":"skipped"') ? "skipped" : "succeeded" }
+          : { status: "failed", code: outcome.code }),
+      });
+    } catch (error) {
+      console.error(`Run not recorded: ${failureCode(error)}`);
+    }
+  }
+  if (command === "daily" || command === "digest") await alert(env, command, outcome);
+  if (command === "daily" && outcome.ok) {
+    const primary = await primaryModel(env);
+    if (primary) await alert(env, "daily-model", primary);
+  }
+  if (command === "digest") {
+    try {
+      pruneRuns(env.BLOG_DATA_DIR, Date.now());
+      await reportRuns(day ?? kstDay(new Date()), env);
+    } catch (error) {
+      console.error(`Run summary not sent: ${failureCode(error)}`);
+    }
+  }
+}
+
+const began = Date.now();
 let env: Settings | undefined;
 let command: Parameters<typeof run>[0]["command"] | undefined;
+let day: string | undefined;
 // Kubernetes ends a Job past its deadline with SIGTERM, then SIGKILL 30 s later. Cancelling the run
 // lets it record the attempt and release the writer lease; a killed run would hold the lease until
 // it expires (15 min) and fail the next schedule as storage-busy (2026-11-27 18:10 and 19:10 KST).
@@ -51,7 +121,7 @@ try {
   command = CommandSchema.parse(args[2]);
   env = settings();
   const articleId = args[3];
-  // digest [YYYY-MM-DD] [key]: the Korean day to summarize, today when omitted.
+  // digest [YYYY-MM-DD] [key], runs [YYYY-MM-DD]: the Korean day to summarize, today when omitted.
   // daily <ignored> <key> [--force-new]: --force-new writes a post despite this period's limit.
   const extra = args[4];
   if (forceNew && (command !== "daily" || !extra)) {
@@ -60,17 +130,18 @@ try {
   if ((command === "publish" || command === "refresh") && !articleId) {
     throw new TypeError("Article ID required");
   }
+  if (command === "digest" || command === "runs") day = articleId;
   const result = await run(
     {
       command,
-      ...(articleId ? (command === "digest" ? { day: articleId } : { articleId }) : {}),
+      ...(day ? { day } : articleId ? { articleId } : {}),
       ...(extra ? { key: extra } : {}),
       ...(forceNew ? { forceNew } : {}),
     },
     env,
     stop.signal,
   );
-  await alert(env, command, { ok: true });
+  await settle({ ok: true }, result);
   console.log(JSON.stringify({ status: "succeeded", command, result }));
 } catch (error) {
   const code = failureCode(error);
@@ -83,7 +154,7 @@ try {
       ? operationalDiagnostic(error)
       : undefined;
   if (diagnostic) console.error(`Worker error: ${diagnostic}`);
-  await alert(env, command, { ok: false, code, ...(diagnostic ? { detail: diagnostic } : {}) });
+  await settle({ ok: false, code, ...(diagnostic ? { detail: diagnostic } : {}) });
   console.error(JSON.stringify({ status: "failed", code }));
   // Keep in sync with the daily and digest CronJobs' podFailurePolicy.
   process.exitCode = error instanceof PermanentJobFailure ? 42 : 1;

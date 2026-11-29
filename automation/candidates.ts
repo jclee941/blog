@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Article, ArticleId } from "../src/core";
 import type { collect } from "./collect";
 import { WorkerError } from "./http";
+import { record } from "./runlog";
 import { chooseTopics, rejectTrend } from "./trends";
 import type { TrendContext, TrendPick } from "./trends";
 import { validateArticle } from "./validate";
@@ -70,15 +71,7 @@ export async function selectArticle(
   const candidates = chooseTopics(context, id, (phase, error, classifying) => {
     const { code } = localFailure(error, context.signal, classifying);
     phaseFailed = true;
-    console.warn(
-      JSON.stringify({
-        status: "warning",
-        code: "phase-rejected",
-        articleId: id,
-        phase,
-        cause: code,
-      }),
-    );
+    record({ status: "warning", code: "phase-rejected", articleId: id, phase, cause: code });
   });
   for await (const candidate of candidates) {
     let generating = false;
@@ -98,15 +91,13 @@ export async function selectArticle(
       const failure = localFailure(error, context.signal, generating);
       rejected.push({ keyword: candidate.keyword, code: failure.code });
       // A later candidate may still publish, which leaves no other trace of this rejection.
-      console.warn(
-        JSON.stringify({
-          status: "warning",
-          code: "candidate-rejected",
-          articleId: id,
-          keyword: candidate.keyword,
-          cause: failure.code,
-        }),
-      );
+      record({
+        status: "warning",
+        code: "candidate-rejected",
+        articleId: id,
+        keyword: candidate.keyword,
+        cause: failure.code,
+      });
       // A retry under the same key must be allowed to try transient candidates again.
       if (failure.transient || (generating && failure.code.startsWith("http-"))) transientCount++;
       else rejectTrend(context, candidate.keyword, id);

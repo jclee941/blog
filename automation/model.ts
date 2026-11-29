@@ -10,6 +10,7 @@ import type { Settings } from "./config";
 import { request, timed, WorkerError } from "./http";
 import { bodyLength } from "./length";
 import { checkPublicContent, citationLinks, unlinkedSections } from "./validate";
+import { record } from "./runlog";
 
 // Several outlets reporting one event make a fuller, cross-checked post than one of them alone.
 const MIN_SOURCES_TO_BROADEN = 3;
@@ -176,6 +177,19 @@ async function chatWith(
       }
     }
   }
+}
+
+const ServedModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })) });
+
+/** Model ids the gateway serves now: what to rename LLM_MODEL to after the gateway renamed its ids. */
+export async function servedModels(env: Settings, signal: AbortSignal): Promise<readonly string[]> {
+  if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
+  const body = await request(
+    `${env.LLM_BASE_URL.replace(/\/$/, "")}/models`,
+    { timeout: env.HTTP_TIMEOUT_MS, maxBytes: 500000, signal },
+    { headers: { Authorization: `Bearer ${env.LLM_API_KEY}` } },
+  );
+  return modelOutput(() => ServedModelsSchema.parse(JSON.parse(body))).data.map((m) => m.id);
 }
 
 // Gemini refuses a strict schema whose value constraints compile to "too many states for serving"
@@ -415,14 +429,12 @@ async function broadenSources(
     if (error instanceof WorkerError) cause = error.code;
     else throw error;
   }
-  console.warn(
-    JSON.stringify({
-      status: "warning",
-      code: "source-broadening-kept-draft",
-      articleId: article.id,
-      cause,
-    }),
-  );
+  record({
+    status: "warning",
+    code: "source-broadening-kept-draft",
+    articleId: article.id,
+    cause,
+  });
   return article;
 }
 

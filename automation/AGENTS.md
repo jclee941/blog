@@ -12,6 +12,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | ------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
 | CLI arg parsing, exit/JSON line       | `cli.ts`         | Prints one `{"status":...}` line; nonzero exit on failure               |
 | Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json`    |
+| Run records, day summary              | `runlog.ts`      | `record()` -> pod log + `runs.jsonl`; `summarizeRuns` is in `alerts.ts` |
 | Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`            |
 | Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                      |
 | Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                                  |
@@ -76,6 +77,11 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
 - Every model/image request logs `{"status":"timing","call","outcome","ms"}` to stderr (`timed()`);
   article calls name their pass (`trend-article.md:draft|expand|broaden|repair`).
+- Run records: `record()` replaces bare `console.warn/error` JSON lines; `cli.ts` appends each daily
+  run (status, code, timings, rejection causes; no headlines or ids) to `/data/runs.jsonl` (30 days,
+  pruned by digest). `runs [YYYY-MM-DD]` prints the Korean day's summary without a lease; the digest
+  run sends it to Telegram. A succeeded daily whose `LLM_MODEL` call got a 4xx (not 408/429) alerts
+  once as `daily-model` / `primary-model-http-<status>` with the ids `/models` serves now.
 - Lease: 60 s heartbeat (failure aborts every call); busy -> `storage-busy` unless `LEASE_WAIT_MS`
   (deployed: daily 300 s, digest 1800 s).
 
