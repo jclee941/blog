@@ -18,13 +18,17 @@ train. Job failures are deliberately not filed as GitHub issues (job-watch/job-f
 | Runner image + bootstrap           | `runner/Dockerfile`, `runner/entrypoint.sh` | One-time token -> identity on PVC; exit 78 on bad identity          |
 | Terraform plan/apply on runner     | `cloudflare/run.sh`                         | State Secret + Lease in `blog`; named RBAC preflight                |
 | Merge queue decisions              | `merge-train-plan.ts`                       | Pure; queue = auto-merge PRs by enable time, head moves one step    |
-| Merge queue entry (REST + GraphQL) | `merge-train.ts`                            | Waits for main's release; update-branch, then approves its `ci` run |
+| Merge queue entry (REST + GraphQL) | `merge-train.ts`                            | Waits for main's release; update-branch, approves pending PR runs   |
 | GitHub REST client                 | `github.ts`                                 | ky, repo-scoped endpoints, `retry: 0`                               |
 
 ## CONVENTIONS
 
 - Merge-train logic is split pure (`merge-train-plan.ts`) vs I/O entry (`merge-train.ts`);
-  tests in `tests/ci` drive the pure part.
+  tests in `tests/ci` drive the pure part. It runs every 15 minutes and moves one PR per step; a
+  conflicting, failing or fork PR loses auto-merge and gets a PR comment.
+- Trust split: pull requests run `ci.yml` on GitHub-hosted runners without secrets; `release.yml`,
+  `domain.yml` and `merge-train.yml` run on the self-hosted runner for `main` only.
+- `cloudflare/run.sh` refuses a plan that deletes or touches a resource outside its allow-list.
 
 ## ANTI-PATTERNS
 
