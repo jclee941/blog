@@ -59,8 +59,9 @@ configMapGenerator:
       # Asked in order while requests fail at the HTTP level (400 unknown id, outage, timeouts); measured
       # 2026-11-26: hydrogen 54 s, argon 36 s, carbon 82 s; neon, ais-*, *-flash, xhigh failed or timed out.
       - LLM_FALLBACK_MODEL=gemini-4-hydrogen,gemini-argon,gemini-4-carbon
-      # Per model request; a stalled request is retried up to 3 times (automation/model.ts chat()).
-      - LLM_TIMEOUT_MS=300000
+      # Per model request; a stalled request is sent once more, then the run moves to the next model
+      # for good (automation/model.ts chat()). Answers measured 2026-11-27..29 took 60-215 s.
+      - LLM_TIMEOUT_MS=240000
       # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).
       - LLM_STRICT_JSON=true
       # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).

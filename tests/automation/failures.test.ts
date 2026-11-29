@@ -209,6 +209,51 @@ test("a run with a lease wait publishes once the other worker releases the lease
   expect(f.wp.posts).toHaveLength(1);
 });
 
+test("CLI cancelled by SIGTERM records a retryable attempt and frees the lease at once", async () => {
+  const f = await fixture();
+  f.state.model = "timeout";
+  const stalled = Promise.withResolvers<void>();
+  f.state.onStall = stalled.resolve;
+  const child = dailyCli({
+    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
+    LLM_TIMEOUT_MS: "600000",
+  });
+  await stalled.promise;
+  child.kill("SIGTERM");
+  expect(await child.exited).toBe(1);
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toMatchObject({
+    status: "retryable",
+    error: "http-timeout-or-cancelled",
+  });
+  // A lease left behind would refuse this as busy for the rest of its 15 minutes.
+  expect(() => store.release(store.acquire("next-run"))).not.toThrow();
+});
+
+test("a model that timed out is not asked again in the same run", async () => {
+  const f = await fixture();
+  f.state.stalledModels = [f.env.LLM_MODEL];
+  // The short draft needs an expansion, so the run makes a second article call.
+  f.state.expandedRepeats = 20;
+  await run(
+    { command: "daily" },
+    {
+      ...f.env,
+      MIN_ARTICLE_CHARS: 300,
+      LLM_TIMEOUT_MS: 50,
+      LLM_FALLBACK_MODEL: ["fixture-fallback"],
+    },
+  );
+  // Draft: the primary stalls and is resent once, then the fallback answers. Expansion: fallback only.
+  expect(f.state.models).toEqual([
+    f.env.LLM_MODEL,
+    f.env.LLM_MODEL,
+    "fixture-fallback",
+    "fixture-fallback",
+  ]);
+  expect(f.wp.posts).toHaveLength(1);
+});
+
 test("CLI logs a redacted error name and message before the final JSON line", async () => {
   const f = await fixture();
   const secret = "fixture-secret-in-path";

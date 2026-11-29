@@ -42,14 +42,18 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `chooseTopics` screens Trends and feeds before yielding: `classify` marks each safe topic `lasting`
   (still searched in weeks) and suggests a category; lasting topics from both go first, then the rest
   of Trends, then feeds; within a provider `TOPIC_PRIORITY` breaks ties. Google News stays last.
-- `chat()` resends a timed-out request (3 attempts); `http-*` failures walk the comma-separated `LLM_FALLBACK_MODEL` chain in order
+- `chat()` resends a timed-out request once (a dropped connection 3 times); a model that timed out is
+  skipped for the rest of the run (`stalledModels`, keyed by the run signal) while a later model
+  remains; `http-*` failures walk the comma-separated `LLM_FALLBACK_MODEL` chain in order
   (timing `<call>@<model>`, `generation.model` records who answered). `LLM_STRICT_JSON=false` sends
   `json_object` instead of strict `json_schema` for models that stall. Replies Zod-checked.
   The strict schema lists every property in `required` (optional ones as `anyOf [..., null]`, the
   OpenAI rule) and `chatOnce` drops null fields from the reply before parsing.
 - `generateLongEnough`: a short draft is expanded by `LLM_MODEL`; still short, the first
   `LLM_FALLBACK_MODEL` (deployed `gemini-4-hydrogen`) expands the longest draft once more.
-- One 2700 s run signal (Job deadline 3000 s) for every call; WordPress `connect` runs first.
+- One 2700 s run signal (Job deadline 3000 s) for every call, lease wait included; WordPress
+  `connect` runs first. `cli.ts` aborts the run on SIGTERM so the attempt is recorded `retryable`
+  and the lease is released instead of lingering for its 15 min TTL.
 - Trend sources persist across retry/refresh (`trendPick`); sources another approved article cites
   are ineligible (`no-new-source-revisions`).
 - Story dedup (`retellsStory`, 48 h): skipped before the safety call on a shared news URL, a headline
@@ -72,7 +76,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - Rejected drafts are not persisted (retry calls the model again); transient link-check failures keep the draft.
 - Every model/image request logs `{"status":"timing","call","outcome","ms"}` to stderr (`timed()`);
   article calls name their pass (`trend-article.md:draft|expand|broaden|repair`).
-- Lease: 60 s heartbeat (failure aborts every call); busy -> `storage-busy` unless `LEASE_WAIT_MS`.
+- Lease: 60 s heartbeat (failure aborts every call); busy -> `storage-busy` unless `LEASE_WAIT_MS`
+  (deployed: daily 300 s, digest 1800 s).
 
 ## CONVENTIONS
 

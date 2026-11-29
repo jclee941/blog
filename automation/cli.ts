@@ -38,6 +38,13 @@ async function alert(env: Settings | undefined, command: string | undefined, out
 
 let env: Settings | undefined;
 let command: Parameters<typeof run>[0]["command"] | undefined;
+// Kubernetes ends a Job past its deadline with SIGTERM, then SIGKILL 30 s later. Cancelling the run
+// lets it record the attempt and release the writer lease; a killed run would hold the lease until
+// it expires (15 min) and fail the next schedule as storage-busy (2026-11-27 18:10 and 19:10 KST).
+const stop = new AbortController();
+process.once("SIGTERM", () => {
+  stop.abort();
+});
 try {
   const forceNew = process.argv.includes("--force-new");
   const args = process.argv.filter((arg) => arg !== "--force-new");
@@ -61,6 +68,7 @@ try {
       ...(forceNew ? { forceNew } : {}),
     },
     env,
+    stop.signal,
   );
   await alert(env, command, { ok: true });
   console.log(JSON.stringify({ status: "succeeded", command, result }));

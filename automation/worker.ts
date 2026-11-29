@@ -52,11 +52,16 @@ type RunInput = {
   /** digest only: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
   readonly day?: string;
 };
-export async function run(input: RunInput, env: Settings): Promise<string> {
+/** `stop` ends the run early (the CLI aborts it on SIGTERM); the writer lease is still released. */
+export async function run(input: RunInput, env: Settings, stop?: AbortSignal): Promise<string> {
+  const stops = stop ? [stop] : [];
   // Feed collection keeps its own database and never contends for the writer lease.
   if (input.command === "feeds") {
-    return JSON.stringify(await collectFeeds(env, AbortSignal.timeout(600000)));
+    return JSON.stringify(
+      await collectFeeds(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
+    );
   }
+  const started = Date.now();
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
   const day = z.iso.date().parse(input.day ?? kstDay(new Date()));
@@ -67,13 +72,17 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
       : input.command === "digest"
         ? `digest:${day}`
         : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
-  const lease = await acquireWhenFree(store, key, env.LEASE_WAIT_MS);
+  const lease = await acquireWhenFree(store, key, env.LEASE_WAIT_MS, stop);
   const cancellation = new AbortController();
-  // Leave five minutes for the Job to shut down before its 3000-second deadline.
-  const signal =
-    input.command === "daily" && env.TOPIC_MODE === "trends"
-      ? AbortSignal.any([cancellation.signal, AbortSignal.timeout(2700000)])
-      : cancellation.signal;
+  // Leave five minutes for the Job to shut down before its 3000-second deadline; time spent
+  // waiting for the lease counts against the run.
+  const signal = AbortSignal.any([
+    cancellation.signal,
+    ...stops,
+    ...(input.command === "daily" && env.TOPIC_MODE === "trends"
+      ? [AbortSignal.timeout(Math.max(1, 2700000 - (Date.now() - started)))]
+      : []),
+  ]);
   let leaseFailure: unknown;
   const timer = setInterval(() => {
     try {
@@ -238,14 +247,20 @@ export async function run(input: RunInput, env: Settings): Promise<string> {
     store.release(lease);
   }
 }
-async function acquireWhenFree(store: BlogStore, owner: string, waitMs: number): Promise<Lease> {
+async function acquireWhenFree(
+  store: BlogStore,
+  owner: string,
+  waitMs: number,
+  stop: AbortSignal | undefined,
+): Promise<Lease> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       return store.acquire(owner);
     } catch (error) {
       const left = deadline - Date.now();
-      if (!(error instanceof StorageError && error.code === "busy") || left <= 0) throw error;
+      if (!(error instanceof StorageError && error.code === "busy") || left <= 0 || stop?.aborted)
+        throw error;
       await Bun.sleep(Math.min(LEASE_POLL_MS, left));
     }
   }
