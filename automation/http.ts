@@ -1,6 +1,7 @@
 import ky, { TimeoutError } from "ky";
 import { isIP } from "node:net";
 import { HttpUrlSchema } from "../src/core";
+import { record } from "./runlog";
 
 export class WorkerError extends Error {
   constructor(
@@ -25,7 +26,7 @@ export async function timed<T>(call: string, work: () => Promise<T>): Promise<T>
     throw error;
   } finally {
     const ms = Math.round(performance.now() - start);
-    console.error(JSON.stringify({ status: "timing", call, outcome, ms }));
+    record({ status: "timing", call, outcome, ms });
   }
 }
 type RequestPolicy = {

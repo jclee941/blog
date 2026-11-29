@@ -4,8 +4,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { reportOutcome } from "../../automation/alerts";
+import { reportOutcome, reportRuns, summarizeRuns } from "../../automation/alerts";
 import { settings } from "../../automation/config";
+import { kstDay } from "../../automation/digest";
+import { readRuns } from "../../automation/runlog";
+import { fixture } from "./fixture";
 
 const MessageSchema = z.strictObject({
   chat_id: z.string(),
@@ -81,6 +84,91 @@ test("a send Telegram refuses is not remembered, so the next run alerts again", 
   expect([await send(), await send()]).toMatchObject([{ code: "http-500" }, { code: "http-500" }]);
   expect(t.messages).toHaveLength(2);
   expect(existsSync(t.state)).toBe(false);
+});
+
+function cli(command: string, env: object) {
+  return Bun.spawn([process.execPath, "automation/cli.ts", command], {
+    env: {
+      ...process.env,
+      ...Object.fromEntries(Object.entries(env).map(([key, value]) => [key, String(value)])),
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+}
+
+test("a daily run leaves a record that the runs command and the evening summary count", async () => {
+  const t = await telegram({ files: true });
+  const f = await fixture();
+  const env = {
+    ...f.env,
+    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
+    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+  };
+  f.state.model = "rate";
+  expect(await cli("daily", env).exited).toBe(1);
+  f.state.model = "valid";
+  expect(await cli("daily", env).exited).toBe(0);
+  const runs = readRuns(f.env.BLOG_DATA_DIR);
+  expect(runs.map((run) => [run.status, run.code])).toEqual([
+    ["failed", "http-429"],
+    ["succeeded", undefined],
+  ]);
+  expect(runs[1]?.events.map((event) => [event.call, event.outcome])).toContainEqual([
+    "article.md:draft",
+    "ok",
+  ]);
+  const today = kstDay(runs[0]?.at ?? "");
+  const child = Bun.spawn([process.execPath, "automation/cli.ts", "runs", today], {
+    env: { ...process.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const printed = z
+    .object({ result: z.string() })
+    .parse(JSON.parse(await new Response(child.stdout).text()));
+  const summary = summarizeRuns(runs, today);
+  expect(JSON.parse(printed.result)).toEqual(summary);
+  expect(summary).toMatchObject({
+    runs: 2,
+    succeeded: 1,
+    failed: 1,
+    failures: { "http-429": 1 },
+  });
+  // The failed run alerted; the summary is one more message.
+  const before = t.messages.length;
+  await reportRuns(today, { ...t.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR });
+  await reportRuns("2000-01-01", { ...t.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR });
+  expect(t.messages).toHaveLength(before + 1);
+});
+
+test("a post written by a fallback because the gateway refused LLM_MODEL alerts once with the served ids", async () => {
+  const t = await telegram({ files: true });
+  const f = await fixture();
+  f.state.unknownModels = [f.env.LLM_MODEL];
+  f.state.servedModels = ["fixture-renamed", "fixture-fallback"];
+  const env = {
+    ...f.env,
+    LLM_FALLBACK_MODEL: "fixture-fallback",
+    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
+    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+  };
+  expect(await cli("daily", env).exited).toBe(0);
+  // A replay of the succeeded key asks no model, so it neither repeats nor clears the alert.
+  expect(await cli("daily", env).exited).toBe(0);
+  expect(f.wp.posts).toHaveLength(1);
+  expect(t.messages).toHaveLength(1);
+  expect(t.messages[0]?.text).toContain("primary-model-http-400");
+  expect(t.messages[0]?.text).toContain("fixture-renamed");
+  // The next period's article needs a source revision no approved article has used.
+  f.state.unknownModels = [];
+  f.state.revision = "second";
+  f.state.slug = "cron-concurrency-second";
+  expect(await cli("daily", { ...env, PUBLISH_PERIOD: "hour" }).exited).toBe(0);
+  expect(t.messages).toHaveLength(2);
+  expect(await Bun.file(join(f.env.BLOG_DATA_DIR, "alerts.json")).json()).toEqual({});
 });
 
 test("without the Telegram Secret files nothing is sent or stored", async () => {

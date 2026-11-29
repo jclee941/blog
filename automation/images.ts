@@ -4,6 +4,7 @@ import type { Article } from "../src/core";
 import type { Settings } from "./config";
 import { request, requestBytes, timed, WorkerError } from "./http";
 import type { WordPressCall } from "./wordpress";
+import { record } from "./runlog";
 
 const MediaSchema = z.object({
   id: z.number().int().positive(),
@@ -96,20 +97,18 @@ async function articleImage(
   } catch (error) {
     // Image publication is an optional external boundary. Article publication still succeeds.
     if (context.signal.aborted) throw error;
-    console.warn(
-      JSON.stringify({
-        status: "warning",
-        code: `article-image-${stage}-failed`,
-        articleId: article.id,
-        role,
-        cause:
-          error instanceof WorkerError
-            ? error.code
-            : error instanceof z.ZodError || error instanceof SyntaxError
-              ? "invalid-image-response"
-              : "image-processing-failed",
-      }),
-    );
+    record({
+      status: "warning",
+      code: `article-image-${stage}-failed`,
+      articleId: article.id,
+      role,
+      cause:
+        error instanceof WorkerError
+          ? error.code
+          : error instanceof z.ZodError || error instanceof SyntaxError
+            ? "invalid-image-response"
+            : "image-processing-failed",
+    });
     return undefined;
   }
 }

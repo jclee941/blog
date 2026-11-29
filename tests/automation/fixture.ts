@@ -52,6 +52,8 @@ export async function fixture() {
     models: [] as string[],
     // Model ids the gateway no longer serves: 400 model_not_found, like a renamed gateway id.
     unknownModels: [] as string[],
+    // Ids the gateway lists at /models.
+    servedModels: [] as string[],
     // Model ids whose requests never finish, like a web-app model that stopped answering.
     stalledModels: [] as string[],
     // Called each time a request starts to stall, so a test can act while the run is waiting.
@@ -134,6 +136,9 @@ export async function fixture() {
             },
           ],
         });
+      }
+      if (path === "/models") {
+        return Response.json({ data: state.servedModels.map((id) => ({ id })) });
       }
       if (path === "/chat/completions") {
         // A model call asks for JSON: strict structured output with the schema of its own reply,

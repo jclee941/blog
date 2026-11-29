@@ -12,8 +12,10 @@ import { selectArticle } from "./candidates";
 import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
 import { collectFeeds } from "./feeds";
+import { summarizeRuns } from "./alerts";
+import { readRuns } from "./runlog";
 
-export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "feeds"]);
+export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "feeds", "runs"]);
 export class PermanentJobFailure extends WorkerError {
   constructor(
     code: string,
@@ -49,7 +51,7 @@ type RunInput = {
   readonly key?: string;
   /** daily only, with an operator key: write a new post even when this period's limit is used. */
   readonly forceNew?: boolean;
-  /** digest only: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
+  /** digest and runs: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
   readonly day?: string;
 };
 /** `stop` ends the run early (the CLI aborts it on SIGTERM); the writer lease is still released. */
@@ -61,10 +63,14 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
       await collectFeeds(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
     );
   }
+  const day = z.iso.date().parse(input.day ?? kstDay(new Date()));
+  // Reads the run records only: no lease, no model, no WordPress.
+  if (input.command === "runs") {
+    return JSON.stringify(summarizeRuns(readRuns(env.BLOG_DATA_DIR), day));
+  }
   const started = Date.now();
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
-  const day = z.iso.date().parse(input.day ?? kstDay(new Date()));
   const key =
     input.key ??
     (input.command === "daily"
