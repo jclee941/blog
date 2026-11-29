@@ -186,7 +186,8 @@ wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --n
 
 # Menus: the header menu (home + categories that have posts) and the footer menu (review pages).
 # Created when missing and assigned to a location only while that location is empty; items that are
-# missing are added, nothing an admin changed is removed.
+# missing are added, nothing an admin added is removed. The header order is set on every run: home,
+# the sections by post count, the evening digest, the subscribe page.
 cat >"$work/menus.php" <<'PHP'
 <?php
 function blog_menu(string $name, string $location): int {
@@ -209,6 +210,22 @@ function blog_menu_item(int $menu, array $item): void {
 	}
 	wp_update_nav_menu_item($menu, 0, $item + ['menu-item-status' => 'publish']);
 }
+// Items are only ever appended, so a section that got its first post later would sit behind the
+// subscribe page. $keys lists the wanted order ("object:id", or the URL of a custom link); an item
+// that is not listed stays behind the listed ones.
+function blog_menu_order(int $menu, array $keys): void {
+	$items = wp_get_nav_menu_items($menu) ?: [];
+	$rank = static function (object $item) use ($keys): int {
+		$found = array_search($item->object === 'custom' ? $item->url : $item->object . ':' . $item->object_id, $keys, true);
+		return $found === false ? count($keys) : $found;
+	};
+	usort($items, static fn (object $a, object $b): int => [$rank($a), $a->menu_order] <=> [$rank($b), $b->menu_order]);
+	foreach ($items as $position => $item) {
+		if ((int) $item->menu_order !== $position + 1) {
+			wp_update_post(['ID' => (int) $item->ID, 'menu_order' => $position + 1]);
+		}
+	}
+}
 $main = blog_menu('메인', 'primary');
 blog_menu_item($main, [
 	'object' => 'custom',
@@ -217,26 +234,24 @@ blog_menu_item($main, [
 	'menu-item-title' => '홈',
 	'menu-item-url' => home_url('/'),
 ]);
-// The evening digest is the low-volume way to follow the blog: listed right after home, even
-// before its first post.
-$digest = get_category_by_slug('digest');
-if ($digest instanceof WP_Term) {
-	blog_menu_item($main, [
-		'object' => 'category',
-		'object_id' => (int) $digest->term_id,
-		'menu-item-type' => 'taxonomy',
-		'menu-item-object' => 'category',
-		'menu-item-object-id' => (int) $digest->term_id,
-	]);
-}
+$order = [home_url('/')];
 $hidden = blog_nav_hidden_category_ids();
 foreach (wp_get_nav_menu_items($main) ?: [] as $existing) {
 	if ($existing->object === 'category' && in_array((int) $existing->object_id, $hidden, true)) {
 		wp_delete_post((int) $existing->ID, true);
 	}
 }
-$terms = get_terms(['taxonomy' => 'category', 'hide_empty' => true, 'exclude' => $hidden, 'orderby' => 'count', 'order' => 'DESC']);
-foreach (is_array($terms) ? $terms : [] as $term) {
+// The evening digest is the low-volume way to follow the blog: it closes the sections, even before
+// its first post.
+$digest = get_category_by_slug('digest');
+$terms = get_terms([
+	'taxonomy' => 'category',
+	'hide_empty' => true,
+	'exclude' => array_merge($hidden, $digest instanceof WP_Term ? [(int) $digest->term_id] : []),
+	'orderby' => 'count',
+	'order' => 'DESC',
+]);
+foreach (array_merge(is_array($terms) ? $terms : [], $digest instanceof WP_Term ? [$digest] : []) as $term) {
 	blog_menu_item($main, [
 		'object' => 'category',
 		'object_id' => (int) $term->term_id,
@@ -244,6 +259,7 @@ foreach (is_array($terms) ? $terms : [] as $term) {
 		'menu-item-object' => 'category',
 		'menu-item-object-id' => (int) $term->term_id,
 	]);
+	$order[] = 'category:' . (int) $term->term_id;
 }
 $subscribe = get_page_by_path('subscribe');
 if ($subscribe instanceof WP_Post) {
@@ -254,9 +270,17 @@ if ($subscribe instanceof WP_Post) {
 		'menu-item-object' => 'page',
 		'menu-item-object-id' => (int) $subscribe->ID,
 	]);
+	$order[] = 'page:' . (int) $subscribe->ID;
 }
+blog_menu_order($main, $order);
 $footer = blog_menu('푸터', 'bm_footer');
-foreach (['about', 'subscribe', 'contact', 'privacy-policy'] as $slug) {
+// The footer has its own subscribe column, so the page this script once listed here is taken out.
+foreach (wp_get_nav_menu_items($footer) ?: [] as $existing) {
+	if ($subscribe instanceof WP_Post && $existing->object === 'page' && (int) $existing->object_id === (int) $subscribe->ID) {
+		wp_delete_post((int) $existing->ID, true);
+	}
+}
+foreach (['about', 'contact', 'privacy-policy'] as $slug) {
 	$page = get_page_by_path($slug);
 	if ($page instanceof WP_Post) {
 		blog_menu_item($footer, [
