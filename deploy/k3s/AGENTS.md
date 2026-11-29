@@ -10,20 +10,20 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 
 ## WHERE TO LOOK
 
-| Task                              | File                                               | Notes                                                                              |
-| --------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Root resources, ConfigMaps, image | `kustomization.yaml`                               | `blog-env`, `blog-wordpress-*` generators; `images:` = bot                         |
-| Worker schedules                  | `jobs.yaml`                                        | `blog-daily` :10, `-feeds` */15, `-digest` 21:30, `-visitors` 22:00                |
-| WordPress Deployment / Service    | `wordpress.yaml`                                   | 1 replica, surge rollout; Service `blog` keeps port 8080                           |
-| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; every claim local-path, no NFS; no backups               |
-| Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`          | PostSync; init `core.sh` copies pinned core first                                  |
-| Namespace RBAC                    | `rbac.yaml`, `serviceaccounts.yaml`                | Roles: Terraform state, connector token, `blog-wp-setup`                           |
-| Cloudflare tunnel connector       | `connector.yaml`                                   | token Secret written by `blog-connector-token-writer`                              |
-| PHP / Apache / core copy          | `wordpress/php.ini`, `apache-blog.conf`, `core.sh` | own generators for PHP and Apache; `core.sh` in scripts, `config-extra.php` in env |
-| Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml`  | default deny both ways; shared DNS and explicit flows                              |
-| Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`         | mounted as mu-plugins / scripts ConfigMaps                                         |
-| Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                     | admin `GET /wp-json/blog/v1/visitors?days=N`; nightly report adds index sample     |
-| Runner pod                        | `runner.yaml`                                      | Documented exception: host Docker socket, root                                     |
+| Task                              | File                                               | Notes                                                                                       |
+| --------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Root resources, ConfigMaps, image | `kustomization.yaml`                               | `blog-env`, `blog-wordpress-*` generators; `images:` = bot                                  |
+| Worker schedules                  | `jobs.yaml`                                        | `blog-daily` `10 7,10,13,16,19,21 * * *`, `-feeds` */15, `-digest` 21:30, `-visitors` 22:00 |
+| WordPress Deployment / Service    | `wordpress.yaml`                                   | 1 replica, surge rollout; Service `blog` keeps port 8080                                    |
+| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; every claim local-path, no NFS; no backups                        |
+| Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`          | PostSync; init `core.sh` copies pinned core first                                           |
+| Namespace RBAC                    | `rbac.yaml`, `serviceaccounts.yaml`                | Roles: Terraform state, connector token, `blog-wp-setup`                                    |
+| Cloudflare tunnel connector       | `connector.yaml`                                   | token Secret written by `blog-connector-token-writer`                                       |
+| PHP / Apache / core copy          | `wordpress/php.ini`, `apache-blog.conf`, `core.sh` | own generators for PHP and Apache; `core.sh` in scripts, `config-extra.php` in env          |
+| Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml`  | default deny both ways; shared DNS and explicit flows                                       |
+| Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`         | mounted as mu-plugins / scripts ConfigMaps                                                  |
+| Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                     | admin `GET /wp-json/blog/v1/visitors?days=N`; nightly report adds index sample              |
+| Runner pod                        | `runner.yaml`                                      | Documented exception: host Docker socket, root                                              |
 
 ## CONVENTIONS
 

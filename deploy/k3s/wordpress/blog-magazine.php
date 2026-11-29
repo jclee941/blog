@@ -31,8 +31,52 @@ add_filter('generate_sidebar_layout', function () {
 add_filter('generate_header_entry_meta_items', function () {
 	return ['categories', 'date'];
 });
+// Topic hubs (>= BLOG_HUB_MIN_POSTS) are linked inside bm-hubs; skip per-post tag links here so
+// single posts do not link out to hundreds of thin noindex tag archives.
 add_filter('generate_footer_entry_meta_items', function () {
-	return is_singular('post') ? ['tags', 'post-navigation'] : [];
+	return is_singular('post') ? ['post-navigation'] : [];
+});
+
+// Front page excludes digest (noindex roundups) and shows 1 lead + 15 cards = 5 neat 3-column rows.
+// Archives and search show 15 cards per page for shallow crawl depth.
+add_action('pre_get_posts', function (WP_Query $query) {
+	if (is_admin() || !$query->is_main_query()) {
+		return;
+	}
+	if ($query->is_home()) {
+		if (function_exists('blog_digest_exclusion')) {
+			foreach (blog_digest_exclusion() as $key => $value) {
+				$query->set($key, $value);
+			}
+		}
+		$query->set('posts_per_page', $query->is_paged() ? 15 : 16);
+	} elseif ($query->is_archive() || $query->is_search()) {
+		$query->set('posts_per_page', 15);
+	}
+});
+
+// Surface top indexable topic hubs directly from page 1 of the homepage (1-hop internal links).
+add_action('generate_before_main_content', function () {
+	if (!is_home() || is_paged() || !defined('BLOG_HUB_MIN_POSTS')) {
+		return;
+	}
+	$tags = get_tags([
+		'orderby' => 'count',
+		'order' => 'DESC',
+		'hide_empty' => true,
+		'number' => 24,
+	]);
+	$hubs = is_array($tags)
+		? array_slice(array_values(array_filter($tags, fn ($tag) => $tag->count >= BLOG_HUB_MIN_POSTS)), 0, 12)
+		: [];
+	if (!$hubs) {
+		return;
+	}
+	echo '<nav class="bm-home-hubs" aria-label="주요 주제"><span class="bm-home-hubs__label">주요 주제</span><ul class="bm-home-hubs__list">';
+	foreach ($hubs as $tag) {
+		printf('<li><a href="%s">%s<span>%d</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $tag->count);
+	}
+	echo '</ul></nav>';
 });
 add_filter('excerpt_more', function () {
 	return '…';
@@ -265,17 +309,37 @@ add_filter('the_content', function ($content) {
 	return substr($content, 0, $at) . $toc . substr($content, $at);
 }, 20);
 
-// Illustrations inside the text come from the worker as bare <img> tags without dimensions, so the
-// page reflows when they load. The size is read from the file in the uploads folder.
+// Illustrations inside the text come from the worker without dimensions or srcset, so the page
+// reflows on load and phones fetch full 1536px files. Add width/height, srcset and sizes from WP media.
 add_filter('the_content', function ($content) {
 	if (!is_singular('post') || !in_the_loop() || !is_main_query()) {
 		return $content;
 	}
 	$uploads = wp_get_upload_dir();
-	return (string) preg_replace_callback('/<img\b(?![^>]*\bwidth=)([^>]*?)\bsrc="([^"]+)"/', function ($match) use ($uploads) {
-		$file = str_replace($uploads['baseurl'], $uploads['basedir'], $match[2]);
-		$size = $file !== $match[2] ? wp_getimagesize($file) : false;
-		return $size ? sprintf('<img width="%d" height="%d"%ssrc="%s"', $size[0], $size[1], $match[1], $match[2]) : $match[0];
+	return (string) preg_replace_callback('/<img\b([^>]*?)\bsrc="([^"]+)"([^>]*)>/', function ($match) use ($uploads) {
+		$before = $match[1];
+		$src = $match[2];
+		$after = $match[3];
+		$attrs = $before . $after;
+		if (!str_starts_with($src, $uploads['baseurl'])) {
+			return $match[0];
+		}
+		$extra = '';
+		if (!str_contains($attrs, 'width=')) {
+			$file = str_replace($uploads['baseurl'], $uploads['basedir'], $src);
+			$size = wp_getimagesize($file);
+			if ($size) {
+				$extra .= sprintf(' width="%d" height="%d"', $size[0], $size[1]);
+			}
+		}
+		if (!str_contains($attrs, 'srcset=')) {
+			$id = preg_match('/\bwp-image-(\d+)\b/', $attrs, $idMatch) ? (int) $idMatch[1] : attachment_url_to_postid($src);
+			$srcset = $id > 0 ? wp_get_attachment_image_srcset($id, 'large') : false;
+			if (is_string($srcset) && $srcset !== '') {
+				$extra .= sprintf(' srcset="%s" sizes="%s"', esc_attr($srcset), esc_attr(BM_SIZES_POST));
+			}
+		}
+		return $extra === '' ? $match[0] : sprintf('<img%s%s src="%s"%s>', $extra, rtrim($before), $src, $after);
 	}, $content);
 });
 
@@ -376,20 +440,20 @@ function bm_related_ids(int $current): array {
 	$distance = fn (int $id): int => abs((int) get_post_time('U', true, $id) - $time);
 	$ids = [];
 	$take = function (array $found) use (&$ids): void {
-		$ids = array_slice(array_values(array_unique(array_merge($ids, $found))), 0, 3);
+		$ids = array_slice(array_values(array_unique(array_merge($ids, $found))), 0, 6);
 	};
 
 	$tags = wp_get_post_tags($current, ['fields' => 'ids']);
 	if (is_array($tags) && $tags) {
-		$tagged = get_posts(['numberposts' => 12, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => [$current], 'tag__in' => $tags]);
+		$tagged = get_posts(['numberposts' => 18, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => [$current], 'tag__in' => $tags]);
 		$shared = fn (int $id): int => count(array_intersect($tags, wp_get_post_tags($id, ['fields' => 'ids'])));
 		usort($tagged, fn ($a, $b) => [$shared($b), $distance($a)] <=> [$shared($a), $distance($b)]);
 		$take($tagged);
 	}
 
-	if (count($ids) < 3) {
+	if (count($ids) < 6) {
 		$categories = wp_get_post_categories($current);
-		$base = ['numberposts' => 3, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids), 'category__in' => $categories];
+		$base = ['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids), 'category__in' => $categories];
 		$date = get_post_time('Y-m-d H:i:s', true, $current);
 		$older = get_posts($base + ['orderby' => 'date', 'order' => 'DESC', 'date_query' => [['column' => 'post_date_gmt', 'before' => $date]]]);
 		$newer = get_posts($base + ['orderby' => 'date', 'order' => 'ASC', 'date_query' => [['column' => 'post_date_gmt', 'after' => $date]]]);
@@ -398,8 +462,8 @@ function bm_related_ids(int $current): array {
 		$take($near);
 	}
 
-	if (count($ids) < 3) {
-		$take(get_posts(['numberposts' => 3, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids)]));
+	if (count($ids) < 6) {
+		$take(get_posts(['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids)]));
 	}
 	return $ids;
 }
@@ -459,7 +523,7 @@ add_action('generate_after_entry_content', function () {
 	}
 	$about = get_page_by_path('about');
 	printf(
-		'<p class="bm-disclosure">이 글은 Google 트렌드에서 많이 검색된 주제를 뉴스 출처를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON(보조 GEMINI-4-HYDROGEN). 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
+		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON(보조 GEMINI-4-HYDROGEN). 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
 		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : '',
 		esc_url(home_url('/contact/'))
 	);

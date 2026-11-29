@@ -7,8 +7,8 @@
 ## OVERVIEW
 
 blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
-TypeScript worker that writes one grounded Korean article every hour via an LLM, with a generated
-featured image and 1-3 in-body illustrations, and publishes it through the WP REST API.
+TypeScript worker that writes grounded Korean articles six times a day via an LLM, with a
+generated featured image and 1-2 in-body illustrations, and publishes through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
 ## STRUCTURE
@@ -31,23 +31,23 @@ blog/
 
 ## WHERE TO LOOK
 
-| Task                         | Location                                                                                       | Notes                                                                                                                                                                        |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                                                                                                   |
-| Model output repair          | `automation/model.ts` `generate()` (private; `generateLongEnough` is the export)               | sources restored from template; quotes filtered (see NOTES)                                                                                                                  |
-| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Telegram                                                                                                |
-| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | gpt-image-2.6, WebP, featured + 1-3 in-body figures (one per later section); failures non-fatal                                                                              |
-| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                         |
-| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                      |
-| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                       |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 * * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`                                                        |
-| Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                            |
-| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                    |
-| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG, NewsArticle/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver endpoint), Naver verification, ads.txt, sitemap scope |
-| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                      |
-| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                          |
-| CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                        |
-| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                              |
+| Task                         | Location                                                                                       | Notes                                                                                                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                                                                                                      |
+| Model output repair          | `automation/model.ts` `generate()` (private; `generateLongEnough` is the export)               | sources restored from template; quotes filtered (see NOTES)                                                                                                                     |
+| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Telegram                                                                                                   |
+| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | `IMAGE_MODEL` (`gpt-image-2.6`) + fallback chain, WebP, featured + 1-2 in-body figures; failures non-fatal                                                                      |
+| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                            |
+| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                         |
+| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                          |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,10,13,16,19,21 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`                                            |
+| Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                               |
+| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                       |
+| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG/Twitter, Article/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver), Naver verification, ads.txt, sitemap scope/lastmod |
+| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                         |
+| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                             |
+| CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                           |
+| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                                 |
 
 ## CODE MAP
 
@@ -128,7 +128,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 - Topic order: Trends and own feed clusters (`FEED_TOPICS=true`) are screened together; topics the
   classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
   Trends, then the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); none -> `skipped`.
-  Deployed `TOPIC_PRIORITY=none` keeps the trend order (the code default is `economy`).
+  Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within non-lasting candidates.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.

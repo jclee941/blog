@@ -23,6 +23,13 @@ const STORY_WINDOW_MS = 48 * 3600000;
 // earnings) shared 2 headline tokens with the earlier title+tags; every other candidate headline
 // and article published within 48 h before it shared at most 1, including same-day CSAT angles.
 const MIN_SHARED_HEADLINE_TOKENS = 2;
+const MIN_COMPOUND_TOKEN_CHARS = 4;
+
+function tokensMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length < MIN_COMPOUND_TOKEN_CHARS || b.length < MIN_COMPOUND_TOKEN_CHARS) return false;
+  return a.startsWith(b) || b.startsWith(a);
+}
 
 const TrafficSchema = z.string().transform((value, context) => {
   const match = /^([\d.]+)\s*([km천만]?)\+?$/i.exec(value.replaceAll(",", "").trim());
@@ -93,12 +100,19 @@ export function retellsStory(
   },
 ): boolean {
   const urls = new Set(topic.news.map((n) => n.url));
-  const words = new Set([article.title, ...article.tags].flatMap(storyTokens));
+  const words = [...new Set([article.title, ...article.tags].flatMap(storyTokens))];
   const tags = new Set(article.tags.map(normalize));
-  const shared = new Set(storyTokens(topic.news[0]?.title ?? "")).intersection(words);
+  const candidateTokens = new Set([
+    ...storyTokens(topic.news[0]?.title ?? ""),
+    ...(topic.kind === "trends" ? storyTokens(topic.keyword) : []),
+  ]);
+  let shared = 0;
+  for (const token of candidateTokens) {
+    if (words.some((word) => tokensMatch(token, word))) shared++;
+  }
   return (
     article.sources.some((s) => urls.has(s.url)) ||
-    shared.size >= MIN_SHARED_HEADLINE_TOKENS ||
+    shared >= MIN_SHARED_HEADLINE_TOKENS ||
     (topic.kind === "trends" && tags.has(normalize(topic.keyword)))
   );
 }

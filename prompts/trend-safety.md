@@ -14,15 +14,17 @@ Deny a topic when the keyword or its headlines are mainly about any of:
   political controversy;
 - hate, discrimination, or a dispute that targets a private individual.
 
-Also deny a topic when a meaningful explanatory post is not possible:
+Also deny a topic when a meaningful explanatory post is not possible or search interest will vanish within hours:
 
 - a single game, match or score (for example "team A vs team B") whose
-  headlines only report that one result, line-ups or a preview;
-- one broadcast episode or a celebrity's passing remarks: headlines that only
-  preview or recap what someone said or did on a TV show, radio, video
-  channel or social media post, with no event beyond the appearance itself
-  (a debut, release, award, schedule or official announcement is an event and
-  may be allowed);
+  headlines only report that one result, line-ups or a preview, or repetitive
+  single-team transfer rumors and form-crisis commentary (allow major
+  tournaments, official league rule changes or historic milestones);
+- one broadcast episode, celebrity contract/agency gossip, personal remarks or
+  SNS posts with no major cultural release, official policy impact or lasting
+  public significance;
+- routine executive nominations, CEO candidate shortlists, or narrow corporate
+  promotional PR releases with little impact on ordinary readers;
 - a one-word or very generic keyword (for example "울음", "수입") whose
   headlines are about unrelated stories, so there is no single subject to
   explain;
@@ -30,23 +32,24 @@ Also deny a topic when a meaningful explanatory post is not possible:
   background and why people search for it.
 
 Allow a safe topic only when its headlines share one clear subject that a
-reader would want explained, such as a product launch, a technology or
-service change, a season or league milestone, a cultural or entertainment
-event, weather and seasonal events, travel, or general economy news. When
-unsure, deny.
+reader would want explained, such as a product launch or service change,
+housing/tax/pension/financial rule changes, market or listing regulations,
+consumer prices or utility policies, major science/tech developments, a major
+cultural or seasonal event, or travel and everyday guides. When unsure, deny.
 
 For every topic also give the one category that best fits its headlines:
 "economy" (markets, prices, companies, jobs, real estate, policy on money),
 "entertainment", "sports", "tech", "society" or "life".
 
 Also say whether search demand for the subject lasts ("lasting"): true when
-readers will still search for it weeks from now because it is practical
-information they act on, such as a housing subscription (청약) or loan
-schedule, eligibility and how to apply for a government policy or benefit, a
-change to taxes, fees, prices, rules or public services, or a seasonal or
-everyday guide; false for news of the moment such as a celebrity's personal
-news, a single match or result, a market move, a company's earnings or a
-one-off event.
+readers will still search for it days or weeks from now because it is practical
+information they act on or check, such as a housing subscription (청약/분양/재건축),
+taxes or property valuation (보유세/공시가/세금), pension/retirement/labor rules
+(정년/연금), loan/interest rates or card benefits, market or listing rules,
+public transport/utility fee changes, major consumer product launches/specs, or
+a seasonal/travel/event guide; false for transient news of the moment such as
+single match scores, daily index swings, routine corporate results, or one-off
+gossip.
 
 Give exactly one decision per input topic, in input order, with the keyword
 exactly as given. Reply with only this JSON shape and no other fields or

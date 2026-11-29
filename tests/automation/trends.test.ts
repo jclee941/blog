@@ -466,3 +466,20 @@ test("a candidate linking a page a recent article cites is covered whatever its 
   };
   expect(retellsStory(pick, JAVA_126)).toBe(true);
 });
+
+test("compound Korean noun variants of the same recent story are caught as duplicates", () => {
+  const existing = posted(
+    "민주당 정년연장특위 노사 합의 불발, 12월 2일 마지막 회의",
+    ["노동개혁", "노사 합의", "정년연장특위"],
+    "https://www.yna.co.kr/view/old-retirement",
+  );
+  const candidate = {
+    kind: "trends" as const,
+    keyword: "정년연장",
+    news: news([
+      "65세 정년연장 노사 입장차 지속, 연내 입법 추진",
+      "https://www.mk.co.kr/news/new-retirement",
+    ]),
+  };
+  expect(retellsStory(candidate, existing)).toBe(true);
+});

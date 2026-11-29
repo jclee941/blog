@@ -59,3 +59,24 @@ test.each([
 ])("key points with %s are rejected", (_label, keyPoints) => {
   expect(ArticleSchema.safeParse({ ...stored, keyPoints }).success).toBe(false);
 });
+
+test("illustration briefs are optional and reject markup or URLs", () => {
+  const valid = {
+    scene: "Sunlit harbor crane unloading cargo containers at golden hour, editorial framing",
+    alt: "수출 물류가 선적되는 항만 풍경 이미지",
+    caption: "수출 항만 현장",
+  };
+  expect(ArticleSchema.safeParse({ ...stored, illustrations: [valid] }).success).toBe(true);
+  expect(
+    ArticleSchema.safeParse({
+      ...stored,
+      illustrations: [{ ...valid, scene: "Look at https://example.com/scene for details" }],
+    }).success,
+  ).toBe(false);
+  expect(
+    ArticleSchema.safeParse({
+      ...stored,
+      illustrations: [{ ...valid, alt: "<b>잘못된</b> 대체 텍스트" }],
+    }).success,
+  ).toBe(false);
+});

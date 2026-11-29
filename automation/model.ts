@@ -1,11 +1,12 @@
 import { z } from "zod";
 import {
   ArticleSchema,
+  IllustrationBriefSchema,
   KeyPointSchema,
   MAX_EVIDENCE_QUOTE_CHARS,
   TopicCategorySchema,
 } from "../src/core";
-import type { Article, Source } from "../src/core";
+import type { Article, IllustrationBrief, Source } from "../src/core";
 import type { Settings } from "./config";
 import { request, timed, WorkerError } from "./http";
 import { bodyLength } from "./length";
@@ -16,6 +17,7 @@ import { record } from "./runlog";
 const MIN_SOURCES_TO_BROADEN = 3;
 const MAX_KEY_POINTS = 3;
 const MIN_KEY_POINTS = 2;
+const MAX_ILLUSTRATIONS = 3;
 
 const CompletionSchema = z.object({
   choices: z
@@ -114,7 +116,21 @@ const KEY_POINT_PLACEHOLDERS = [
   "출처가 전하는 가장 중요한 사실 한 줄",
   "독자가 알아 둘 다음 사실 한 줄",
 ];
-const PROMPT_VERSIONS = { article: "article-v5", trend: "trend-article-v12" } as const;
+// Shown to the model as the shape of illustration briefs; echoed placeholders are dropped.
+const ILLUSTRATION_PLACEHOLDERS: readonly IllustrationBrief[] = [
+  {
+    scene: "Sunlit Korean city street and architecture matching the story subject in morning light",
+    alt: "주제를 대표하는 현장 풍경 이미지",
+    caption: "주제 대표 이미지",
+  },
+  {
+    scene:
+      "Close-up of tangible tools or materials of the subject on a clean natural surface in daylight",
+    alt: "본문 핵심 배경을 설명하는 이미지",
+    caption: "핵심 배경 이미지",
+  },
+];
+const PROMPT_VERSIONS = { article: "article-v6", trend: "trend-article-v13" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -448,6 +464,27 @@ function keyPoints(value: unknown): readonly string[] {
   return points.size >= MIN_KEY_POINTS ? [...points].slice(0, MAX_KEY_POINTS) : [];
 }
 
+/** Valid, distinct illustration briefs other than the placeholders; malformed items are dropped. */
+function illustrations(value: unknown): readonly IllustrationBrief[] {
+  const briefs: IllustrationBrief[] = [];
+  const seenScenes = new Set<string>();
+  for (const item of Array.isArray(value) ? value : []) {
+    const parsed = IllustrationBriefSchema.safeParse(item);
+    if (!parsed.success) continue;
+    const isPlaceholder = ILLUSTRATION_PLACEHOLDERS.some(
+      (p) =>
+        p.scene === parsed.data.scene ||
+        p.alt === parsed.data.alt ||
+        p.caption === parsed.data.caption,
+    );
+    if (isPlaceholder || seenScenes.has(parsed.data.scene)) continue;
+    seenScenes.add(parsed.data.scene);
+    briefs.push(parsed.data);
+    if (briefs.length >= MAX_ILLUSTRATIONS) break;
+  }
+  return briefs;
+}
+
 const EXISTING_TAGS_MAX = 40;
 const EXISTING_TAGS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -484,6 +521,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     publishedAt: input.previous?.publishedAt ?? timestamp,
     updatedAt: timestamp,
     keyPoints: KEY_POINT_PLACEHOLDERS,
+    illustrations: ILLUSTRATION_PLACEHOLDERS,
     markdown:
       "도입 문단과 출처 링크\n\n## 섹션 제목\n본문, 예시와 출처 링크\n\n## 마무리\n정리와 출처 링크",
     sources: input.sources.map(({ id, url, title, fetchedAt, contentHash }) => ({
@@ -563,13 +601,19 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
           sources: z.array(z.looseObject({ sourceId: z.string() })).optional(),
           evidence: z.array(z.looseObject({ sourceId: z.string(), quote: z.string() })).optional(),
           keyPoints: z.unknown().optional(),
+          illustrations: z.unknown().optional(),
         }),
       })
       .parse(JSON.parse(content)),
   );
-  // Key points are optional: a malformed line is dropped instead of rejecting the article.
-  const { keyPoints: echoedPoints, ...echoedArticle } = echoed.article;
+  // Key points and illustration briefs are optional: malformed entries drop without failing the article.
+  const {
+    keyPoints: echoedPoints,
+    illustrations: echoedIllustrations,
+    ...echoedArticle
+  } = echoed.article;
   const points = keyPoints(echoedPoints);
+  const parsedIllustrations = illustrations(echoedIllustrations);
   const used = new Set(echoed.article.sources?.map((s) => s.sourceId));
   const kept = template.sources.filter((s) => used.has(s.sourceId));
   const sources = kept.length > 0 ? kept : template.sources;
@@ -599,6 +643,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
         sources,
         evidence,
         ...(points.length ? { keyPoints: points } : {}),
+        ...(parsedIllustrations.length ? { illustrations: parsedIllustrations } : {}),
       },
     }),
   );
