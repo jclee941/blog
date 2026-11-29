@@ -2,10 +2,12 @@ import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } f
 import { join } from "node:path";
 import { z } from "zod";
 
-// What a run did, kept after its pod is gone: every model/image timing and every rejected
-// candidate or phase. Only the fields below are stored, so headlines and article ids stay out.
+// What a run did, kept after its pod is gone: every model/image timing, every rejected candidate
+// or phase and the topic that was written (`pick`). Only the fields below are stored: the keyword
+// says which topic it was, article ids stay out.
 const EventSchema = z.object({
-  status: z.enum(["timing", "warning"]),
+  status: z.enum(["timing", "warning", "pick"]),
+  keyword: z.string().optional(),
   call: z.string().optional(),
   outcome: z.string().optional(),
   ms: z.number().optional(),
@@ -17,6 +19,8 @@ const RunSchema = z.object({
   command: z.string(),
   status: z.enum(["succeeded", "skipped", "failed"]),
   code: z.string().optional(),
+  // The WordPress post id a succeeded run answered with.
+  post: z.number().optional(),
   ms: z.number(),
   events: z.array(EventSchema),
 });

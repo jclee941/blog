@@ -151,7 +151,8 @@ not override `MAX_NEW_ARTICLES=0`.
 `bun run job:feeds` (the `feeds` CronJob, every 15 minutes) reads `FEED_CONFIG_PATH`,
 stores new items in `feeds.sqlite` under `BLOG_DATA_DIR` and deletes items older than
 `FEED_RETENTION_HOURS`. It needs no model key or WordPress credential and skips the writer
-lease. Per-feed failures are reported in the result, not fatal. When Trends has no
+lease. Per-feed failures are reported in the result, not fatal, and `stale` lists outlets whose
+feed answered without one item of the last 24 hours. When Trends has no
 eligible topic and `FEED_TOPICS=true`, daily selection clusters the last `FEED_WINDOW_HOURS`
 of items: headlines sharing two uncommon words form a story, and a story needs two distinct
 outlets. At most six clusters are tried, with the same safety, coverage and rejection checks,

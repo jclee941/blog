@@ -111,9 +111,9 @@ test("a daily run leaves a record that the runs command and the evening summary 
   f.state.model = "valid";
   expect(await cli("daily", env).exited).toBe(0);
   const runs = readRuns(f.env.BLOG_DATA_DIR);
-  expect(runs.map((run) => [run.status, run.code])).toEqual([
-    ["failed", "http-429"],
-    ["succeeded", undefined],
+  expect(runs.map((run) => [run.status, run.code, run.post])).toEqual([
+    ["failed", "http-429", undefined],
+    ["succeeded", undefined, f.wp.posts[0]?.id],
   ]);
   expect(runs[1]?.events.map((event) => [event.call, event.outcome])).toContainEqual([
     "article.md:draft",

@@ -65,13 +65,13 @@ test("RSS and Atom items are stored once across runs; old and future items are s
     { title: "둘 &amp;amp; 셋", url: "https://b.example/1", at: ago(2) },
   ]);
   const first = await collectFeeds(f.env, AbortSignal.timeout(10000));
-  expect(first).toEqual({ feeds: 2, ok: 2, inserted: 2, pruned: 0, failed: [] });
+  expect(first).toEqual({ feeds: 2, ok: 2, inserted: 2, pruned: 0, failed: [], stale: [] });
   expect(f.rows()).toEqual([
     { url: "https://a.example/1", outlet: "가신문", title: "첫 기사", summary: "요약 & 본문" },
     { url: "https://b.example/1", outlet: "나일보", title: "둘 & 셋", summary: "요약" },
   ]);
   const second = await collectFeeds(f.env, AbortSignal.timeout(10000));
-  expect(second).toEqual({ feeds: 2, ok: 2, inserted: 0, pruned: 0, failed: [] });
+  expect(second).toEqual({ feeds: 2, ok: 2, inserted: 0, pruned: 0, failed: [], stale: [] });
   expect(f.rows()).toHaveLength(2);
 });
 
@@ -112,6 +112,7 @@ test("a failing feed is recorded while the others are stored; all failing is ret
       { outlet: "나일보", code: "http-404" },
       { outlet: "다매일", code: "invalid-external-data" },
     ],
+    stale: [],
   });
   f.state.news["a.xml"] = 503;
   const error = await collectFeeds(f.env, AbortSignal.timeout(10000)).then(
@@ -176,13 +177,24 @@ test("a headline joins only a cluster whose lead it matches, so unrelated storie
   ]);
 });
 
+test("an outlet whose feed answers without an item of the last day is reported as stale", async () => {
+  const f = await feeds([
+    { id: "a.xml", outlet: "가신문" },
+    { id: "b.xml", outlet: "나일보" },
+  ]);
+  f.state.news["a.xml"] = rss([{ title: "새 기사", url: "https://a.example/1", at: ago(1) }]);
+  f.state.news["b.xml"] = rss([{ title: "멈춘 기사", url: "https://b.example/1", at: ago(30) }]);
+  const result = await collectFeeds(f.env, AbortSignal.timeout(10000));
+  expect(result).toMatchObject({ ok: 2, failed: [], stale: ["나일보"] });
+});
+
 test("the feeds command runs while another worker holds the writer lease", async () => {
   const f = await feeds([{ id: "a.xml", outlet: "가신문" }]);
   f.state.news["a.xml"] = rss([{ title: "첫 기사", url: "https://a.example/1", at: ago(1) }]);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   const lease = store.acquire("another-worker");
   const result = JSON.parse(await run({ command: "feeds" }, f.env)) as unknown;
-  expect(result).toEqual({ feeds: 1, ok: 1, inserted: 1, pruned: 0, failed: [] });
+  expect(result).toEqual({ feeds: 1, ok: 1, inserted: 1, pruned: 0, failed: [], stale: [] });
   store.release(lease);
 });
 
