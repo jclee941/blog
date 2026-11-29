@@ -107,7 +107,6 @@ configMapGenerator:
     files:
       - wordpress/core.sh
       - wordpress/wp-setup.sh
-      - wordpress/backup.sh
       - wordpress/visitors.php
       - wordpress/page-about.html
       - wordpress/page-subscribe.html

@@ -370,11 +370,11 @@ commit.
 
 ## Backups
 
-CronJob `backup` dumps the WordPress database and archives wp-content to `blog-backup`
-(`deploy/k3s/wordpress/backup.sh`). A new pod can't reach MariaDB until kube-router admits its IP,
-so the script pings the server up to 60 times before dumping. The worker's `blog-data` state (sources, drafts, job history and
-the article-to-post mapping) is not backed up. Losing it loses the post-id mapping; the same-author
-slug adoption still prevents duplicate posts on republish.
+There are none. The daily WordPress backup (database dump and wp-content archive) was removed on
+2026-11-29 at the owner's choice; the last sets it wrote, through 2026-11-28, remain on the NAS. The
+worker's `blog-data` state (sources, drafts, job history and the article-to-post mapping) was never
+backed up. Losing it loses the post-id mapping; the same-author slug adoption still prevents
+duplicate posts on republish.
 
 ## Verification ownership
 
