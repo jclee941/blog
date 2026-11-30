@@ -18,6 +18,11 @@ const MAX_SCORED = 15;
 const REGIONAL_WITHIN_DAYS = 120;
 const PAGE_SIZE = 500;
 const MAX_PAGES = 10;
+// The gateway's refusal 04 ("HTTP error"): the provider behind it did not answer. Measured
+// 2026-11-30 on the jeonse rate service: 5 of 51 identical requests, never two in a row, and the
+// first scheduled-style run in the cluster lost that block to one. The same request is sent again.
+const PROVIDER_OUTAGE = "04";
+const DOCUMENT_ATTEMPTS = 3;
 const MAX_BYTES = 3_000_000;
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"] as const;
 const LOAN_TERMS = [10, 15, 20, 30] as const;
@@ -389,7 +394,10 @@ async function fetchRows<T extends z.ZodType>(
   return rows;
 }
 
-/** One apis.data.go.kr document; a refusal becomes its reason code. */
+/**
+ * One apis.data.go.kr document. A refusal becomes its reason code; a provider outage is asked again
+ * first, DOCUMENT_ATTEMPTS times in all.
+ */
 async function fetchDocument(path: string, { env, signal, key }: Context): Promise<unknown> {
   const url = new URL(`${env.DATA_GO_KR_BASE_URL.replace(/\/$/, "")}${path}`);
   url.searchParams.set("serviceKey", key);
@@ -397,18 +405,21 @@ async function fetchDocument(path: string, { env, signal, key }: Context): Promi
   url.searchParams.set("numOfRows", "100");
   // The jeonse service fails without an explicit format.
   url.searchParams.set("dataType", "XML");
-  const body = await request(url.href, {
-    timeout: env.HTTP_TIMEOUT_MS,
-    maxBytes: MAX_BYTES,
-    signal,
-  });
-  const document: unknown = Bun.XML.parse(body);
-  const refusal = RefusalSchema.safeParse(document);
-  if (refusal.success) {
+  for (let attempt = 1; ; attempt++) {
+    const body = await request(url.href, {
+      timeout: env.HTTP_TIMEOUT_MS,
+      maxBytes: MAX_BYTES,
+      signal,
+    });
+    const document: unknown = Bun.XML.parse(body);
+    const refusal = RefusalSchema.safeParse(document);
+    if (!refusal.success) return document;
     const { returnReasonCode } = refusal.data.OpenAPI_ServiceResponse.cmmMsgHeader;
-    throw new WorkerError(`data-go-kr-refused-${returnReasonCode}`);
+    const outage = returnReasonCode === PROVIDER_OUTAGE;
+    if (!outage || attempt === DOCUMENT_ATTEMPTS) {
+      throw new WorkerError(`data-go-kr-refused-${returnReasonCode}`, outage);
+    }
   }
-  return document;
 }
 
 const byComplex = (complex: Complex) => ({ "cond[HOUSE_MANAGE_NO::EQ]": complex.id });

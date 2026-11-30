@@ -43,7 +43,9 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 - `opendata` builds and stores each block (`housing-schedule`, `housing-scores`, `loan-didimdol`,
   `loan-jeonse`) on its own: a failed one is listed in `failed` and keeps its last stored version, none
   stored -> `opendata-unavailable` (retryable). The names must match `BLOG_DATA_BLOCKS` in
-  `blog-opendata.php`; the WordPress fixture reads that list.
+  `blog-opendata.php`; the WordPress fixture reads that list. apis.data.go.kr refuses with a 200
+  document: reason 04 (the provider did not answer, about one request in ten on the jeonse rate
+  service) is asked three times in all, any other reason is final (`data-go-kr-refused-<reason>`).
 - `chooseTopics` screens Trends and feeds first (`classify`: safe, `lasting`, category), yields lasting
   topics of both, then the rest of Trends, then feeds (`TOPIC_PRIORITY` ranks within a provider;
   `TOPIC_EXCLUDE` categories are dropped).

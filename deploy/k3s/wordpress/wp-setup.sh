@@ -225,8 +225,12 @@ function blog_menu_order(int $menu, array $keys): void {
 		return $found === false ? count($keys) : $found;
 	};
 	usort($items, static fn (object $a, object $b): int => [$rank($a), $a->menu_order] <=> [$rank($b), $b->menu_order]);
+	// wp_get_nav_menu_items() renumbers menu_order 1..n in what it returns, whatever is stored (the
+	// stored values had gaps and ties: 0, 2, 4, 6, 6, 7, 8, 8, 9 on 2026-11-30). Comparing the
+	// returned number left "unmoved" items on their old value next to moved ones on a new one, so a
+	// new item landed among the sections. The stored value decides.
 	foreach ($items as $position => $item) {
-		if ((int) $item->menu_order !== $position + 1) {
+		if ((int) get_post_field('menu_order', (int) $item->ID) !== $position + 1) {
 			wp_update_post(['ID' => (int) $item->ID, 'menu_order' => $position + 1]);
 		}
 	}

@@ -235,4 +235,5 @@ jeonse loan rates) from data.go.kr and stores four HTML blocks in WordPress with
 `loan-jeonse`. It needs `DATA_GO_KR_SERVICE_KEY` and the publisher credential; it uses no model, no
 store and no writer lease. Each block is built on its own: a failed one is listed in `failed` and
 WordPress keeps its last version; when none is stored the run fails as `opendata-unavailable`
-(retryable). Text from the API is escaped, and WordPress keeps only the markup a post may hold.
+(retryable). A gateway refusal with reason 04 (the provider behind it did not answer) is asked
+three times in all before the block counts as failed. Text from the API is escaped, and WordPress keeps only the markup a post may hold.

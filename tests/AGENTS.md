@@ -30,7 +30,8 @@ the suites drive real processes, real SQLite and rendered manifests, each throug
   `modelDeny` / `modelLasting` / `modelCategories` (classifier). It records what the worker sent:
   `models`, `responseFormats`, `generationCount`, `classifyCount`, `expansions`, `newsQueries`.
   `opendata.tables` (odcloud rows per operation, filtered by the request's `cond[...]`) and
-  `opendata.documents` (apis.data.go.kr XML, or a status) play data.go.kr; `wp.data` holds the stored
+  `opendata.documents` (apis.data.go.kr XML or a status; an array answers request by request, counted
+  in `opendata.requests`) play data.go.kr; `wp.data` holds the stored
   data blocks and accepts only the names `blog-opendata.php` lists.
 - Default fixture env is `TOPIC_MODE=sources`, `MIN_ARTICLE_CHARS=1`, `GOOGLE_NEWS_FALLBACK=false`;
   a trend test spreads `{ ...f.env, TOPIC_MODE: "trends" }` and fills `state.feed` / `state.news`.
