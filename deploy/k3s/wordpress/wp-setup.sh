@@ -156,8 +156,25 @@ ensure_category digest "하루 정리" "하루 동안 올라온 글을 저녁마
 
 # Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
 # this script. A page is created when missing; one this script manages (meta _blog_managed) or the
-# draft that WordPress itself creates for the privacy policy is rewritten from the file on every run,
-# so edits belong in the repository. A page of the same slug created by hand is left alone.
+# draft that WordPress itself creates for the privacy policy is rewritten from the file whenever it
+# differs, so edits belong in the repository. A page of the same slug created by hand is left alone.
+# A page that already matches is not saved: a save moves its modified time, which is its date in the
+# sitemap, and announces its address to IndexNow, so both would report a change on every sync.
+cat >"$work/page-state.php" <<'PHP'
+<?php
+// Prints "same" when saving the file again would store nothing new. The title and the body pass
+// through the filters of a save first, so the answer holds whatever those filters do here: WP-CLI
+// switches the markup filter (kses) off, which is why a page is stored exactly as its file.
+[$id, $file, $title, $comments] = $args;
+$post = get_post((int) $id);
+$saved = static fn (string $field, string $value): string => (string) wp_unslash(sanitize_post_field($field, wp_slash($value), (int) $id, 'db'));
+$same = $post instanceof WP_Post
+	&& $post->post_status === 'publish'
+	&& $post->comment_status === $comments
+	&& $post->post_title === $saved('post_title', $title)
+	&& $post->post_content === $saved('post_content', (string) file_get_contents($file));
+echo $same ? 'same' : 'differs';
+PHP
 ensure_page() {
 	slug=$1
 	title=$2
@@ -173,9 +190,12 @@ ensure_page() {
 		log "created page $slug"
 	elif [ "$(wp post meta get "$id" _blog_managed 2>/dev/null || true)" = 1 ] ||
 		[ "$(wp post get "$id" --field=post_status)" = draft ]; then
-		wp post update "$id" "$file" --post_status=publish --post_title="$title" \
-			--comment_status="$comments" >/dev/null
-		wp post meta update "$id" _blog_managed 1 >/dev/null
+		if [ "$(wp eval-file "$work/page-state.php" "$id" "$file" "$title" "$comments")" != same ]; then
+			wp post update "$id" "$file" --post_status=publish --post_title="$title" \
+				--comment_status="$comments" >/dev/null
+			wp post meta update "$id" _blog_managed 1 >/dev/null
+			log "updated page $slug"
+		fi
 	fi
 }
 ensure_page about "소개"
