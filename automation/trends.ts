@@ -161,7 +161,8 @@ export async function* chooseTopics(
   const approved = store.content.listApproved();
   const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
   const seen = new Set<string>();
-  /** One provider's eligible, safety-approved topics: lasting first, then TOPIC_PRIORITY. */
+  const excluded = new Set<string | null>(env.TOPIC_EXCLUDE);
+  /** One provider's eligible, safety-approved topics outside TOPIC_EXCLUDE: lasting first, then TOPIC_PRIORITY. */
   async function screen(
     phase: Candidate["kind"],
   ): Promise<readonly { topic: Candidate; lasting: boolean }[]> {
@@ -223,7 +224,7 @@ export async function* chooseTopics(
       // A stable sort keeps traffic/section order within each rank.
       const screened = [...candidates.values()].flatMap((topic) => {
         const decision = allowed.get(topic.keyword);
-        if (!decision) return [];
+        if (!decision || excluded.has(decision.category)) return [];
         const rank =
           (decision.lasting ? 0 : 2) + (decision.category === env.TOPIC_PRIORITY ? 0 : 1);
         return [{ topic, lasting: decision.lasting, rank }];

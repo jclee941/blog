@@ -523,7 +523,7 @@ add_action('generate_after_entry_content', function () {
 	}
 	$about = get_page_by_path('about');
 	printf(
-		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 사용 모델: GEMINI-4-NEON(보조 GEMINI-4-HYDROGEN). 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
+		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
 		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : '',
 		esc_url(home_url('/contact/'))
 	);
@@ -574,11 +574,12 @@ add_action('generate_after_entry_content', function () {
 // --- Footer --------------------------------------------------------------------------------------
 
 // Categories left out of the header menu (wp-setup.sh) and the footer list: the default category,
-// the leftover "작업 자동화" from the blog's earlier technical posts and "트렌드", which the six
-// sections replaced. Their posts and archive URLs stay published.
+// the leftover "작업 자동화" from the blog's earlier technical posts, "트렌드", which the six
+// sections replaced, and the sections the worker no longer writes (TOPIC_EXCLUDE: 연예, 스포츠).
+// Their posts and archive URLs stay published.
 function blog_nav_hidden_category_ids(): array {
 	$ids = [(int) get_option('default_category')];
-	foreach (['automation', 'trends'] as $slug) {
+	foreach (['automation', 'trends', 'entertainment', 'sports'] as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {
 			$ids[] = (int) $category->term_id;

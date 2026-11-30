@@ -35,6 +35,7 @@ bun test --timeout 30000 ./tests/automation
 | `TOPIC_MODE`                                                                                                           | `trends` (default) or `sources` (`config/sources.json`)                                                                        |
 | `TRENDS_RSS_URL`, `TRENDS_MAX_CANDIDATES`                                                                              | Trends feed (`https://trends.google.com/trending/rss?geo=KR`), candidates per run (8, max 20)                                  |
 | `TOPIC_PRIORITY`                                                                                                       | `economy`; safe candidates in this category go first, `none` keeps feed order                                                  |
+| `TOPIC_EXCLUDE`                                                                                                        | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
 | `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (1500); news page size bound (3000000)                                                             |
 | `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                    |
 | `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
@@ -138,7 +139,8 @@ deadline stays below the 3600-second publishing period. The `digest` CronJob run
 `too-few-articles`. The safety classifier also marks topics whose search demand lasts
 (subscriptions, benefits, rules, prices, guides); those from Trends and the feed database are
 tried before any news of the moment. `TOPIC_PRIORITY=economy` (default; `none` disables) then
-tries safe candidates that the classifier placed in that category first.
+tries safe candidates that the classifier placed in that category first. Candidates placed in a
+`TOPIC_EXCLUDE` category (default `entertainment,sports`) are never written.
 
 `bun run automation/cli.ts daily <ignored> <operator-key>` starts a deliberate run with
 its own article (the public slug always comes from the model, never the date). If a post

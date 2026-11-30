@@ -350,7 +350,7 @@ add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
 add_filter('wp_sitemaps_taxonomies_query_args', function ($args, $taxonomy) {
 	if ($taxonomy === 'category') {
 		$exclude = [(int) get_option('default_category')];
-		foreach (['digest', 'automation'] as $slug) {
+		foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation']) as $slug) {
 			$cat = get_category_by_slug($slug);
 			if ($cat instanceof WP_Term) {
 				$exclude[] = (int) $cat->term_id;
@@ -381,12 +381,27 @@ add_action('init', function () {
 	}
 }, 0);
 
-// The evening digest repeats the day's article descriptions, so it is a thin near-duplicate: it
-// stays out of the index and out of both sitemaps. Its own feed (/category/digest/feed/) is how
-// readers subscribe and is left alone. Empty when the category does not exist yet.
-function blog_digest_exclusion(): array {
-	$digest = get_category_by_slug('digest');
-	return $digest instanceof WP_Term ? ['category__not_in' => [$digest->term_id]] : [];
+// Categories whose posts and archives stay out of the index and out of both sitemaps. The evening
+// digest repeats the day's article descriptions, a thin near-duplicate; its own feed
+// (/category/digest/feed/) is how readers subscribe and is left alone. Celebrity news and match
+// reports retold other outlets with nothing of their own (AdSense "low value content", 2026-11-30);
+// the worker no longer writes them (TOPIC_EXCLUDE) and the published ones stay readable.
+const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports'];
+
+function blog_is_unindexed_post(?WP_Post $post = null): bool {
+	return has_category(BLOG_UNINDEXED_CATEGORIES, $post);
+}
+
+// Query arguments that leave those categories out. Empty when none of them exists yet.
+function blog_unindexed_exclusion(): array {
+	$ids = [];
+	foreach (BLOG_UNINDEXED_CATEGORIES as $slug) {
+		$category = get_category_by_slug($slug);
+		if ($category instanceof WP_Term) {
+			$ids[] = (int) $category->term_id;
+		}
+	}
+	return $ids ? ['category__not_in' => $ids] : [];
 }
 
 add_filter('wp_sitemaps_posts_query_args', function ($args, $post_type) {
@@ -395,7 +410,7 @@ add_filter('wp_sitemaps_posts_query_args', function ($args, $post_type) {
 	}
 	$args['orderby'] = 'modified';
 	$args['order'] = 'DESC';
-	return $args + blog_digest_exclusion();
+	return $args + blog_unindexed_exclusion();
 }, 10, 2);
 
 function blog_latest_modified_w3c(array $queryArgs): ?string {
@@ -419,7 +434,7 @@ function blog_latest_modified_w3c(array $queryArgs): ?string {
 add_filter('wp_sitemaps_index_entry', function ($entry, $object_type, $object_subtype) {
 	$args = $object_type === 'post' && $object_subtype === 'page'
 		? ['post_type' => 'page']
-		: ['post_type' => 'post'] + blog_digest_exclusion();
+		: ['post_type' => 'post'] + blog_unindexed_exclusion();
 	$lastmod = blog_latest_modified_w3c($args);
 	if ($lastmod !== null) {
 		$entry['lastmod'] = $lastmod;
@@ -435,7 +450,7 @@ add_filter('wp_sitemaps_taxonomies_entry', function ($entry, $term_id, $taxonomy
 			'field' => 'term_id',
 			'terms' => [(int) $term_id],
 		]],
-	] + blog_digest_exclusion());
+	] + blog_unindexed_exclusion());
 	if ($lastmod !== null) {
 		$entry['lastmod'] = $lastmod;
 	}
@@ -456,7 +471,7 @@ function blog_news_sitemap(): string {
 		'order' => 'DESC',
 		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
 		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
-	] + blog_digest_exclusion());
+	] + blog_unindexed_exclusion());
 	$site = $xml(blog_plain_text((string) get_bloginfo('name')));
 	$out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 		. "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:news=\"http://www.google.com/schemas/sitemap-news/0.9\">\n";
@@ -529,10 +544,10 @@ add_action('send_headers', function () {
 	header('Strict-Transport-Security: max-age=31536000');
 });
 
-// Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, the digest category) and the
-// digest post stay out of the index; their links are still followed.
+// Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, BLOG_UNINDEXED_CATEGORIES) and
+// the posts in those categories stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category('digest') || is_search() || is_404() || (is_singular('post') && has_category('digest'))) {
+	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(BLOG_UNINDEXED_CATEGORIES) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
@@ -548,7 +563,7 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
 		return;
 	}
-	if ($post->post_type === 'post' && has_category('digest', $post)) {
+	if ($post->post_type === 'post' && blog_is_unindexed_post($post)) {
 		return;
 	}
 	// Only the public host owns the key; a local or staging copy must not announce its URLs.

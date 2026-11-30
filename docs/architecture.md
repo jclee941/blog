@@ -73,6 +73,7 @@ A successful idempotent replay returns the original job result without creating 
 | `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                   |
 | `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                                                             |
 | `TOPIC_PRIORITY`        | `economy`; safe candidates in this category are tried first, `none` disables                                                   |
+| `TOPIC_EXCLUDE`         | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
 | `NEWS_MAX_BYTES`        | `3000000`; bounded news page body (only extracted text is stored)                                                              |
 | `NEWS_MAX_AGE_HOURS`    | `72`; maximum known news age during trend selection; undated pages remain eligible                                             |
 | `TELEGRAM_DIR`          | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
@@ -169,7 +170,8 @@ fetches; its model budget is one safety call and up to 18 article calls. The saf
 suggests a topic category and whether search demand lasts per keyword. Trends and the feed
 database are screened before any candidate is tried: lasting topics from both go first (Trends
 ahead of feeds), then the remaining Trends, then the remaining feed clusters, and Google News
-only after that. Within each group, safe candidates in `TOPIC_PRIORITY` (default `economy`,
+only after that. Candidates the classifier places in a `TOPIC_EXCLUDE` category (default
+`entertainment,sports`) are dropped. Within each group, safe candidates in `TOPIC_PRIORITY` (default `economy`,
 `none` disables it) are tried first and the rest keep their traffic or section order. A daily
 trends run has one shared 2700-second cancellation budget so the added work
 cannot overrun the 3000-second Job deadline.

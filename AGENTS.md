@@ -129,6 +129,9 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
   Trends, then the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); none -> `skipped`.
   Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within non-lasting candidates.
+  `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
+  2026-11-30); their published posts, the digest and their archives are noindex and out of the
+  sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.
@@ -140,7 +143,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   alert lists the ids served now (`GET /v1/models`). All ids gone -> every run fails. The chain
   ends with the three `gemini-ais-4-*` ids: the AI Studio route with its own quota (2026-11-30).
   Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
-  repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
+  repairs both). The reader-facing AI disclosure never names the model.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/blog-daily` with an operator key.
   Start one-off Jobs after the hourly `daily` has finished, or they wait on the writer lease.
