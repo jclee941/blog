@@ -1596,6 +1596,15 @@ body .grid-container {
   font-size: var(--bm-fs-xs);
   color: var(--bm-ink-3);
 }
+.entry-content .bm-apt__status {
+  margin: 0 0 var(--bm-s3);
+  font-size: var(--bm-fs-sm);
+  line-height: 1.5;
+}
+.bm-apt__status--active {
+  color: var(--bm-accent-ink);
+  font-weight: 700;
+}
 .bm-apt dl {
   display: grid;
   gap: var(--bm-s1);

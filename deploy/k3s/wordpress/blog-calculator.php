@@ -30,11 +30,11 @@ function blog_calculator_options(array $options): string {
 function blog_calculator(string $kind): string {
 	if ($kind === 'loan') {
 		$form = '<form class="bm-calc" data-calc="loan" novalidate><div class="bm-calc__fields">'
-			. '<label>대출 금액(만원)<input name="amount" type="number" inputmode="numeric" min="1" step="1" value="30000"></label>'
-			. '<label>연 이자율(%)<input name="rate" type="number" inputmode="decimal" min="0" max="30" step="0.01" value="4.5"></label>'
-			. '<label>대출 기간(년)<input name="years" type="number" inputmode="numeric" min="1" max="50" step="1" value="30"></label>'
+			. '<label>대출 금액(만원)<input name="amount" type="number" inputmode="numeric" min="1" step="1" value="30000" required aria-describedby="bm-loan-amount-error"><span id="bm-loan-amount-error" data-error="amount" hidden></span></label>'
+			. '<label>연 이자율(%)<input name="rate" type="number" inputmode="decimal" min="0" max="30" step="0.01" value="4.5" required aria-describedby="bm-loan-rate-error"><span id="bm-loan-rate-error" data-error="rate" hidden></span></label>'
+			. '<label>대출 기간(년)<input name="years" type="number" inputmode="numeric" min="1" max="50" step="1" value="30" required aria-describedby="bm-loan-years-error"><span id="bm-loan-years-error" data-error="years" hidden></span></label>'
 			. '<label>상환 방식<select name="method">' . blog_calculator_options([['annuity', '원리금균등'], ['principal', '원금균등'], ['bullet', '만기일시']]) . '</select></label>'
-			. '</div><div class="bm-calc__result" aria-live="polite"><dl>'
+			. '</div><div class="bm-calc__result" aria-live="polite"><p data-out="conditions"></p><dl>'
 			. '<div><dt>월 상환액</dt><dd data-out="monthly">-</dd></div>'
 			. '<div><dt>총 이자</dt><dd data-out="interest">-</dd></div>'
 			. '<div><dt>총 상환액</dt><dd data-out="total">-</dd></div>'
@@ -73,17 +73,34 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 	const won = (value) => `${Math.round(value).toLocaleString("ko-KR")}원`;
 	const calculators = {
 		loan(form, out) {
+			const guidance = {
+				amount: "대출 금액을 1만원 이상의 정수로 입력해 주세요.",
+				rate: "연 이자율을 0~30% 범위에서 소수 둘째 자리까지 입력해 주세요. 무이자는 0을 입력하세요.",
+				years: "대출 기간을 1~50년 범위의 정수로 입력해 주세요.",
+			};
+			let valid = true;
+			for (const [name, message] of Object.entries(guidance)) {
+				const input = form.elements[name];
+				const invalid = input.value.trim() === "" || !input.validity.valid;
+				const error = form.querySelector(`[data-error="${name}"]`);
+				input.setAttribute("aria-invalid", String(invalid));
+				error.textContent = invalid ? message : "";
+				error.hidden = !invalid;
+				if (invalid) valid = false;
+			}
 			const field = (name) => Number(form.elements[name].value);
 			const amount = field("amount") * 10000;
 			const rate = field("rate") / 1200;
 			const months = Math.round(field("years") * 12);
 			const rows = [];
-			if (!(amount > 0) || !(rate >= 0) || !(months >= 1) || months > 600) {
+			if (!valid || !Number.isFinite(amount) || !(amount > 0) || !(rate >= 0) || !(months >= 1) || months > 600) {
+				out("conditions").textContent = "입력값을 확인해 주세요. 올바른 값을 입력하면 계산 결과가 표시됩니다.";
 				for (const name of ["monthly", "interest", "total"]) out(name).textContent = "-";
 				out("schedule").replaceChildren();
 				return;
 			}
 			const method = form.elements.method.value;
+			out("conditions").textContent = `적용 조건: 연 ${field("rate")}% · ${field("years")}년 · ${form.elements.method.selectedOptions[0].textContent}`;
 			const level = rate === 0 ? amount / months : (amount * rate) / (1 - (1 + rate) ** -months);
 			let balance = amount;
 			let interestPaid = 0;
@@ -154,6 +171,10 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 				if (!button) return;
 				for (const name of ["rate", "years", "method"]) {
 					if (button.dataset[name]) form.elements[name].value = button.dataset[name];
+				}
+				// Didimdol rates omit a method: keep an amortizing choice, but reset a prior jeonse bullet loan.
+				if (!button.dataset.method && form.elements.method.value === "bullet") {
+					form.elements.method.value = "annuity";
 				}
 				run();
 				form.scrollIntoView({ block: "start" });
