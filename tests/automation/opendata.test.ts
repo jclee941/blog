@@ -7,8 +7,9 @@ import { fixture } from "./fixture";
 const DIDIMDOL = "/B551408/didimdol-loan-rate/didimdol-info";
 const JEONSE = "/B551408/rent-loan-rate-info/rate-list";
 const BLOCKS = ["housing-schedule", "housing-scores", "loan-didimdol", "loan-jeonse"];
-const REFUSAL =
-  "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>HTTP_ERROR</errMsg><returnReasonCode>04</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>";
+/** The gateway's 200 answer for a refused request: 04 the provider did not answer, 30 unknown key. */
+const refusal = (reason: string) =>
+  `<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>${reason}</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
 
 const announcement = (
   id: string,
@@ -118,13 +119,27 @@ test("the four blocks reach WordPress with what the calculators read and outside
 
 test("a source that refuses keeps its block out while the others are stored", async () => {
   const f = await stocked();
-  f.opendata.documents[JEONSE] = REFUSAL;
+  f.opendata.documents[JEONSE] = refusal("30");
   const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
   expect(result).toEqual({
     published: BLOCKS.slice(0, 3),
-    failed: [{ block: "loan-jeonse", code: "data-go-kr-refused-04" }],
+    failed: [{ block: "loan-jeonse", code: "data-go-kr-refused-30" }],
   });
   expect(Object.keys(f.wp.data)).toEqual(BLOCKS.slice(0, 3));
+  // Only a provider outage is worth asking again.
+  expect(f.opendata.requests[JEONSE]).toBe(1);
+});
+
+test("a provider outage is asked again and gives up after three requests", async () => {
+  const f = await stocked();
+  f.opendata.documents[JEONSE] = [refusal("04"), refusal("04"), jeonse({ 광주은행: "4.44" })];
+  f.opendata.documents[DIDIMDOL] = refusal("04");
+  const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
+  expect(result).toEqual({
+    published: ["housing-schedule", "housing-scores", "loan-jeonse"],
+    failed: [{ block: "loan-didimdol", code: "data-go-kr-refused-04" }],
+  });
+  expect(f.opendata.requests).toEqual({ [DIDIMDOL]: 3, [JEONSE]: 3 });
 });
 
 test("no block at all is a retryable failure", async () => {

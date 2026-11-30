@@ -1,4 +1,5 @@
 type Row = Readonly<Record<string, unknown>>;
+type Answer = string | number;
 
 const COMPARISONS: Readonly<Record<string, (cell: string, value: string) => boolean>> = {
   EQ: (cell, value) => cell === value,
@@ -18,8 +19,11 @@ export function openDataFixture(key: string) {
   const state = {
     // Rows per odcloud operation, named by the last path segment.
     tables: {} as Record<string, readonly Row[]>,
-    // apis.data.go.kr path -> XML document, or an HTTP status.
-    documents: {} as Record<string, string | number>,
+    // apis.data.go.kr path -> XML document or HTTP status. An array answers one request per entry
+    // and keeps answering with its last.
+    documents: {} as Record<string, Answer | Answer[]>,
+    // Requests received per gateway document path.
+    requests: {} as Record<string, number>,
   };
   return {
     state,
@@ -52,8 +56,12 @@ export function openDataFixture(key: string) {
           totalCount: rows.length,
         });
       }
-      const document = state.documents[url.pathname];
-      if (document === undefined) return null;
+      const answers = state.documents[url.pathname];
+      if (answers === undefined) return null;
+      state.requests[url.pathname] = (state.requests[url.pathname] ?? 0) + 1;
+      const document = Array.isArray(answers)
+        ? ((answers.length > 1 ? answers.shift() : answers[0]) ?? 503)
+        : answers;
       if (typeof document === "number") return new Response("unavailable", { status: document });
       if (url.searchParams.get("serviceKey") !== key) {
         return new Response("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", { status: 403 });
