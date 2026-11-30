@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, setSystemTime, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import type { Settings } from "../../automation/config";
 import { collectFeeds, feedClusters, FeedListSchema } from "../../automation/feeds";
@@ -26,17 +26,30 @@ const atom = (items: Item[]) =>
     )
     .join("")}</feed>`;
 
-async function feeds(outlets: { id: string; outlet: string; official?: boolean }[]) {
+/** 정책브리핑 policy news as data.go.kr answers: Korean local time, a tracked link, HTML in CDATA. */
+const policyNews = (items: { id: number; title: string; at: Date }[], resultCode = "0") =>
+  `<?xml version="1.0" encoding="UTF-8"?><response><header><resultCode>${resultCode}</resultCode></header><body>${items
+    .map(({ id, title, at }) => {
+      const korean = new Date(at.getTime() + 9 * HOUR).toISOString();
+      const stamp = `${korean.slice(5, 7)}/${korean.slice(8, 10)}/${korean.slice(0, 4)} ${korean.slice(11, 19)}`;
+      return `<NewsItem><NewsItemId>${id}</NewsItemId><ApproveDate>${stamp}</ApproveDate><Title><![CDATA[${title}]]></Title><SubTitle1><![CDATA[첫 줄<br>둘째 줄]]></SubTitle1><DataContents><![CDATA[<p>본문</p>]]></DataContents><OriginalUrl>https://www.korea.kr/news/policyNewsView.do?newsId=${id}&amp;call_from=openData</OriginalUrl></NewsItem>`;
+    })
+    .join("")}</body></response>`;
+
+async function feeds(
+  outlets: { id: string; outlet: string; official?: boolean; service?: "policy-news" }[],
+) {
   const f = await fixture();
   const path = join(f.root, "feeds.json");
   await Bun.write(
     path,
     JSON.stringify({
-      feeds: outlets.map(({ id, outlet, official }) => ({
+      feeds: outlets.map(({ id, outlet, official, service }) => ({
         url: `${f.server.url}news/${id}`,
         outlet,
         category: "society",
         ...(official ? { official } : {}),
+        ...(service ? { service } : {}),
       })),
     }),
   );
@@ -208,6 +221,50 @@ test("an official feed without an item of the last day is not reported as stale"
   ]);
   const result = await collectFeeds(f.env, AbortSignal.timeout(10000));
   expect(result).toMatchObject({ ok: 2, failed: [], stale: [] });
+});
+
+test("a policy-news service is asked with the key and two Korean days; its items lose the tracking parameter", async () => {
+  const f = await feeds([
+    { id: "a.xml", outlet: "가신문" },
+    { id: "policy", outlet: "정책브리핑", official: true, service: "policy-news" },
+  ]);
+  // 01:30 on December 1 in Korea is still November 30 in UTC.
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date("2026-11-30T16:30:00Z"));
+  f.state.news["a.xml"] = rss([{ title: "첫 기사", url: "https://a.example/1", at: ago(1) }]);
+  f.state.news["policy"] = policyNews([{ id: 7, title: "고속도로 개통", at: ago(2) }]);
+  const result = await collectFeeds(f.env, AbortSignal.timeout(10000));
+  expect(result).toMatchObject({ ok: 2, inserted: 2, failed: [], stale: [] });
+  expect(f.rows().find((row) => row.outlet === "정책브리핑")).toEqual({
+    url: "https://www.korea.kr/news/policyNewsView.do?newsId=7",
+    outlet: "정책브리핑",
+    title: "고속도로 개통",
+    summary: "첫 줄 둘째 줄",
+  });
+  const query = new URLSearchParams(f.state.newsQueries["policy"]);
+  expect([query.get("serviceKey"), query.get("startDate"), query.get("endDate")]).toEqual([
+    f.env.DATA_GO_KR_SERVICE_KEY ?? "",
+    "20261130",
+    "20261201",
+  ]);
+  expect(f.state.newsQueries["a.xml"]).toBe("");
+});
+
+test("a policy-news service without the key or with an error answer fails alone", async () => {
+  const f = await feeds([
+    { id: "a.xml", outlet: "가신문" },
+    { id: "policy", outlet: "정책브리핑", official: true, service: "policy-news" },
+  ]);
+  f.state.news["a.xml"] = rss([{ title: "첫 기사", url: "https://a.example/1", at: ago(1) }]);
+  // 98: more than three days were asked; the body is empty.
+  f.state.news["policy"] = policyNews([], "98");
+  expect(await collectFeeds(f.env, AbortSignal.timeout(10000))).toMatchObject({
+    ok: 1,
+    failed: [{ outlet: "정책브리핑", code: "invalid-external-data" }],
+  });
+  expect(
+    await collectFeeds({ ...f.env, DATA_GO_KR_SERVICE_KEY: undefined }, AbortSignal.timeout(10000)),
+  ).toMatchObject({ ok: 1, failed: [{ outlet: "정책브리핑", code: "service-key-missing" }] });
 });
 
 test("the feeds command runs while another worker holds the writer lease", async () => {

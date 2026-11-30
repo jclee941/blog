@@ -1556,3 +1556,94 @@ body .grid-container {
     grid-column: 1;
   }
 }
+
+/* Public data blocks (blog-opendata.php): schedule cards, rate buttons, compared scores. */
+.entry-content .bm-data {
+  margin: 0 0 var(--bm-s6);
+}
+.entry-content .bm-data__source,
+.entry-content .bm-data__checked {
+  margin: var(--bm-s2) 0 0;
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink-3);
+}
+.bm-apt-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--bm-s4);
+}
+.entry-content .bm-apt {
+  padding: var(--bm-s4);
+  border: 1px solid var(--bm-line);
+  border-radius: var(--bm-r);
+  background: var(--bm-surface-2);
+}
+.entry-content .bm-apt h3 {
+  margin: 0 0 var(--bm-s1);
+  font-size: var(--bm-fs-md);
+  line-height: 1.4;
+}
+.entry-content .bm-apt__meta {
+  margin: 0 0 var(--bm-s3);
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink-3);
+}
+.bm-apt dl {
+  display: grid;
+  gap: var(--bm-s1);
+  margin: 0;
+  font-size: var(--bm-fs-sm);
+  line-height: 1.6;
+}
+.bm-apt dl > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  column-gap: var(--bm-s2);
+}
+.bm-apt dt {
+  font-weight: 700;
+  color: var(--bm-ink-2);
+}
+.bm-apt dd {
+  margin: 0;
+}
+.entry-content .bm-rates button {
+  min-height: 40px;
+  padding: var(--bm-s1) var(--bm-s3);
+  border: 1px solid var(--bm-line);
+  border-radius: var(--bm-r-sm);
+  background: var(--bm-surface);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--bm-accent-ink);
+  cursor: pointer;
+}
+.entry-content .bm-rates button:hover,
+.entry-content .bm-rates button:focus-visible {
+  border-color: var(--bm-accent);
+  background: var(--bm-surface-2);
+  color: var(--bm-accent-ink);
+}
+/* Cells stay on one line and the table scrolls sideways; names and plan lists may wrap. */
+.entry-content .bm-data table {
+  white-space: nowrap;
+}
+.entry-content .bm-data table:not(.bm-rates) td:first-child,
+.entry-content .bm-cutoffs td:nth-child(2) {
+  min-width: 11em;
+  white-space: normal;
+}
+.entry-content .bm-data td small {
+  display: block;
+  margin-top: var(--bm-s1);
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink-3);
+}
+.entry-content .bm-cutoffs tr.is-reached td {
+  background: color-mix(in srgb, var(--bm-accent) 12%, transparent);
+}
+.entry-content .bm-calc__match {
+  margin: 0 0 var(--bm-s3);
+  font-weight: 700;
+  color: var(--bm-accent-ink);
+}

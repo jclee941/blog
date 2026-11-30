@@ -49,10 +49,11 @@ export type PublishContext = {
   readonly signal: AbortSignal;
 };
 
-export function connect(env: Settings, signal: AbortSignal): WordPressCall {
+/** `namespace` is the REST namespace under /wp-json: core's, or `blog/v1` for the site's own routes. */
+export function connect(env: Settings, signal: AbortSignal, namespace = "wp/v2"): WordPressCall {
   if (!env.WP_USER || !env.WP_APP_PASSWORD) throw new WorkerError("wordpress-not-configured");
   const authorization = `Basic ${Buffer.from(`${env.WP_USER}:${env.WP_APP_PASSWORD}`).toString("base64")}`;
-  const base = `${env.WP_BASE_URL.replace(/\/$/, "")}/wp-json/wp/v2`;
+  const base = `${env.WP_BASE_URL.replace(/\/$/, "")}/wp-json/${namespace}`;
   const policy = { timeout: env.HTTP_TIMEOUT_MS, maxBytes: MAX_RESPONSE_BYTES, signal };
   return async (path, body) => {
     try {

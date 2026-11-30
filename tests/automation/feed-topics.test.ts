@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import type { Settings } from "../../automation/config";
 import { collectFeeds } from "../../automation/feeds";
-import { officialFirst, practicalFirst } from "../../automation/trends";
+import { pressReleasesFirst, screeningOrder } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
 
@@ -142,38 +142,43 @@ test("a feed cluster that retells a recently approved article is skipped before 
   });
 });
 
-test("feed clusters that carry an official press release go first, the rest in their given order", () => {
+test("a cluster's press releases lead its links, the outlets keep their order", () => {
+  const news = ["가신문", "나일보", "보건복지부", "다방송", "라매일", "정책브리핑"].map(
+    (outlet) => ({ outlet }),
+  );
+  expect(
+    pressReleasesFirst(news, new Set(["보건복지부", "정책브리핑"])).map(({ outlet }) => outlet),
+  ).toEqual(["보건복지부", "정책브리핑", "가신문", "나일보", "다방송", "라매일"]);
+});
+
+test("press-release clusters and practical headlines take turns in the screening order", () => {
   const cluster = (keyword: string, ...outlets: string[]) => ({
     keyword,
     news: outlets.map((outlet) => ({ outlet })),
   });
   const clusters = [
-    cluster("a", "가신문", "나일보"),
-    cluster("b", "나일보", "보건복지부"),
-    cluster("c", "가신문", "다방송"),
-    cluster("d", "보건복지부", "가신문"),
+    cluster("총선 개표 결과 발표", "가신문", "나일보"),
+    cluster("내년 공시가 오르면 보유세 얼마", "가신문", "나일보"),
+    cluster("초등돌봄 신청 한 곳에서", "보건복지부", "가신문"),
+    cluster("외국인 전용 교통카드 출시", "가신문", "다방송"),
+    cluster("청년 월세 지원금 신청 시작", "나일보", "보건복지부"),
+    cluster("감독 교체 발표", "가신문", "다방송"),
+    cluster("카드포인트 상품권 전환", "정책브리핑", "나일보"),
+    cluster("새 주담대 금리 공시", "가신문", "나일보"),
   ];
-  expect(officialFirst(clusters, new Set(["보건복지부"])).map((c) => c.keyword)).toEqual([
-    "b",
-    "d",
-    "a",
-    "c",
-  ]);
-});
-
-test("feed clusters with a practical headline are screened first, each half in its given order", () => {
-  const keywords = [
-    "총선 개표 결과 발표",
-    "해상 충돌 사고 수색",
+  expect(
+    screeningOrder(clusters, new Set(["보건복지부", "정책브리핑"])).map((c) => c.keyword),
+  ).toEqual([
+    // A press release and a practical headline at once.
+    "청년 월세 지원금 신청 시작",
+    // Then a press release and a practical headline in turn.
+    "초등돌봄 신청 한 곳에서",
     "내년 공시가 오르면 보유세 얼마",
-    "감독 교체 발표",
+    "카드포인트 상품권 전환",
     "외국인 전용 교통카드 출시",
-  ];
-  expect(practicalFirst(keywords.map((keyword) => ({ keyword }))).map((c) => c.keyword)).toEqual([
-    "내년 공시가 오르면 보유세 얼마",
-    "외국인 전용 교통카드 출시",
+    "새 주담대 금리 공시",
+    // The rest in the given order.
     "총선 개표 결과 발표",
-    "해상 충돌 사고 수색",
     "감독 교체 발표",
   ]);
 });

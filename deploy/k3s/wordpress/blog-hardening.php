@@ -171,7 +171,8 @@ function blog_meta_description(): string {
 		}
 		$raw = has_excerpt($post)
 			? $post->post_excerpt
-			: wp_trim_words(wp_strip_all_tags((string) $post->post_content), 36, '…');
+			// A page's [blog_data] marker (blog-opendata.php) is not text to describe the page with.
+			: wp_trim_words(wp_strip_all_tags(strip_shortcodes((string) $post->post_content)), 36, '…');
 	}
 	return trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($raw)));
 }

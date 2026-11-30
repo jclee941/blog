@@ -19,7 +19,6 @@ const MIN_SHARED_TITLE_RATIO = 0.3;
 const MAX_TOKEN_SHARE = 0.01;
 const MIN_COMMON_TOKEN_COUNT = 5;
 const MIN_OUTLETS = 2;
-const MAX_NEWS_PER_CLUSTER = 5;
 // A news outlet without one new item for a day has a stuck feed (seen 2026-11-29: one outlet's RSS
 // stopped at 10:18 and was still reported as fetched the next morning).
 const STALE_AFTER_HOURS = 24;
@@ -41,6 +40,9 @@ export const FeedListSchema = z
             category: TopicCategorySchema,
             // A ministry's own press releases: the primary source of the stories outlets retell.
             official: z.boolean().optional(),
+            // A data.go.kr service instead of a feed document: the request carries the service key
+            // and the service's own parameters (feedAddress).
+            service: z.literal("policy-news").optional(),
           })
           .readonly(),
       )
@@ -94,9 +96,38 @@ const AtomEntrySchema = z
     date: entry.published ?? entry.updated ?? "",
     summary: entry.summary ?? "",
   }));
+// 정책브리핑 policy news (data.go.kr 15095335): the date is "MM/DD/YYYY HH:mm:ss" in Korea time and
+// the link carries a tracking parameter.
+const PolicyNewsItemSchema = z
+  .object({
+    Title: TextSchema,
+    OriginalUrl: TextSchema,
+    ApproveDate: TextSchema,
+    SubTitle1: TextSchema.optional(),
+  })
+  .transform((item) => {
+    const url = URL.parse(item.OriginalUrl.trim());
+    url?.searchParams.delete("call_from");
+    return {
+      title: item.Title,
+      url: url?.href ?? "",
+      date: item.ApproveDate.replace(/^(\d{2})\/(\d{2})\/(\d{4})/, "$3-$1-$2"),
+      summary: item.SubTitle1 ?? "",
+    };
+  });
 const DocumentSchema = z.union([
   z.object({ rss: z.object({ channel: z.object({ item: many(z.unknown()) }) }) }),
   z.object({ feed: z.object({ entry: many(z.unknown()) }) }),
+  z.object({
+    response: z.object({
+      // 0 is the only success; an error (98: more than three days asked) comes with an empty body.
+      header: z.object({ resultCode: z.literal("0") }),
+      body: z.preprocess(
+        (value) => (value === "" ? {} : value),
+        z.object({ NewsItem: many(z.unknown()) }),
+      ),
+    }),
+  }),
 ]);
 const StoredItemSchema = z.object({
   url: HttpUrlSchema,
@@ -128,6 +159,25 @@ export const storyTokens = (text: string) =>
     .split(/[\s\p{P}\p{S}]+/u)
     .filter((token) => /^(?!\p{Nd}).{2,}$/su.test(token));
 
+/** The address to ask: the feed itself, or its data.go.kr service with the key and a day range. */
+function feedAddress(
+  feed: z.infer<typeof FeedListSchema>["feeds"][number],
+  env: Settings,
+  now: number,
+): string {
+  if (feed.service === undefined) return feed.url;
+  if (!env.DATA_GO_KR_SERVICE_KEY) throw new WorkerError("service-key-missing");
+  // Korean calendar days as YYYYMMDD. The service answers at most three days at once; yesterday
+  // covers the hours around midnight.
+  const day = (instant: number) =>
+    new Date(instant + 9 * HOUR_MS).toISOString().slice(0, 10).replaceAll("-", "");
+  const url = new URL(feed.url);
+  url.searchParams.set("serviceKey", env.DATA_GO_KR_SERVICE_KEY);
+  url.searchParams.set("startDate", day(now - 24 * HOUR_MS));
+  url.searchParams.set("endDate", day(now));
+  return url.href;
+}
+
 export async function collectFeeds(env: Settings, signal: AbortSignal) {
   const list = FeedListSchema.parse(await Bun.file(env.FEED_CONFIG_PATH).json());
   using db = openFeeds(env);
@@ -140,7 +190,7 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
   let inserted = 0;
   for (const feed of list.feeds) {
     try {
-      const body = await request(feed.url, {
+      const body = await request(feedAddress(feed, env, Date.now()), {
         timeout: env.HTTP_TIMEOUT_MS,
         maxBytes: env.NEWS_MAX_BYTES,
         signal,
@@ -244,7 +294,7 @@ export function feedClusters(env: Settings, now = Date.now()): FeedCluster[] {
         kind: "feeds",
         keyword: newest.title,
         traffic: null,
-        news: [...links.values()].slice(0, MAX_NEWS_PER_CLUSTER),
+        news: [...links.values()],
       },
       outlets: links.size,
       newest: newest.publishedAt,
@@ -273,13 +323,18 @@ function openFeeds(env: Settings): Database {
   return db;
 }
 
-/** Items of an RSS 2.0 or Atom body; undated, stale, future and malformed items are left out. */
+/**
+ * Items of an RSS 2.0, Atom or policy-news body; undated, stale, future and malformed items are
+ * left out.
+ */
 async function feedItems(body: string, env: Settings, now: number) {
   const document = DocumentSchema.parse(Bun.XML.parse(body));
   const [raw, schema] =
     "rss" in document
       ? [document.rss.channel.item, RssItemSchema]
-      : [document.feed.entry, AtomEntrySchema];
+      : "feed" in document
+        ? [document.feed.entry, AtomEntrySchema]
+        : [document.response.body.NewsItem, PolicyNewsItemSchema];
   const oldest = now - env.FEED_RETENTION_HOURS * HOUR_MS;
   const items: { url: string; title: string; summary: string; publishedAt: number }[] = [];
   for (const value of raw) {

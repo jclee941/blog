@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 
 export type FixturePost = {
@@ -36,8 +37,22 @@ const PostInputSchema = z.object({
   featured_media: z.number().int().positive().optional(),
 });
 const TermInputSchema = z.object({ name: z.string().min(1), slug: z.string().optional() });
+const DataInputSchema = z.object({ html: z.string() });
+// The block names WordPress accepts, read from the plugin so this fake cannot drift from it.
+const DATA_BLOCKS: readonly string[] =
+  /const BLOG_DATA_BLOCKS = \[(?<names>[^\]]*)\]/
+    .exec(
+      readFileSync(
+        new URL("../../deploy/k3s/wordpress/blog-opendata.php", import.meta.url),
+        "utf8",
+      ),
+    )
+    ?.groups?.["names"]?.match(/[a-z-]+/g) ?? [];
 
-/** In-memory WordPress REST subset (wp/v2 posts, categories, tags, users/me) behind Basic auth. */
+/**
+ * In-memory WordPress REST subset behind Basic auth: wp/v2 posts, categories, tags, users/me and the
+ * site's own blog/v1 data blocks.
+ */
 export function wordpressFixture(credentials: {
   readonly user: string;
   readonly password: string;
@@ -52,6 +67,8 @@ export function wordpressFixture(credentials: {
     loseNextMediaResponse: false,
     media: [] as Media[],
     posts: [] as FixturePost[],
+    // HTML of every stored data block, by name.
+    data: {} as Record<string, string>,
     categories: [{ id: 7, name: "자동화", slug: "jadonghwa" }] as Term[],
     tags: [{ id: 3, name: "Kubernetes", slug: "kubernetes" }] as Term[],
     nextId: 100,
@@ -64,6 +81,12 @@ export function wordpressFixture(credentials: {
     const path = url.pathname.replace(/^\/wp-json\/wp\/v2/, "");
     if (!state.authorized || req.headers.get("authorization") !== expected) {
       return json({ code: "rest_not_logged_in" }, 401);
+    }
+    const block = /^\/wp-json\/blog\/v1\/data\/([a-z-]+)$/.exec(url.pathname)?.[1];
+    if (block !== undefined && req.method === "POST") {
+      if (!DATA_BLOCKS.includes(block)) return json({ code: "rest_invalid_param" }, 400);
+      state.data[block] = DataInputSchema.parse(await req.json()).html;
+      return json({ name: block });
     }
     if (path === "/users/me") return json({ id: WRITER_ID });
     if (path === "/media" && req.method === "GET") {

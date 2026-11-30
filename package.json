@@ -14,7 +14,8 @@
     "worker": "bun run automation/cli.ts",
     "job:daily": "bun run automation/cli.ts daily",
     "job:digest": "bun run automation/cli.ts digest",
-    "job:feeds": "bun run automation/cli.ts feeds"
+    "job:feeds": "bun run automation/cli.ts feeds",
+    "job:opendata": "bun run automation/cli.ts opendata"
   },
   "dependencies": {
     "ky": "2.2.0",

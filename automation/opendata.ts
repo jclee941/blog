@@ -1,0 +1,742 @@
+import { z } from "zod";
+import { HttpUrlSchema } from "../src/core";
+import type { Settings } from "./config";
+import { kstDay } from "./digest";
+import { request, WorkerError } from "./http";
+import { many } from "./rss";
+import { connect } from "./wordpress";
+
+const DAY_MS = 86_400_000;
+// An announcement this recent still has its reception, its result or its contract ahead.
+const ANNOUNCED_WITHIN_DAYS = 60;
+// How long a closed reception keeps its competition rate on the schedule.
+const CLOSED_WITHIN_DAYS = 14;
+// Winning scores stay comparable for about a month; the newest complexes with scores are shown.
+const SCORED_WITHIN_DAYS = 30;
+const MAX_SCORED = 15;
+// Regional statistics are monthly and published late: the newest month within this window is shown.
+const REGIONAL_WITHIN_DAYS = 120;
+const PAGE_SIZE = 500;
+const MAX_PAGES = 10;
+const MAX_BYTES = 3_000_000;
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"] as const;
+const LOAN_TERMS = [10, 15, 20, 30] as const;
+const LOAN_INCOMES = [2000, 4000, 6000] as const;
+// 청약홈 (한국부동산원) is served by api.odcloud.kr, 한국주택금융공사 by apis.data.go.kr.
+const APPLYHOME = {
+  announcements: "/ApplyhomeInfoDetailSvc/v1/getAPTLttotPblancDetail",
+  models: "/ApplyhomeInfoDetailSvc/v1/getAPTLttotPblancMdl",
+  competition: "/ApplyhomeInfoCmpetRtSvc/v1/getAPTLttotPblancCmpet",
+  scores: "/ApplyhomeInfoCmpetRtSvc/v1/getAptLttotPblancScore",
+  regionalScores: "/ApplyhomeStatSvc/v1/getAPTApsPrzwnerStat",
+} as const;
+const HOUSING_FINANCE = {
+  didimdol: "/B551408/didimdol-loan-rate/didimdol-info",
+  jeonse: "/B551408/rent-loan-rate-info/rate-list",
+} as const;
+
+/** A calendar day as YYYY-MM-DD; such days compare and sort as text. */
+type Day = string;
+type Span = { readonly from: Day; readonly to: Day };
+type Context = { readonly env: Settings; readonly signal: AbortSignal; readonly key: string };
+
+const dayOrNull = z
+  .string()
+  .nullish()
+  .transform((value) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null));
+/** "20261130" as "2026-11-30". */
+const compactDay = z
+  .string()
+  .regex(/^\d{8}$/)
+  .transform((value) => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}`);
+// The gateways write a number as a number, as digits in a string and as "-" for no value.
+const numberOrNull = z
+  .union([z.number(), z.string()])
+  .nullish()
+  .transform((value) => {
+    const text = String(value ?? "")
+      .replaceAll(",", "")
+      .trim();
+    const parsed = text === "" ? Number.NaN : Number(text);
+    return Number.isFinite(parsed) ? parsed : null;
+  });
+const span = (from: Day | null, to: Day | null): Span | null => (from && to ? { from, to } : null);
+
+/** One apartment sale announcement; null when it names no reception days. */
+const AnnouncementSchema = z
+  .object({
+    HOUSE_MANAGE_NO: z.string().min(1),
+    HOUSE_NM: z.string().trim().min(1),
+    HOUSE_DTL_SECD_NM: z.string().nullish(),
+    SUBSCRPT_AREA_CODE_NM: z.string().trim().min(1),
+    HSSPLY_ADRES: z.string().nullish(),
+    TOT_SUPLY_HSHLDCO: numberOrNull,
+    RCEPT_BGNDE: dayOrNull,
+    RCEPT_ENDDE: dayOrNull,
+    SPSPLY_RCEPT_BGNDE: dayOrNull,
+    SPSPLY_RCEPT_ENDDE: dayOrNull,
+    GNRL_RNK1_CRSPAREA_RCPTDE: dayOrNull,
+    GNRL_RNK1_ETC_AREA_RCPTDE: dayOrNull,
+    GNRL_RNK2_CRSPAREA_RCPTDE: dayOrNull,
+    PRZWNER_PRESNATN_DE: dayOrNull,
+    CNTRCT_CNCLS_BGNDE: dayOrNull,
+    CNTRCT_CNCLS_ENDDE: dayOrNull,
+    MVN_PREARNGE_YM: z.string().nullish(),
+    PARCPRC_ULS_AT: z.string().nullish(),
+    PBLANC_URL: z.string().nullish(),
+  })
+  .transform((row) => {
+    const reception = span(row.RCEPT_BGNDE, row.RCEPT_ENDDE);
+    if (!reception) return null;
+    // "경기도 용인시 처인구 ..." names the city second; the first word repeats the area.
+    const city = row.HSSPLY_ADRES?.trim().split(/\s+/)[1];
+    const url = HttpUrlSchema.safeParse(row.PBLANC_URL);
+    return {
+      id: row.HOUSE_MANAGE_NO,
+      name: row.HOUSE_NM,
+      region: city ? `${row.SUBSCRPT_AREA_CODE_NM} ${city}` : row.SUBSCRPT_AREA_CODE_NM,
+      // 민영 or 국민.
+      kind: row.HOUSE_DTL_SECD_NM?.trim() ?? "",
+      households: row.TOT_SUPLY_HSHLDCO,
+      reception,
+      special: span(row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE),
+      first: row.GNRL_RNK1_CRSPAREA_RCPTDE,
+      firstElsewhere: row.GNRL_RNK1_ETC_AREA_RCPTDE,
+      second: row.GNRL_RNK2_CRSPAREA_RCPTDE,
+      winners: row.PRZWNER_PRESNATN_DE,
+      contract: span(row.CNTRCT_CNCLS_BGNDE, row.CNTRCT_CNCLS_ENDDE),
+      // YYYYMM.
+      moveIn: row.MVN_PREARNGE_YM ?? null,
+      priceCap: row.PARCPRC_ULS_AT === "Y",
+      url: url.success ? url.data : null,
+    };
+  });
+export type Complex = NonNullable<z.output<typeof AnnouncementSchema>>;
+
+// A floor plan: HOUSE_TY is the exclusive area and a plan letter ("084.9409A"), the amount its
+// highest sale price in units of 10,000 won.
+const ModelSchema = z
+  .object({ HOUSE_TY: z.string(), LTTOT_TOP_AMOUNT: numberOrNull })
+  .transform((row) => ({ type: row.HOUSE_TY.trim(), amount: row.LTTOT_TOP_AMOUNT }));
+const CompetitionSchema = z
+  .object({
+    HOUSE_TY: z.string(),
+    SUBSCRPT_RANK_CODE: numberOrNull,
+    SUPLY_HSHLDCO: numberOrNull,
+    REQ_CNT: numberOrNull,
+  })
+  .transform((row) => ({
+    type: row.HOUSE_TY.trim(),
+    rank: row.SUBSCRPT_RANK_CODE,
+    supply: row.SUPLY_HSHLDCO,
+    applications: row.REQ_CNT,
+  }));
+type CompetitionRow = z.output<typeof CompetitionSchema>;
+const ScoreSchema = z
+  .object({
+    HOUSE_TY: z.string(),
+    RESIDE_SENM: z.string().nullish(),
+    LWET_SCORE: numberOrNull,
+    TOP_SCORE: numberOrNull,
+  })
+  .transform((row) => ({
+    type: row.HOUSE_TY.trim(),
+    residence: row.RESIDE_SENM?.trim() ?? "",
+    lowest: row.LWET_SCORE,
+    highest: row.TOP_SCORE,
+  }));
+type ScoreRow = z.output<typeof ScoreSchema>;
+const RegionalScoreSchema = z
+  .object({
+    STAT_DE: z.string().regex(/^\d{6}$/),
+    SUBSCRPT_AREA_CODE_NM: z.string().trim().min(1),
+    RESIDE_SECD_NM: z.string(),
+    LWET_SCORE: z.number(),
+    MED_SCORE: z.number(),
+    AVRG_SCORE: z.number(),
+    TOP_SCORE: z.number(),
+  })
+  .transform((row) => ({
+    month: row.STAT_DE,
+    area: row.SUBSCRPT_AREA_CODE_NM,
+    residence: row.RESIDE_SECD_NM.trim(),
+    lowest: row.LWET_SCORE,
+    median: row.MED_SCORE,
+    average: row.AVRG_SCORE,
+    highest: row.TOP_SCORE,
+  }));
+type RegionalScore = z.output<typeof RegionalScoreSchema>;
+
+const PageSchema = z.object({
+  data: z.array(z.unknown()),
+  matchCount: z.number().int().nonnegative(),
+});
+// apis.data.go.kr answers 200 with this document when it refuses a request (an unregistered key is
+// reason 30, a provider outage 04).
+const RefusalSchema = z.object({
+  OpenAPI_ServiceResponse: z.object({
+    cmmMsgHeader: z.object({ returnReasonCode: z.string().regex(/^\w+$/) }),
+  }),
+});
+// The newest applied rates: interest_<years>y_<income> per term and yearly income ceiling.
+const DidimdolSchema = z.object({
+  response: z.object({
+    body: z.object({ item: many(z.object({ applyDy: compactDay }).catchall(z.string())) }),
+  }),
+});
+const LoanRateSchema = z.coerce.number().positive().max(30);
+// interest4_1 is the applied rate of a bank's guaranteed jeonse loans over the week; 0 means the
+// bank reported none.
+const JeonseSchema = z.object({
+  response: z.object({
+    body: z.object({
+      items: z.preprocess(
+        (value) => (value === "" ? {} : value),
+        z.object({
+          item: many(
+            z
+              .object({
+                organId: z.string().trim().min(1),
+                bssYmdStart: compactDay,
+                bssYmdEnd: compactDay,
+                interest4_1: numberOrNull,
+              })
+              .transform((row) => ({
+                bank: row.organId,
+                week: { from: row.bssYmdStart, to: row.bssYmdEnd },
+                rate: row.interest4_1,
+              })),
+          ),
+        }),
+      ),
+    }),
+  }),
+});
+
+const html = Bun.escapeHTML;
+const utc = (day: Day) => Date.parse(`${day}T00:00:00Z`);
+const addDays = (day: Day, days: number): Day =>
+  new Date(utc(day) + days * DAY_MS).toISOString().slice(0, 10);
+const count = (value: number) => value.toLocaleString("ko-KR");
+
+/** The Monday-to-Sunday week holding a day, or the week `weeks` weeks after it. */
+export function weekOf(day: Day, weeks = 0): Span {
+  const from = addDays(day, 7 * weeks - ((new Date(utc(day)).getUTCDay() + 6) % 7));
+  return { from, to: addDays(from, 6) };
+}
+
+/** "12월 7일(월)", with the year when it is not the year of `today`. */
+function dayLabel(day: Day, today: Day, weekday = true): string {
+  const year = day.slice(0, 4) === today.slice(0, 4) ? "" : `${day.slice(0, 4)}년 `;
+  const label = `${year}${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일`;
+  return weekday ? `${label}(${WEEKDAYS[new Date(utc(day)).getUTCDay()] ?? ""})` : label;
+}
+
+/** "12월 7일(월)~8일(화)": the month is said once when both days share it. */
+function spanLabel({ from, to }: Span, today: Day, weekday = true): string {
+  if (from === to) return dayLabel(from, today, weekday);
+  const end = dayLabel(to, from, weekday);
+  const sameMonth = from.slice(0, 7) === to.slice(0, 7);
+  return `${dayLabel(from, today, weekday)}~${sameMonth ? end.slice(end.indexOf("월 ") + 2) : end}`;
+}
+
+/** An amount in units of 10,000 won as "5억 9,800만". */
+function amountLabel(amount: number): string {
+  const hundredMillions = Math.floor(amount / 10000);
+  const rest = Math.round(amount % 10000);
+  return [hundredMillions ? `${count(hundredMillions)}억` : "", rest ? `${count(rest)}만` : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function range(values: readonly number[], label: (value: number) => string): string {
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  return low === high ? label(low) : `${label(low)}~${label(high)}`;
+}
+
+/** "084.9409A" as "84㎡A". */
+function planLabel(type: string): string {
+  const match = /^0*(?<area>\d+)(?:\.\d+)?\s*(?<plan>[A-Za-z]*)$/.exec(type);
+  return match?.groups ? `${match.groups["area"] ?? ""}㎡${match.groups["plan"] ?? ""}` : type;
+}
+
+function priceLabel(models: readonly z.output<typeof ModelSchema>[]): string | null {
+  const amounts = models.flatMap((model) =>
+    model.amount !== null && model.amount > 0 ? [model.amount] : [],
+  );
+  if (!amounts.length) return null;
+  const areas = models
+    .map((model) => Math.floor(Number.parseFloat(model.type)))
+    .filter(Number.isFinite);
+  return `${areas.length ? `${range(areas, String)}㎡, ` : ""}최고가 기준 ${range(amounts, amountLabel)} 원`;
+}
+
+/** What the schedule page lists for a day: receptions of its week and the next, results, closings. */
+export function schedule(complexes: readonly Complex[], today: Day) {
+  const thisWeek = weekOf(today);
+  const nextWeek = weekOf(today, 1);
+  const receiving = (week: Span) =>
+    complexes
+      .filter(({ reception }) => reception.from <= week.to && reception.to >= week.from)
+      .toSorted(
+        (a, b) => a.reception.from.localeCompare(b.reception.from) || a.name.localeCompare(b.name),
+      );
+  return {
+    thisWeek: { week: thisWeek, complexes: receiving(thisWeek) },
+    nextWeek: { week: nextWeek, complexes: receiving(nextWeek) },
+    winners: complexes
+      .filter(
+        ({ winners }) => winners !== null && winners >= thisWeek.from && winners <= thisWeek.to,
+      )
+      .toSorted(
+        (a, b) => (a.winners ?? "").localeCompare(b.winners ?? "") || a.name.localeCompare(b.name),
+      ),
+    closed: complexes
+      .filter(
+        ({ reception }) =>
+          reception.to < today && reception.to >= addDays(today, -CLOSED_WITHIN_DAYS),
+      )
+      .toSorted(
+        (a, b) => b.reception.to.localeCompare(a.reception.to) || a.name.localeCompare(b.name),
+      ),
+  };
+}
+type Schedule = ReturnType<typeof schedule>;
+
+type Competition = {
+  readonly supply: number;
+  readonly applications: number;
+  readonly rate: number;
+  readonly top: { readonly type: string; readonly rate: number };
+};
+
+/** First-priority applications per home of the general supply, overall and for the busiest plan. */
+export function competition(rows: readonly CompetitionRow[]): Competition | null {
+  const plans = new Map<string, { supply: number; applications: number }>();
+  for (const row of rows) {
+    if (row.rank !== 1 || row.supply === null || row.supply <= 0) continue;
+    const plan = plans.get(row.type) ?? { supply: row.supply, applications: 0 };
+    plan.applications += row.applications ?? 0;
+    plans.set(row.type, plan);
+  }
+  const rate = (plan: { supply: number; applications: number }) => plan.applications / plan.supply;
+  const [top] = [...plans].toSorted(([, a], [, b]) => rate(b) - rate(a));
+  if (!top) return null;
+  const total = { supply: 0, applications: 0 };
+  for (const plan of plans.values()) {
+    total.supply += plan.supply;
+    total.applications += plan.applications;
+  }
+  return { ...total, rate: rate(total), top: { type: top[0], rate: rate(top[1]) } };
+}
+
+type Cutoffs = {
+  readonly lowest: number;
+  readonly highest: number;
+  readonly plans: readonly { readonly plan: string; readonly lowest: number }[];
+};
+
+/**
+ * Winning scores of applicants who live in the supply area, per plan as the page names it (plans
+ * that differ only in their decimals share a name); a plan without a score is left out.
+ */
+export function cutoffs(rows: readonly ScoreRow[]): Cutoffs | null {
+  const plans = new Map<string, number>();
+  let highest = 0;
+  for (const row of rows) {
+    if (row.residence !== "해당지역" || row.lowest === null || row.lowest <= 0) continue;
+    const plan = planLabel(row.type);
+    plans.set(plan, Math.min(plans.get(plan) ?? row.lowest, row.lowest));
+    highest = Math.max(highest, row.highest ?? row.lowest);
+  }
+  if (!plans.size) return null;
+  return {
+    lowest: Math.min(...plans.values()),
+    highest,
+    plans: [...plans].map(([plan, lowest]) => ({ plan, lowest })),
+  };
+}
+
+/** Every row of an odcloud operation that matches the conditions; a row that does not parse is skipped. */
+async function fetchRows<T extends z.ZodType>(
+  operation: string,
+  conditions: Readonly<Record<string, string>>,
+  schema: T,
+  { env, signal, key }: Context,
+): Promise<z.output<T>[]> {
+  const rows: z.output<T>[] = [];
+  let seen = 0;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const query = new URLSearchParams({
+      page: String(page),
+      perPage: String(PAGE_SIZE),
+      ...conditions,
+    });
+    const body = await request(
+      `${env.ODCLOUD_BASE_URL.replace(/\/$/, "")}${operation}?${query.toString()}`,
+      { timeout: env.HTTP_TIMEOUT_MS, maxBytes: MAX_BYTES, signal },
+      { headers: { Authorization: `Infuser ${key}` } },
+    );
+    const answer = PageSchema.parse(JSON.parse(body));
+    for (const row of answer.data) {
+      const parsed = schema.safeParse(row);
+      if (parsed.success) rows.push(parsed.data);
+    }
+    seen += answer.data.length;
+    if (!answer.data.length || seen >= answer.matchCount) break;
+  }
+  return rows;
+}
+
+/** One apis.data.go.kr document; a refusal becomes its reason code. */
+async function fetchDocument(path: string, { env, signal, key }: Context): Promise<unknown> {
+  const url = new URL(`${env.DATA_GO_KR_BASE_URL.replace(/\/$/, "")}${path}`);
+  url.searchParams.set("serviceKey", key);
+  url.searchParams.set("pageNo", "1");
+  url.searchParams.set("numOfRows", "100");
+  // The jeonse service fails without an explicit format.
+  url.searchParams.set("dataType", "XML");
+  const body = await request(url.href, {
+    timeout: env.HTTP_TIMEOUT_MS,
+    maxBytes: MAX_BYTES,
+    signal,
+  });
+  const document: unknown = Bun.XML.parse(body);
+  const refusal = RefusalSchema.safeParse(document);
+  if (refusal.success) {
+    const { returnReasonCode } = refusal.data.OpenAPI_ServiceResponse.cmmMsgHeader;
+    throw new WorkerError(`data-go-kr-refused-${returnReasonCode}`);
+  }
+  return document;
+}
+
+const byComplex = (complex: Complex) => ({ "cond[HOUSE_MANAGE_NO::EQ]": complex.id });
+
+async function announcements(today: Day, context: Context): Promise<Complex[]> {
+  const rows = await fetchRows(
+    APPLYHOME.announcements,
+    { "cond[RCRIT_PBLANC_DE::GTE]": addDays(today, -ANNOUNCED_WITHIN_DAYS) },
+    AnnouncementSchema,
+    context,
+  );
+  const complexes = rows.filter((row) => row !== null);
+  // Two months never pass without one announcement: an empty answer is a fault, not news.
+  if (!complexes.length) throw new WorkerError("opendata-empty");
+  return complexes;
+}
+
+const complexLink = (complex: Complex) =>
+  complex.url
+    ? `<a href="${html(complex.url)}" rel="noopener">${html(complex.name)}</a>`
+    : html(complex.name);
+/** A table's name cell: the complex and, in small print, where it is and the day that matters. */
+const complexCell = (complex: Complex, note: string) =>
+  `${complexLink(complex)}<small>${html(note)}</small>`;
+const rateLabel = (rate: number) => `${rate.toFixed(rate < 10 ? 2 : 1)} 대 1`;
+const source = (text: string) => `<p class="bm-data__source">자료: ${text}(공공데이터포털)</p>`;
+
+/** Cells are HTML already; `attributes` adds one attribute string per body row. */
+function renderTable(
+  head: readonly string[],
+  rows: readonly (readonly string[])[],
+  options: { readonly className?: string; readonly attributes?: readonly string[] } = {},
+): string {
+  const body = rows
+    .map(
+      (cells, index) =>
+        `<tr${options.attributes?.[index] ?? ""}>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`,
+    )
+    .join("");
+  return `<table${options.className ? ` class="${options.className}"` : ""}><thead><tr>${head
+    .map((cell) => `<th scope="col">${cell}</th>`)
+    .join("")}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function complexCard(complex: Complex, price: string | null, today: Day): string {
+  const facts: [string, string][] = [];
+  if (complex.special) facts.push(["특별공급", spanLabel(complex.special, today)]);
+  if (complex.first) {
+    const elsewhere =
+      complex.firstElsewhere && complex.firstElsewhere !== complex.first
+        ? `, 기타지역 ${dayLabel(complex.firstElsewhere, today)}`
+        : "";
+    facts.push(["1순위", `${dayLabel(complex.first, today)}${elsewhere}`]);
+  }
+  if (complex.second) facts.push(["2순위", dayLabel(complex.second, today)]);
+  if (!facts.length) facts.push(["접수", spanLabel(complex.reception, today)]);
+  if (complex.winners) facts.push(["당첨자 발표", dayLabel(complex.winners, today)]);
+  if (complex.contract) facts.push(["계약", spanLabel(complex.contract, today)]);
+  if (price) facts.push(["분양가", price]);
+  if (complex.moveIn && /^\d{6}$/.test(complex.moveIn)) {
+    facts.push([
+      "입주 예정",
+      `${complex.moveIn.slice(0, 4)}년 ${Number(complex.moveIn.slice(4))}월`,
+    ]);
+  }
+  const meta = [
+    complex.region,
+    complex.kind ? `${complex.kind}주택` : "",
+    complex.households === null ? "" : `${count(complex.households)}세대`,
+    complex.priceCap ? "분양가상한제" : "",
+  ].filter(Boolean);
+  return `<article class="bm-apt"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
+    meta.join(" · "),
+  )}</p><dl>${facts
+    .map(([term, value]) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`)
+    .join("")}</dl></article>`;
+}
+
+function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
+  const ahead = nextWeek.complexes.length
+    ? ` 다음 주에는 ${count(nextWeek.complexes.length)}개 단지가 접수합니다.`
+    : "";
+  const week = spanLabel(thisWeek.week, today, false);
+  if (!thisWeek.complexes.length) {
+    return `이번 주(${week})에는 청약을 받는 아파트 분양 단지가 없습니다.${ahead}`;
+  }
+  const areas = new Map<string, number>();
+  let households = 0;
+  for (const complex of thisWeek.complexes) {
+    const area = complex.region.split(" ")[0] ?? complex.region;
+    areas.set(area, (areas.get(area) ?? 0) + 1);
+    households += complex.households ?? 0;
+  }
+  const ranked = [...areas].toSorted(([, a], [, b]) => b - a);
+  const named = ranked
+    .slice(0, 3)
+    .map(([area, complexes]) => `${area} ${count(complexes)}곳`)
+    .join(", ");
+  return `이번 주(${week})에는 전국 ${count(thisWeek.complexes.length)}개 단지에서 ${count(
+    households,
+  )}세대의 청약을 받습니다. 지역별로는 ${named}${ranked.length > 3 ? " 등" : ""}입니다.${ahead}`;
+}
+
+async function scheduleBlock(
+  complexes: readonly Complex[],
+  today: Day,
+  context: Context,
+): Promise<string> {
+  const view = schedule(complexes, today);
+  const prices = new Map<string, string | null>();
+  for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
+    if (prices.has(complex.id)) continue;
+    const models = await fetchRows(APPLYHOME.models, byComplex(complex), ModelSchema, context);
+    prices.set(complex.id, priceLabel(models));
+  }
+  const rated: { complex: Complex; result: Competition }[] = [];
+  for (const complex of view.closed) {
+    const result = competition(
+      await fetchRows(APPLYHOME.competition, byComplex(complex), CompetitionSchema, context),
+    );
+    if (result) rated.push({ complex, result });
+  }
+  const cards = (listed: readonly Complex[], none: string) =>
+    listed.length
+      ? `<div class="bm-apt-list">${listed
+          .map((complex) => complexCard(complex, prices.get(complex.id) ?? null, today))
+          .join("")}</div>`
+      : `<p>${none}</p>`;
+  return [
+    `<p>${html(scheduleLead(view, today))}</p>`,
+    `<h2>이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
+    cards(view.thisWeek.complexes, "이번 주에 접수하는 단지가 없습니다."),
+    `<h2>다음 주 청약 접수 (${spanLabel(view.nextWeek.week, today, false)})</h2>`,
+    cards(view.nextWeek.complexes, "다음 주에 접수하는 단지는 아직 공고되지 않았습니다."),
+    ...(view.winners.length
+      ? [
+          "<h2>이번 주 당첨자 발표</h2>",
+          renderTable(
+            ["단지", "발표", "계약"],
+            view.winners.map((complex) => [
+              complexCell(complex, complex.region),
+              complex.winners ? dayLabel(complex.winners, today) : "",
+              complex.contract ? spanLabel(complex.contract, today) : "",
+            ]),
+          ),
+        ]
+      : []),
+    ...(rated.length
+      ? [
+          "<h2>최근 마감한 단지의 1순위 경쟁률</h2>",
+          renderTable(
+            ["단지", "일반공급", "1순위 접수", "평균 경쟁률", "최고 경쟁률"],
+            rated.map(({ complex, result }) => [
+              complexCell(
+                complex,
+                `${complex.region} · ${dayLabel(complex.reception.to, today, false)} 마감`,
+              ),
+              `${count(result.supply)}세대`,
+              `${count(result.applications)}건`,
+              rateLabel(result.rate),
+              `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`,
+            ]),
+          ),
+        ]
+      : []),
+    source("한국부동산원 청약홈 분양정보, 청약 접수 경쟁률"),
+  ].join("");
+}
+
+async function scoresBlock(
+  complexes: readonly Complex[],
+  today: Day,
+  context: Context,
+): Promise<string> {
+  const announced = complexes
+    .filter(
+      ({ kind, winners }) =>
+        kind === "민영" &&
+        winners !== null &&
+        winners <= today &&
+        winners >= addDays(today, -SCORED_WITHIN_DAYS),
+    )
+    .toSorted((a, b) => (b.winners ?? "").localeCompare(a.winners ?? ""));
+  const scored: { complex: Complex; result: Cutoffs }[] = [];
+  for (const complex of announced) {
+    if (scored.length === MAX_SCORED) break;
+    const result = cutoffs(
+      await fetchRows(APPLYHOME.scores, byComplex(complex), ScoreSchema, context),
+    );
+    if (result) scored.push({ complex, result });
+  }
+  const months = await fetchRows(
+    APPLYHOME.regionalScores,
+    {
+      "cond[STAT_DE::GTE]": addDays(today, -REGIONAL_WITHIN_DAYS).slice(0, 7).replace("-", ""),
+    },
+    RegionalScoreSchema,
+    context,
+  );
+  const newest = months.reduce((month, row) => (row.month > month ? row.month : month), "");
+  const regional = months
+    .filter((row) => row.month === newest && row.residence === "해당지역")
+    .toSorted((a, b) => b.average - a.average);
+  if (!scored.length && !regional.length) throw new WorkerError("opendata-empty");
+  return [
+    ...(scored.length
+      ? [
+          "<h2>최근 당첨 가점</h2>",
+          "<p>최근 한 달 동안 당첨자를 발표한 민영주택의 가점제 당첨 가점입니다. 공급 지역에 사는 신청자(해당지역) 기준이며, 가점이 공개되지 않은 주택형과 단지는 빠져 있습니다.</p>",
+          renderTable(
+            ["단지", "주택형별 최저 가점", "최고 가점"],
+            scored.map(({ complex, result }) => [
+              complexCell(
+                complex,
+                `${complex.region}${complex.winners ? ` · ${dayLabel(complex.winners, today, false)} 발표` : ""}`,
+              ),
+              result.plans.map(({ plan, lowest }) => `${html(plan)} ${lowest}점`).join(", "),
+              `${result.highest}점`,
+            ]),
+            {
+              className: "bm-cutoffs",
+              // The score calculator on the page compares the reader's score with this number.
+              attributes: scored.map(({ result }) => ` data-cutoff="${result.lowest}"`),
+            },
+          ),
+        ]
+      : []),
+    ...(regional.length
+      ? [
+          `<h2>지역별 당첨 가점 (${newest.slice(0, 4)}년 ${Number(newest.slice(4))}월)</h2>`,
+          "<p>청약홈이 집계한 그달 가점제 당첨자의 가점입니다(해당지역 신청자).</p>",
+          renderTable(
+            ["지역", "최저", "중간값", "평균", "최고"],
+            regional.map((row: RegionalScore) => [
+              html(row.area),
+              `${row.lowest}점`,
+              `${row.median}점`,
+              `${row.average.toFixed(1)}점`,
+              `${row.highest}점`,
+            ]),
+          ),
+        ]
+      : []),
+    source("한국부동산원 청약홈 청약 접수 경쟁률, 청약 신청·당첨자 정보"),
+  ].join("");
+}
+
+/** A rate the loan calculator on the page takes over when it is pressed. */
+const rateButton = (rate: number, years: number, method?: string) =>
+  `<button type="button" data-rate="${rate}" data-years="${years}"${
+    method ? ` data-method="${method}"` : ""
+  }>${rate.toFixed(2)}%</button>`;
+
+async function didimdolBlock(context: Context): Promise<string> {
+  const { item } = DidimdolSchema.parse(await fetchDocument(HOUSING_FINANCE.didimdol, context))
+    .response.body;
+  const [newest] = item.toSorted((a, b) => b.applyDy.localeCompare(a.applyDy));
+  if (!newest) throw new WorkerError("opendata-empty");
+  const rows = LOAN_INCOMES.map(
+    (income) =>
+      `<tr><th scope="row">${count(income)}만 원 이하</th>${LOAN_TERMS.map(
+        (years) =>
+          `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
+      ).join("")}</tr>`,
+  );
+  return [
+    "<h2>디딤돌대출 금리</h2>",
+    `<p>금리 적용일 ${dayLabel(newest.applyDy, "", false)} 기준입니다. 금리를 누르면 위 계산기에 그 금리와 기간이 들어갑니다.</p>`,
+    `<table class="bm-rates"><thead><tr><th scope="col">연 소득</th>${LOAN_TERMS.map(
+      (years) => `<th scope="col">${years}년</th>`,
+    ).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`,
+    "<p>우대금리 같은 개인별 조건에 따라 실제 금리는 달라질 수 있습니다.</p>",
+    source("한국주택금융공사 디딤돌대출 금리 정보"),
+  ].join("");
+}
+
+async function jeonseBlock(context: Context): Promise<string> {
+  const { item } = JeonseSchema.parse(await fetchDocument(HOUSING_FINANCE.jeonse, context)).response
+    .body.items;
+  const banks = item
+    .flatMap((row) => (row.rate !== null && row.rate > 0 ? [{ ...row, rate: row.rate }] : []))
+    .toSorted((a, b) => a.rate - b.rate || a.bank.localeCompare(b.bank));
+  const [first] = banks;
+  if (!first) throw new WorkerError("opendata-empty");
+  return [
+    "<h2>은행별 전세자금대출 금리</h2>",
+    `<p>${spanLabel(first.week, "", false)} 기준, 한국주택금융공사가 보증하는 전세자금대출의 은행별 적용금리입니다. 금리를 누르면 2년 만기일시 조건으로 계산합니다.</p>`,
+    renderTable(
+      ["은행", "금리"],
+      banks.map((row) => [html(row.bank), rateButton(row.rate, 2, "bullet")]),
+      { className: "bm-rates" },
+    ),
+    "<p>금리 값이 없는 은행은 빠져 있습니다. 신용도와 우대 조건에 따라 실제 금리는 달라집니다.</p>",
+    source("한국주택금융공사 전세자금대출 금리 정보"),
+  ].join("");
+}
+
+/**
+ * Builds the public data blocks and stores each in WordPress (blog-opendata.php shows them where a
+ * page asks). A block whose source fails keeps its last stored version; no block at all is retryable.
+ */
+export async function publishOpenData(env: Settings, signal: AbortSignal) {
+  if (!env.DATA_GO_KR_SERVICE_KEY) throw new WorkerError("opendata-not-configured");
+  const context = { env, signal, key: env.DATA_GO_KR_SERVICE_KEY };
+  const call = connect(env, signal, "blog/v1");
+  const today = kstDay(new Date());
+  let announced: Promise<Complex[]> | undefined;
+  const complexes = () => (announced ??= announcements(today, context));
+  const blocks: Readonly<Record<string, () => Promise<string>>> = {
+    "housing-schedule": async () => scheduleBlock(await complexes(), today, context),
+    "housing-scores": async () => scoresBlock(await complexes(), today, context),
+    "loan-didimdol": () => didimdolBlock(context),
+    "loan-jeonse": () => jeonseBlock(context),
+  };
+  const published: string[] = [];
+  const failed: { block: string; code: string }[] = [];
+  for (const [block, build] of Object.entries(blocks)) {
+    try {
+      await call(`/data/${block}`, { html: await build() });
+      published.push(block);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof WorkerError) failed.push({ block, code: error.code });
+      else if (error instanceof z.ZodError || error instanceof SyntaxError)
+        failed.push({ block, code: "invalid-external-data" });
+      else throw error;
+    }
+  }
+  if (!published.length) throw new WorkerError("opendata-unavailable", true);
+  return { published, failed };
+}

@@ -31,23 +31,24 @@ blog/
 
 ## WHERE TO LOOK
 
-| Task                         | Location                                                                                       | Notes                                                                                                                                                                           |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                                                                                                      |
-| Model output repair          | `automation/model.ts` `generate()` (private; `generateLongEnough` is the export)               | sources restored from template; quotes filtered (see NOTES)                                                                                                                     |
-| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Telegram                                                                                                   |
-| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | `IMAGE_MODEL` (`gpt-image-2.6`) + fallback chain, WebP, featured + 1-2 in-body figures; failures non-fatal                                                                      |
-| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                            |
-| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                         |
-| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                          |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,19 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`                                                        |
-| Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                               |
-| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                       |
-| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG/Twitter, Article/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver), Naver verification, ads.txt, sitemap scope/lastmod |
-| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                         |
-| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                             |
-| CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                           |
-| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                                 |
+| Task                         | Location                                                                                       | Notes                                                                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                                                                                                         |
+| Model output repair          | `automation/model.ts` `generate()` (private; `generateLongEnough` is the export)               | sources restored from template; quotes filtered (see NOTES)                                                                                                                        |
+| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Telegram                                                                                                      |
+| Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | `IMAGE_MODEL` (`gpt-image-2.6`) + fallback chain, WebP, featured + 1-2 in-body figures; failures non-fatal                                                                         |
+| Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                               |
+| Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                            |
+| Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                             |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,19 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`, `blog-opendata` `40 6,20 * * *`                          |
+| Public data blocks           | `automation/opendata.ts`, `deploy/k3s/wordpress/blog-opendata.php`                             | `opendata` CronJob builds the 청약 schedule, winning scores and policy loan rates from data.go.kr and stores them in WordPress; a page shows a block with `[blog_data name="..."]` |
+| Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                                  |
+| WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                          |
+| WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG/Twitter, Article/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver), Naver verification, ads.txt, sitemap scope/lastmod    |
+| WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                            |
+| Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                                |
+| CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                              |
+| DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                                    |
 
 ## CODE MAP
 
@@ -119,6 +120,7 @@ ops/validate.sh [--server]
 bun run job:daily | bun run worker publish|refresh <id> [key]
 bun run worker runs [YYYY-MM-DD]   # that Korean day's run summary from /data/runs.jsonl (no lease)
 bun run job:feeds             # collect config/feeds.json into feeds.sqlite (no lease, no model)
+bun run job:opendata          # build the public data blocks, store them in WordPress (no lease, no model)
 bun run job:digest [YYYY-MM-DD]   # the Korean day's digest post; <3 articles -> skipped
 bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this period
 ```
@@ -132,10 +134,17 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
   2026-11-30); their published posts, the digest and their archives are noindex and out of the
   sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.
-  A feed marked `official` in `config/feeds.json` (a ministry's own press releases; only 보건복지부
-  passed collection, clustering and text extraction on 2026-11-30) puts its clusters first among
-  equals, so the post cites the primary source. Two posts a day (07:10, 19:10) are below the three
+  A feed marked `official` in `config/feeds.json` (보건복지부 press releases, and 정책브리핑 policy news
+  of every ministry through its data.go.kr service) gives its clusters every other screening slot
+  next to practical headlines and puts its link first among a cluster's links, so the post cites the
+  primary source. Two posts a day (07:10, 19:10) are below the three
   a digest needs: `blog-digest` still runs for the Telegram day summary but publishes nothing.
+- data.go.kr: one key per account (Secret `blog-opendata`, `DATA_GO_KR_SERVICE_KEY`), valid only for
+  the APIs the account applied for on the portal; any other answers 401 (api.odcloud.kr) or 403
+  (apis.data.go.kr). In use: 청약홈 분양정보, 경쟁률, 신청·당첨자 통계 and 주택금융공사 디딤돌,
+  전세자금대출 금리 (`blog-opendata`: `/housing-subscription-schedule/`, `/housing-subscription-score/`,
+  `/loan-calculator/`), 정책브리핑 정책뉴스 (`blog-feeds`). Applied for and unused (2026-11-30):
+  재정경제부 보도자료 (a one-sentence body, malformed JSON), 보조금24, 아파트 매매 실거래가.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.

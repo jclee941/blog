@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog calculators (managed in deploy/k3s, read-only mount)
- * Description: Puts the loan repayment and housing subscription score calculators on their pages. WordPress strips form controls and scripts from a page body, so page-<slug>.html holds the explanation and this plugin adds the tool above it. Styles live in blog-magazine.css.
+ * Description: Puts the loan repayment and housing subscription score calculators on their pages. WordPress strips form controls and scripts from a page body, so page-<slug>.html holds the explanation and this plugin adds the tool above it. The calculators also work with the data blocks of blog-opendata.php on the same page: a pressed rate fills the loan form and the score is compared with recent winning scores. Styles live in blog-magazine.css.
  */
 
 // Page slug (wp-setup.sh creates the pages) => the calculator it shows.
@@ -124,16 +124,41 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		score(form, out) {
 			const field = (name) => Number(form.elements[name].value);
 			const account = Math.min(17, field("account") + field("spouse"));
+			const total = field("homeless") + field("family") + account;
 			out("homeless").textContent = `${field("homeless")}점`;
 			out("family").textContent = `${field("family")}점`;
 			out("account").textContent = `${account}점`;
-			out("total").textContent = `${field("homeless") + field("family") + account}점`;
+			out("total").textContent = `${total}점`;
+			// Recent winning scores (a data block of blog-opendata.php): the rows this score reaches are
+			// marked and counted above the table.
+			const rows = [...document.querySelectorAll("table.bm-cutoffs tr[data-cutoff]")];
+			const table = rows[0]?.closest("table");
+			if (!table) return;
+			const reached = rows.filter((row) => row.classList.toggle("is-reached", total >= Number(row.dataset.cutoff)));
+			const note = table.previousElementSibling?.matches(".bm-calc__match")
+				? table.previousElementSibling
+				: table.insertAdjacentElement("beforebegin", Object.assign(document.createElement("p"), { className: "bm-calc__match" }));
+			note.textContent = `내 가점 ${total}점은 아래 ${rows.length}개 단지 가운데 ${reached.length}곳에서 최저 당첨 가점 이상입니다.`;
 		},
 	};
 	for (const form of document.querySelectorAll("form.bm-calc")) {
 		const run = () => calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
 		form.addEventListener("input", run);
 		form.addEventListener("submit", (event) => event.preventDefault());
+		// The data blocks come after this script in the page; the score comparison needs them parsed.
+		document.addEventListener("DOMContentLoaded", run);
+		if (form.dataset.calc === "loan") {
+			// A rate in a data block fills the form when it is pressed.
+			document.addEventListener("click", (event) => {
+				const button = event.target instanceof Element ? event.target.closest("button[data-rate]") : null;
+				if (!button) return;
+				for (const name of ["rate", "years", "method"]) {
+					if (button.dataset[name]) form.elements[name].value = button.dataset[name];
+				}
+				run();
+				form.scrollIntoView({ block: "start" });
+			});
+		}
 		run();
 	}
 })();

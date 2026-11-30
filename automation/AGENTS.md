@@ -8,27 +8,28 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 
 ## WHERE TO LOOK
 
-| Task                                  | File             | Notes                                                                   |
-| ------------------------------------- | ---------------- | ----------------------------------------------------------------------- |
-| CLI args, SIGTERM, exit code          | `cli.ts`         | Last line is the `{"status":...}` result; exit 42 = permanent failure   |
-| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json`    |
-| Run records, day summary              | `runlog.ts`      | `record()` -> pod log + `runs.jsonl`; `summarizeRuns` is in `alerts.ts` |
-| Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`            |
-| Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                      |
-| Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                                  |
-| Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                          |
-| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, safety classifier, remembered picks               |
-| Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`      |
-| Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call     |
-| RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)      |
-| Feed database, clusters               | `feeds.ts`       | `collectFeeds` (CronJob), `feedClusters`, `storyTokens`; `feeds.sqlite` |
-| Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding    |
-| Illustrations                         | `images.ts`      | `IMAGE_MODEL` + fallback chain -> WebP; failures never block the post   |
-| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)        |
-| Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                         |
-| Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                                 |
-| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; `핵심 요약` box first, appends `참고 자료`           |
-| WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                              |
+| Task                                  | File             | Notes                                                                                    |
+| ------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| CLI args, SIGTERM, exit code          | `cli.ts`         | Last line is the `{"status":...}` result; exit 42 = permanent failure                    |
+| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts.json`                     |
+| Run records, day summary              | `runlog.ts`      | `record()` -> pod log + `runs.jsonl`; `summarizeRuns` is in `alerts.ts`                  |
+| Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`                             |
+| Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                                       |
+| Bounded HTTP, `WorkerError`           | `http.ts`        | Timeouts, byte caps, typed error codes                                                   |
+| Source fetching / text extraction     | `collect.ts`     | formats `html`, `text`, `news`                                                           |
+| Trend topic selection                 | `trends.ts`      | Google Trends KR RSS, safety classifier, remembered picks                                |
+| Candidate failure boundary            | `candidates.ts`  | `selectArticle`, `GLOBAL_FAILURES`, `MODEL_CONFIGURATION_FAILURES`                       |
+| Evening digest post                   | `digest.ts`      | `publishDigest`, `kstDay`, `MIN_DIGEST_ARTICLES = 3`; no model call                      |
+| RSS XML -> arrays                     | `rss.ts`         | `many()`: Bun.XML one/several/absent child -> array (Trends, News)                       |
+| Feed database, clusters               | `feeds.ts`       | `collectFeeds` (CronJob), `feedClusters`, `storyTokens`; `feeds.sqlite`                  |
+| Public data blocks                    | `opendata.ts`    | `publishOpenData`: 청약홈 + 주택금융공사 -> four HTML blocks -> WordPress `blog/v1/data` |
+| Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding                     |
+| Illustrations                         | `images.ts`      | `IMAGE_MODEL` + fallback chain -> WebP; failures never block the post                    |
+| LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)                         |
+| Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                                          |
+| Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                                                  |
+| Markdown -> post HTML                 | `render.ts`      | Raw HTML disabled; `핵심 요약` box first, appends `참고 자료`                            |
+| WordPress REST                        | `wordpress.ts`   | create/adopt/update post, categories, tags                                               |
 
 ## FLOW FACTS
 
@@ -36,13 +37,22 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   keeps `daily:YYYY-MM-DD`. Operator keys get their own id (`-<digest12>` suffix) and hit
   `daily-limit-reached` unless `--force-new`. `refresh` drafts under `refresh-<digest(key)>`.
 - `digest:YYYY-MM-DD` (`kstDay`): not an `Article`; <3 posts -> `skipped` / `too-few-articles`.
-- `feeds` and `runs` take no writer lease; `feeds` has its own `/data/feeds.sqlite` and a 600 s limit.
+- `feeds`, `opendata` and `runs` take no writer lease; `feeds` has its own `/data/feeds.sqlite` and a
+  600 s limit. A feed with `service: "policy-news"` is a data.go.kr service: asked with the key and two
+  Korean days, failed alone (`service-key-missing`) without `DATA_GO_KR_SERVICE_KEY`.
+- `opendata` builds and stores each block (`housing-schedule`, `housing-scores`, `loan-didimdol`,
+  `loan-jeonse`) on its own: a failed one is listed in `failed` and keeps its last stored version, none
+  stored -> `opendata-unavailable` (retryable). The names must match `BLOG_DATA_BLOCKS` in
+  `blog-opendata.php`; the WordPress fixture reads that list.
 - `chooseTopics` screens Trends and feeds first (`classify`: safe, `lasting`, category), yields lasting
   topics of both, then the rest of Trends, then feeds (`TOPIC_PRIORITY` ranks within a provider;
   `TOPIC_EXCLUDE` categories are dropped).
-  Only six feed clusters are screened per run: `officialFirst` puts clusters with a ministry press
-  release (feeds marked `official`) first among equals, and `practicalFirst` puts those whose headline has a
-  practical word (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금, 출시 ...) ahead of the largest ones.
+  Only six feed clusters are screened per run. `screeningOrder` lets clusters with a ministry press
+  release (feeds marked `official`) and clusters whose headline has a practical word
+  (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금, 출시 ...) take turns ahead of the largest ones;
+  a cluster that is both leads.
+  A cluster keeps every outlet's link; `pressReleasesFirst` puts press releases first among the five
+  `fetchNews` reads.
 - `chat()`: a timed-out request is resent once (a dropped connection 3 times); `http-*` failures
   walk `LLM_FALLBACK_MODEL` in order (timing `<call>@<model>`); a model that timed out is skipped for
   the rest of the run (`stalledModels`, keyed by the run signal) while a later model remains.

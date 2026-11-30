@@ -479,9 +479,11 @@ describe("blog runtime", () => {
       "blog-daily",
       "blog-digest",
       "blog-feeds",
+      "blog-opendata",
       "blog-visitors",
     ]);
-    // The feed collector runs every 15 minutes with a short deadline and no credentials.
+    // The feed collector runs every 15 minutes with a short deadline. Its one credential is
+    // optional: the data.go.kr key serves the policy-news feed alone.
     expect(only(cronPod("blog-feeds").containers, "feeds").command).toEqual([
       "bun",
       "automation/cli.ts",
@@ -493,7 +495,14 @@ describe("blog runtime", () => {
     expect(named(cronJobs, "blog-feeds").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(900);
     expect(only(cronPod("blog-feeds").initContainers, "wait").name).toBe("wait-network");
     const feedsContainer = only(cronPod("blog-feeds").containers, "feeds");
-    expect(feedsContainer.env).toEqual([]);
+    expect(feedsContainer.env).toEqual([
+      {
+        name: "DATA_GO_KR_SERVICE_KEY",
+        valueFrom: {
+          secretKeyRef: { name: "blog-opendata", key: "DATA_GO_KR_SERVICE_KEY", optional: true },
+        },
+      },
+    ]);
     expect(feedsContainer.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
     expect(cronPod("blog-feeds").volumes.some((v) => v.secret !== undefined)).toBe(false);
     const blogEnv = configMap("blog-env").data;
@@ -571,6 +580,37 @@ describe("blog runtime", () => {
         "jclee-prd",
       );
     }
+  });
+
+  test("the public data job stores its blocks with the publisher credential and the data.go.kr key", () => {
+    const pod = cronPod("blog-opendata");
+    const c = only(pod.containers, "opendata container");
+    expect(c.command).toEqual(["bun", "automation/cli.ts", "opendata"]);
+    expect(named(cronJobs, "blog-opendata").spec["schedule"]).toBe("40 6,20 * * *");
+    expect(only(pod.initContainers, "wait").name).toBe("wait-network");
+    const ref = (n: string) =>
+      only(
+        c.env.filter((e) => e.name === n),
+        n,
+      ).valueFrom?.secretKeyRef;
+    expect(ref("DATA_GO_KR_SERVICE_KEY")).toEqual({
+      name: "blog-opendata",
+      key: "DATA_GO_KR_SERVICE_KEY",
+    });
+    expect(ref("WP_USER")).toEqual({ name: "blog-wp-publisher", key: "WP_USER" });
+    expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
+    // The blocks live in WordPress: the job has no store.
+    expect(pod.volumes.map((v) => v.name)).toEqual(["tmp"]);
+    const blogEnv = configMap("blog-env").data;
+    expect([blogEnv["DATA_GO_KR_BASE_URL"], blogEnv["ODCLOUD_BASE_URL"]]).toEqual([
+      "https://apis.data.go.kr",
+      "https://api.odcloud.kr/api",
+    ]);
+    // WordPress ships the route that stores a block and the page that shows the schedule.
+    expect(configMap("blog-wordpress-mu-plugins").data?.["blog-opendata.php"]).toContain("blog/v1");
+    expect(
+      configMap("blog-wordpress-scripts").data?.["page-housing-subscription-schedule.html"],
+    ).toContain('[blog_data name="housing-schedule"]');
   });
 
   test("the visitor report runs PHP against WordPress and reads Telegram settings from files", () => {

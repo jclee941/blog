@@ -49,6 +49,9 @@ configMapGenerator:
       - NEWS_MAX_AGE_HOURS=72
       - GOOGLE_NEWS_FALLBACK=true
       - GOOGLE_NEWS_BASE_URL=https://news.google.com
+      # data.go.kr gateways (public data blocks, policy-news feed); the key is Secret blog-opendata.
+      - DATA_GO_KR_BASE_URL=https://apis.data.go.kr
+      - ODCLOUD_BASE_URL=https://api.odcloud.kr/api
       - MAX_NEW_ARTICLES=1
       # Safe trend candidates in this category are tried first (none keeps traffic order).
       - TOPIC_PRIORITY=economy
@@ -100,6 +103,7 @@ configMapGenerator:
       - wordpress/blog-calculator.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
+      - wordpress/blog-opendata.php
       - wordpress/blog-magazine.css
   - name: blog-wordpress-php
     namespace: blog
@@ -117,6 +121,7 @@ configMapGenerator:
       - wordpress/visitors.php
       - wordpress/page-about.html
       - wordpress/page-subscribe.html
+      - wordpress/page-housing-subscription-schedule.html
       - wordpress/page-loan-calculator.html
       - wordpress/page-housing-subscription-score.html
       - wordpress/page-contact.html
