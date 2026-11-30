@@ -56,13 +56,15 @@ const RssItemSchema = z
   .object({
     title: TextSchema,
     link: TextSchema,
-    pubDate: TextSchema,
+    pubDate: TextSchema.optional(),
+    // Three of the configured outlets date their items with Dublin Core only.
+    "dc:date": TextSchema.optional(),
     description: TextSchema.optional(),
   })
   .transform((item) => ({
     title: item.title,
     url: item.link.trim(),
-    date: item.pubDate,
+    date: item.pubDate ?? item["dc:date"] ?? "",
     summary: item.description ?? "",
   }));
 const AtomLinkSchema = z.object({ "@href": z.string(), "@rel": z.string().optional() });
