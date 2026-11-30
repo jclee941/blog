@@ -75,6 +75,14 @@ test("RSS and Atom items are stored once across runs; old and future items are s
   expect(f.rows()).toHaveLength(2);
 });
 
+test("an RSS item dated with dc:date instead of pubDate is stored", async () => {
+  const f = await feeds([{ id: "a.xml", outlet: "가신문" }]);
+  f.state.news["a.xml"] =
+    `<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><channel><title>A</title><item><title>더블린 코어 기사</title><link>https://a.example/dc</link><dc:date>${ago(1).toISOString()}</dc:date></item></channel></rss>`;
+  expect(await collectFeeds(f.env, AbortSignal.timeout(10000))).toMatchObject({ inserted: 1 });
+  expect(f.rows().map((row) => row.url)).toEqual(["https://a.example/dc"]);
+});
+
 test("rows older than the retention window are pruned", async () => {
   const f = await feeds([{ id: "a.xml", outlet: "가신문" }]);
   f.state.news["a.xml"] = rss([
