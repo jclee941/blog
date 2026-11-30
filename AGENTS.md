@@ -137,7 +137,8 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   CLIProxyAPI gemini-web, shared with the YouTube automation), 240 s per request. Its redeploys
   rename ids without notice (2026-11-23, 2026-11-26): a renamed id answers `http-400`
   (`model_not_found`) and the ordered `LLM_FALLBACK_MODEL` chain writes instead; the `daily-model`
-  alert lists the ids served now (`GET /v1/models`). All ids gone -> every run fails.
+  alert lists the ids served now (`GET /v1/models`). All ids gone -> every run fails. The chain
+  ends with the three `gemini-ais-4-*` ids: the AI Studio route with its own quota (2026-11-30).
   Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
   repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
