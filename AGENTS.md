@@ -143,7 +143,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   alert lists the ids served now (`GET /v1/models`). All ids gone -> every run fails. The chain
   ends with the three `gemini-ais-4-*` ids: the AI Studio route with its own quota (2026-11-30).
   Gemini web models rewrite URLs as `[url](url)` and paste whole articles as quotes (`generate()`
-  repairs both). A model switch also edits the disclosure name in `blog-magazine.php`.
+  repairs both). The reader-facing AI disclosure never names the model.
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/blog-daily` with an operator key.
   Start one-off Jobs after the hourly `daily` has finished, or they wait on the writer lease.

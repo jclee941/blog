@@ -40,9 +40,8 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 - Worker egress to the model proxy is selector-based (namespace `youtube`: `cpa-core` 8316/8317,
   `cpa-admission` 8080), not the externalIP; a proxy port change needs a `networkpolicy.yaml` edit.
 - Secrets appear only as `secretKeyRef` or `/run/secrets/...` files; `*_FILE` env vars for WP.
-- The per-post AI disclosure in `wordpress/blog-magazine.php` names the model as literal text
-  (`GEMINI-4-NEON(보조 GEMINI-4-HYDROGEN)`); a switch of `LLM_MODEL` or the first
-  `LLM_FALLBACK_MODEL` (it can write expansions) in `kustomization.yaml` must update it too.
+- The per-post AI disclosure in `wordpress/blog-magazine.php` says the post was written with AI
+  but never names the model (owner's choice, 2026-11-30), so a model switch does not touch it.
 
 ## ANTI-PATTERNS
 
