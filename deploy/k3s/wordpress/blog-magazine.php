@@ -48,11 +48,25 @@ add_action('pre_get_posts', function (WP_Query $query) {
 		foreach (blog_unindexed_exclusion() as $key => $value) {
 			$query->set($key, $value);
 		}
-		$query->set('posts_per_page', $query->is_paged() ? 15 : 16);
+		$page = max(1, (int) $query->get('paged'));
+		$query->set('posts_per_page', $page === 1 ? 16 : 15);
+		$query->set('offset', $page === 1 ? 0 : 16 + ($page - 2) * 15);
+		$query->set('orderby', ['date' => 'DESC', 'ID' => 'DESC']);
+		$query->set('ignore_sticky_posts', true);
 	} elseif ($query->is_archive() || $query->is_search()) {
 		$query->set('posts_per_page', 15);
 	}
 });
+
+// WordPress divides by the current page size; home has one extra slot only on its first page.
+add_filter('the_posts', function ($posts, WP_Query $query) {
+	if (!is_admin() && $query->is_main_query() && $query->is_home()) {
+		$query->max_num_pages = $query->found_posts > 0
+			? 1 + (int) ceil(max(0, $query->found_posts - 16) / 15)
+			: 0;
+	}
+	return $posts;
+}, 10, 2);
 
 // Surface top indexable topic hubs directly from page 1 of the homepage (1-hop internal links).
 add_action('generate_before_main_content', function () {
