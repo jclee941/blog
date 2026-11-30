@@ -151,6 +151,8 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 - Verify a model-facing change before merging: inject the changed files into a copy of `/app`
   (`cp -r /app /tmp/app`) in a one-off Job made from `cronjob/blog-daily` with an operator key.
   Start one-off Jobs after the hourly `daily` has finished, or they wait on the writer lease.
+  Name the Job `blog-verify-<topic>` and delete it once its log is read: every pod in the
+  namespace is `blog-<component>` (earlier one-offs were `verify-...`, `daily-retry-...`).
 - Nothing is backed up (backup CronJob removed 2026-11-29, owner's choice): losing a volume loses
   its data. For `blog-data` (worker state, post-id mapping) slug adoption still prevents duplicates.
 - NetworkPolicy enforcement on the cluster is unproven; don't rely on it as the only control.
