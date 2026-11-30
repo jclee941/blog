@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import type { Settings } from "../../automation/config";
 import { collectFeeds } from "../../automation/feeds";
-import { practicalFirst } from "../../automation/trends";
+import { officialFirst, practicalFirst } from "../../automation/trends";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
 
@@ -140,6 +140,25 @@ test("a feed cluster that retells a recently approved article is skipped before 
     posts: 1,
     classified,
   });
+});
+
+test("feed clusters that carry an official press release go first, the rest in their given order", () => {
+  const cluster = (keyword: string, ...outlets: string[]) => ({
+    keyword,
+    news: outlets.map((outlet) => ({ outlet })),
+  });
+  const clusters = [
+    cluster("a", "가신문", "나일보"),
+    cluster("b", "나일보", "보건복지부"),
+    cluster("c", "가신문", "다방송"),
+    cluster("d", "보건복지부", "가신문"),
+  ];
+  expect(officialFirst(clusters, new Set(["보건복지부"])).map((c) => c.keyword)).toEqual([
+    "b",
+    "d",
+    "a",
+    "c",
+  ]);
 });
 
 test("feed clusters with a practical headline are screened first, each half in its given order", () => {

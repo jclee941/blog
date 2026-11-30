@@ -9,7 +9,7 @@ import { classify } from "./model";
 import { decodePublisher, googleNews, MAX_GOOGLE_NEWS_CLUSTERS } from "./google-news";
 import type { GoogleNewsCluster } from "./google-news";
 import { many } from "./rss";
-import { feedClusters, storyTokens } from "./feeds";
+import { feedClusters, officialOutlets, storyTokens } from "./feeds";
 import type { FeedCluster } from "./feeds";
 
 // A trend is written about only when at least this many of its news links yield article text.
@@ -43,6 +43,18 @@ export function practicalFirst<T extends { readonly keyword: string }>(
     (a, b) =>
       Number(PRACTICAL_HEADLINE.test(b.keyword)) - Number(PRACTICAL_HEADLINE.test(a.keyword)),
   );
+}
+
+/**
+ * Feed clusters that include a ministry's own press release first, so the post can cite the primary
+ * source next to the outlets that retell it; the stable sort keeps the given order otherwise.
+ */
+export function officialFirst<T extends { readonly news: readonly { readonly outlet: string }[] }>(
+  clusters: readonly T[],
+  official: ReadonlySet<string>,
+): T[] {
+  const cites = (cluster: T) => Number(cluster.news.some((news) => official.has(news.outlet)));
+  return clusters.toSorted((a, b) => cites(b) - cites(a));
 }
 
 function tokensMatch(a: string, b: string): boolean {
@@ -182,10 +194,16 @@ export async function* chooseTopics(
           limit = env.TRENDS_MAX_CANDIDATES;
           break;
         }
-        case "feeds":
-          topics = practicalFirst(feedClusters(env));
+        case "feeds": {
+          // Practical headlines lead; among equals a cluster with a press release goes first. The
+          // feed list is read only when the database it filled has clusters.
+          const clusters = feedClusters(env);
+          topics = clusters.length
+            ? practicalFirst(officialFirst(clusters, await officialOutlets(env)))
+            : clusters;
           limit = MAX_GOOGLE_NEWS_CLUSTERS;
           break;
+        }
         case "google-news":
           topics = googleNews(env, signal);
           limit = MAX_GOOGLE_NEWS_CLUSTERS;

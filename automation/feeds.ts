@@ -39,6 +39,8 @@ export const FeedListSchema = z
             url: FeedUrlSchema,
             outlet: z.string().min(1).max(80),
             category: TopicCategorySchema,
+            // A ministry's own press releases: the primary source of the stories outlets retell.
+            official: z.boolean().optional(),
           })
           .readonly(),
       )
@@ -46,6 +48,14 @@ export const FeedListSchema = z
       .readonly(),
   })
   .readonly();
+
+const officialOf = (list: z.infer<typeof FeedListSchema>): ReadonlySet<string> =>
+  new Set(list.feeds.filter((feed) => feed.official).map((feed) => feed.outlet));
+
+/** Outlets of the feed list that publish their own press releases (`official`). */
+export async function officialOutlets(env: Settings): Promise<ReadonlySet<string>> {
+  return officialOf(FeedListSchema.parse(await Bun.file(env.FEED_CONFIG_PATH).json()));
+}
 
 // Bun.XML gives an element with attributes as { "#text", "@attr" } and plain text as a string.
 const TextSchema = z.union([
@@ -168,7 +178,9 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
   const pruned = db
     .query("DELETE FROM feed_items WHERE published_at < ?")
     .run(Date.now() - env.FEED_RETENTION_HOURS * HOUR_MS).changes;
-  // An outlet whose feed still answers but has stopped moving looks healthy otherwise.
+  // An outlet whose feed still answers but has stopped moving looks healthy otherwise. A ministry
+  // publishes nothing over a weekend, so an official feed is never reported.
+  const official = officialOf(list);
   const fresh = new Set(
     db
       .query<{ outlet: string }, [number]>(
@@ -177,7 +189,7 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
       .all(Date.now() - STALE_AFTER_HOURS * HOUR_MS)
       .map((row) => row.outlet),
   );
-  const stale = [...answered].filter((outlet) => !fresh.has(outlet));
+  const stale = [...answered].filter((outlet) => !fresh.has(outlet) && !official.has(outlet));
   return { feeds: list.feeds.length, ok, inserted, pruned, failed, stale };
 }
 

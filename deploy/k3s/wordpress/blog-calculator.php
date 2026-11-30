@@ -1,0 +1,140 @@
+<?php
+/**
+ * Plugin Name: Blog calculators (managed in deploy/k3s, read-only mount)
+ * Description: Puts the loan repayment and housing subscription score calculators on their pages. WordPress strips form controls and scripts from a page body, so page-<slug>.html holds the explanation and this plugin adds the tool above it. Styles live in blog-magazine.css.
+ */
+
+// Page slug (wp-setup.sh creates the pages) => the calculator it shows.
+const BLOG_CALCULATORS = ['loan-calculator' => 'loan', 'housing-subscription-score' => 'score'];
+
+// Priority 20: after wpautop and wptexturize (10), which would rewrite the form markup and the script.
+add_filter('the_content', function ($content) {
+	if (!is_page() || !in_the_loop() || !is_main_query()) {
+		return $content;
+	}
+	$kind = BLOG_CALCULATORS[(string) get_post_field('post_name', get_queried_object_id())] ?? null;
+	return $kind === null ? $content : blog_calculator($kind) . $content;
+}, 20);
+
+function blog_calculator_options(array $options): string {
+	$html = '';
+	foreach ($options as [$value, $label]) {
+		$html .= sprintf('<option value="%s">%s</option>', esc_attr((string) $value), esc_html($label));
+	}
+	return $html;
+}
+
+// Points of the subscription score (가점제, 84 in total): 2 per year without a home up to 32,
+// 5 per dependant from 5 up to 35, the account's age from 1 up to 17. A spouse's account adds up
+// to 3 within those 17 (since 2024-03-25).
+function blog_calculator(string $kind): string {
+	if ($kind === 'loan') {
+		$form = '<form class="bm-calc" data-calc="loan" novalidate><div class="bm-calc__fields">'
+			. '<label>대출 금액(만원)<input name="amount" type="number" inputmode="numeric" min="1" step="1" value="30000"></label>'
+			. '<label>연 이자율(%)<input name="rate" type="number" inputmode="decimal" min="0" max="30" step="0.01" value="4.5"></label>'
+			. '<label>대출 기간(년)<input name="years" type="number" inputmode="numeric" min="1" max="50" step="1" value="30"></label>'
+			. '<label>상환 방식<select name="method">' . blog_calculator_options([['annuity', '원리금균등'], ['principal', '원금균등'], ['bullet', '만기일시']]) . '</select></label>'
+			. '</div><div class="bm-calc__result" aria-live="polite"><dl>'
+			. '<div><dt>월 상환액</dt><dd data-out="monthly">-</dd></div>'
+			. '<div><dt>총 이자</dt><dd data-out="interest">-</dd></div>'
+			. '<div><dt>총 상환액</dt><dd data-out="total">-</dd></div>'
+			. '</dl><table><caption>연차별 상환 내역</caption><thead><tr><th scope="col">연차</th><th scope="col">갚은 원금</th><th scope="col">낸 이자</th><th scope="col">남은 원금</th></tr></thead><tbody data-out="schedule"></tbody></table></div></form>';
+	} else {
+		$homeless = [[0, '주택 소유 또는 만 30세 미만 미혼 (0점)'], [2, '1년 미만 (2점)']];
+		$account = [[1, '6개월 미만 (1점)'], [2, '6개월 이상 1년 미만 (2점)']];
+		for ($year = 1; $year < 15; $year++) {
+			$homeless[] = [2 * $year + 2, sprintf('%d년 이상 %d년 미만 (%d점)', $year, $year + 1, 2 * $year + 2)];
+			$account[] = [$year + 2, sprintf('%d년 이상 %d년 미만 (%d점)', $year, $year + 1, $year + 2)];
+		}
+		$homeless[] = [32, '15년 이상 (32점)'];
+		$account[] = [17, '15년 이상 (17점)'];
+		$family = [];
+		for ($people = 0; $people <= 6; $people++) {
+			$family[] = [5 * $people + 5, sprintf('%d명%s (%d점)', $people, $people === 6 ? ' 이상' : '', 5 * $people + 5)];
+		}
+		$spouse = [[0, '없음 (0점)'], [1, '1년 미만 (1점)'], [2, '1년 이상 2년 미만 (2점)'], [3, '2년 이상 (3점)']];
+		$form = '<form class="bm-calc" data-calc="score" novalidate><div class="bm-calc__fields">'
+			. '<label>무주택 기간<select name="homeless">' . blog_calculator_options($homeless) . '</select></label>'
+			. '<label>부양가족 수<select name="family">' . blog_calculator_options($family) . '</select></label>'
+			. '<label>청약통장 가입 기간<select name="account">' . blog_calculator_options($account) . '</select></label>'
+			. '<label>배우자 청약통장 가입 기간<select name="spouse">' . blog_calculator_options($spouse) . '</select></label>'
+			. '</div><div class="bm-calc__result" aria-live="polite"><dl>'
+			. '<div><dt>총점(84점 만점)</dt><dd data-out="total">-</dd></div>'
+			. '<div><dt>무주택 기간(32점)</dt><dd data-out="homeless">-</dd></div>'
+			. '<div><dt>부양가족(35점)</dt><dd data-out="family">-</dd></div>'
+			. '<div><dt>청약통장(17점)</dt><dd data-out="account">-</dd></div>'
+			. '</dl></div></form>';
+	}
+	return $form . '<noscript><p>계산기는 자바스크립트를 켜야 동작합니다. 아래 표로 직접 계산할 수 있습니다.</p></noscript><script>' . BLOG_CALCULATOR_JS . '</script>';
+}
+
+const BLOG_CALCULATOR_JS = <<<'JS'
+(() => {
+	const won = (value) => `${Math.round(value).toLocaleString("ko-KR")}원`;
+	const calculators = {
+		loan(form, out) {
+			const field = (name) => Number(form.elements[name].value);
+			const amount = field("amount") * 10000;
+			const rate = field("rate") / 1200;
+			const months = Math.round(field("years") * 12);
+			const rows = [];
+			if (!(amount > 0) || !(rate >= 0) || !(months >= 1) || months > 600) {
+				for (const name of ["monthly", "interest", "total"]) out(name).textContent = "-";
+				out("schedule").replaceChildren();
+				return;
+			}
+			const method = form.elements.method.value;
+			const level = rate === 0 ? amount / months : (amount * rate) / (1 - (1 + rate) ** -months);
+			let balance = amount;
+			let interestPaid = 0;
+			let first = 0;
+			let last = 0;
+			for (let month = 1; month <= months; month++) {
+				const interest = balance * rate;
+				const principal =
+					method === "annuity" ? level - interest : method === "principal" ? amount / months : month === months ? amount : 0;
+				if (month === 1) first = principal + interest;
+				last = principal + interest;
+				balance = Math.max(0, balance - principal);
+				interestPaid += interest;
+				const year = Math.ceil(month / 12) - 1;
+				rows[year] ??= { principal: 0, interest: 0, balance: 0 };
+				rows[year].principal += principal;
+				rows[year].interest += interest;
+				rows[year].balance = balance;
+			}
+			out("monthly").textContent =
+				method === "annuity"
+					? won(first)
+					: method === "principal"
+						? `첫 달 ${won(first)}, 마지막 달 ${won(last)}`
+						: `매달 이자 ${won(amount * rate)}, 만기에 원금 ${won(amount)}`;
+			out("interest").textContent = won(interestPaid);
+			out("total").textContent = won(amount + interestPaid);
+			out("schedule").replaceChildren(
+				...rows.map((row, index) => {
+					const line = document.createElement("tr");
+					for (const text of [`${index + 1}년차`, won(row.principal), won(row.interest), won(row.balance)]) {
+						line.appendChild(document.createElement("td")).textContent = text;
+					}
+					return line;
+				}),
+			);
+		},
+		score(form, out) {
+			const field = (name) => Number(form.elements[name].value);
+			const account = Math.min(17, field("account") + field("spouse"));
+			out("homeless").textContent = `${field("homeless")}점`;
+			out("family").textContent = `${field("family")}점`;
+			out("account").textContent = `${account}점`;
+			out("total").textContent = `${field("homeless") + field("family") + account}점`;
+		},
+	};
+	for (const form of document.querySelectorAll("form.bm-calc")) {
+		const run = () => calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
+		form.addEventListener("input", run);
+		form.addEventListener("submit", (event) => event.preventDefault());
+		run();
+	}
+})();
+JS;

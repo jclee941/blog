@@ -180,6 +180,9 @@ ensure_page() {
 }
 ensure_page about "소개"
 ensure_page subscribe "구독"
+# Tools: the body is the explanation; blog-calculator.php adds the calculator above it.
+ensure_page loan-calculator "대출 이자 계산기"
+ensure_page housing-subscription-score "청약 가점 계산기"
 ensure_page contact "문의" open
 ensure_page privacy-policy "개인정보처리방침"
 wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --name=privacy-policy --field=ID | head -n 1)" >/dev/null
@@ -187,7 +190,7 @@ wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --n
 # Menus: the header menu (home + categories that have posts) and the footer menu (review pages).
 # Created when missing and assigned to a location only while that location is empty; items that are
 # missing are added, nothing an admin added is removed. The header order is set on every run: home,
-# the sections by post count, the evening digest, the subscribe page.
+# the sections by post count, the calculators, the subscribe page.
 cat >"$work/menus.php" <<'PHP'
 <?php
 function blog_menu(string $name, string $location): int {
@@ -241,17 +244,14 @@ foreach (wp_get_nav_menu_items($main) ?: [] as $existing) {
 		wp_delete_post((int) $existing->ID, true);
 	}
 }
-// The evening digest is the low-volume way to follow the blog: it closes the sections, even before
-// its first post.
-$digest = get_category_by_slug('digest');
 $terms = get_terms([
 	'taxonomy' => 'category',
 	'hide_empty' => true,
-	'exclude' => array_merge($hidden, $digest instanceof WP_Term ? [(int) $digest->term_id] : []),
+	'exclude' => $hidden,
 	'orderby' => 'count',
 	'order' => 'DESC',
 ]);
-foreach (array_merge(is_array($terms) ? $terms : [], $digest instanceof WP_Term ? [$digest] : []) as $term) {
+foreach (is_array($terms) ? $terms : [] as $term) {
 	blog_menu_item($main, [
 		'object' => 'category',
 		'object_id' => (int) $term->term_id,
@@ -261,18 +261,21 @@ foreach (array_merge(is_array($terms) ? $terms : [], $digest instanceof WP_Term 
 	]);
 	$order[] = 'category:' . (int) $term->term_id;
 }
-$subscribe = get_page_by_path('subscribe');
-if ($subscribe instanceof WP_Post) {
-	blog_menu_item($main, [
-		'object' => 'page',
-		'object_id' => (int) $subscribe->ID,
-		'menu-item-type' => 'post_type',
-		'menu-item-object' => 'page',
-		'menu-item-object-id' => (int) $subscribe->ID,
-	]);
-	$order[] = 'page:' . (int) $subscribe->ID;
+foreach (['loan-calculator', 'housing-subscription-score', 'subscribe'] as $slug) {
+	$page = get_page_by_path($slug);
+	if ($page instanceof WP_Post) {
+		blog_menu_item($main, [
+			'object' => 'page',
+			'object_id' => (int) $page->ID,
+			'menu-item-type' => 'post_type',
+			'menu-item-object' => 'page',
+			'menu-item-object-id' => (int) $page->ID,
+		]);
+		$order[] = 'page:' . (int) $page->ID;
+	}
 }
 blog_menu_order($main, $order);
+$subscribe = get_page_by_path('subscribe');
 $footer = blog_menu('푸터', 'bm_footer');
 // The footer has its own subscribe column, so the page this script once listed here is taken out.
 foreach (wp_get_nav_menu_items($footer) ?: [] as $existing) {

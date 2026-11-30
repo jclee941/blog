@@ -79,7 +79,7 @@ function blog_index_stats(int $sample = 10): array|WP_Error {
 		'order' => 'DESC',
 		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
 		'date_query' => [['column' => 'post_date_gmt', 'before' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
-	] + blog_digest_exclusion());
+	] + blog_unindexed_exclusion());
 	if (!$posts) {
 		return ['checked' => 0, 'indexed' => 0, 'states' => []];
 	}

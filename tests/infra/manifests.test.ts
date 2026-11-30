@@ -498,7 +498,7 @@ describe("blog runtime", () => {
       named(cronJobs, "blog-daily").spec.suspend,
       named(cronJobs, "blog-daily").spec["successfulJobsHistoryLimit"],
     ]).toEqual([undefined, 6]);
-    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7,10,13,16,19,21 * * *");
+    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7,19 * * *");
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({

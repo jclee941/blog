@@ -71,6 +71,11 @@ How the post should read:
   different facts or figures (a count, a date, an amount), state the
   difference plainly and attribute each version to its outlet instead of
   picking one.
+- When one of the sources is a government ministry's own press release (a
+  "go.kr" page), treat it as the primary source: take who qualifies, the dates,
+  the amounts and how to apply or check from it, and link it in the section
+  that explains them. Use the outlets for context and for what the release
+  leaves out, and say so when an outlet's figure differs from the release.
 - Write as an editor who read the news, not as a system that collected it.
   Never mention how the news was gathered, previews, snapshots, crawling,
   missing or mixed source text, or that a detail is "only in the headline".

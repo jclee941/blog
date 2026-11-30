@@ -3,7 +3,7 @@
 Writes for "오늘의 온도". Picks a trending topic (Google Trends KR, then own feed clusters, then Google News),
 collects the news pages behind it, generates one Korean post through the CPA
 (OpenAI-compatible) endpoint, validates it and publishes it to WordPress through
-the REST API. Production runs six times a day (`10 7,10,13,16,19,21 * * *` KST) with hourly job keys
+the REST API. Production runs twice a day (`10 7,19 * * *` KST) with hourly job keys
 (`PUBLISH_PERIOD=hour`). Run from the package root (`/app` in the container).
 
 ```sh
@@ -41,7 +41,7 @@ bun test --timeout 30000 ./tests/automation
 | `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
 | `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                     |
 | `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                  |
-| `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category) for the feed database                                                   |
+| `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category, `official`) for the feed database                                       |
 | `FEED_RETENTION_HOURS`                                                                                                 | `168`; items older than this are deleted from `feeds.sqlite` (max 720)                                                         |
 | `FEED_WINDOW_HOURS`                                                                                                    | `12`; recent items clustered into stories (max 72)                                                                             |
 | `FEED_TOPICS`                                                                                                          | `true`; ask the feed database for stories after Trends; accepts `true` or `false`                                              |
@@ -131,7 +131,7 @@ A succeeded key replays its result without another post or image upload.
 `MAX_NEW_ARTICLES=1` limits operator runs within the selected period; `0` disables
 creation even with `--force-new`.
 
-The deployed `daily` CronJob runs six times a day at minute 10 (`10 7,10,13,16,19,21 * * *`,
+The deployed `daily` CronJob runs twice a day at minute 10 (`10 7,19 * * *`,
 `Asia/Seoul`). Its `Forbid` policy prevents overlap, and its 3000-second active
 deadline stays below the 3600-second publishing period. The `digest` CronJob runs at
 21:30 (`30 21 * * *`) and posts one summary of that Korean day's articles under key
@@ -154,7 +154,8 @@ not override `MAX_NEW_ARTICLES=0`.
 stores new items in `feeds.sqlite` under `BLOG_DATA_DIR` and deletes items older than
 `FEED_RETENTION_HOURS`. It needs no model key or WordPress credential and skips the writer
 lease. Per-feed failures are reported in the result, not fatal, and `stale` lists outlets whose
-feed answered without one item of the last 24 hours. When Trends has no
+feed answered without one item of the last 24 hours (feeds marked `official` are exempt: a
+ministry publishes nothing over a weekend). When Trends has no
 eligible topic and `FEED_TOPICS=true`, daily selection clusters the last `FEED_WINDOW_HOURS`
 of items: headlines sharing two uncommon words form a story, and a story needs two distinct
 outlets. At most six clusters are tried, with the same safety, coverage and rejection checks,

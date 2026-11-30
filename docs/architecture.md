@@ -278,7 +278,7 @@ link and `CollectionPage` JSON-LD; the paginated front page gets its own canonic
 with at least `BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical
 and `CollectionPage` JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the
 tag sitemap; thinner tags stay `noindex,follow` and out of the sitemap. The homepage surfaces up to
-12 topic hubs directly, excludes `digest`, and shows 16 posts (1 lead + 15 cards); posts link to 6
+12 topic hubs directly (tags with 5+ indexable posts), excludes the unindexed categories, and shows 16 posts (1 lead + 15 cards); posts link to 6
 related articles without leaking per-post thin tag links. A Google News sitemap of the last 48 hours
 is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap (which adds
 `lastmod` to index and taxonomy entries and excludes non-indexable categories), and every non-digest
@@ -336,9 +336,9 @@ unused `releases` table from the retired static site; existing databases keep it
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
 command `["bun","run","job:daily"]`; Kubernetes calls `bun automation/cli.ts daily` directly
-six times a day at minute 10
-(`10 7,10,13,16,19,21 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
-active deadline 3000 seconds, below the 3600-second period). The daily pod failure policy
+twice a day at minute 10
+(`10 7,19 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
+active deadline 3000 seconds, below the hourly job-key period). The daily pod failure policy
 fails the Job on exit `42`; other failures use the normal retry budget of two.
 CronJob `digest` runs `bun automation/cli.ts digest` at 21:30 (`30 21 * * *`, `Asia/Seoul`,
 active deadline 900 seconds, the same exit-`42` pod failure policy). It needs only the
