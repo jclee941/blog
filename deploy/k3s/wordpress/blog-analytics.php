@@ -83,45 +83,53 @@ function blog_index_stats(int $sample = 10): array|WP_Error {
 	if (!$posts) {
 		return ['checked' => 0, 'indexed' => 0, 'states' => []];
 	}
-	$failed = static fn (int|string $upstream): WP_Error => new WP_Error('blog_index_report_failed', 'index report failed', ['status' => 502, 'upstream' => $upstream]);
-	$checked = 0;
-	$indexed = 0;
+	$checks = blog_inspect_urls(array_map('get_permalink', $posts));
+	if (is_wp_error($checks)) {
+		return $checks;
+	}
 	$states = [];
+	$indexed = 0;
+	foreach ($checks as $result) {
+		if ($result['verdict'] === 'PASS') {
+			$indexed++;
+		} else {
+			$state = $result['coverage'];
+			$states[$state] = ($states[$state] ?? 0) + 1;
+		}
+	}
+	arsort($states);
+	return ['checked' => count($checks), 'indexed' => $indexed, 'states' => $states];
+}
+
+// Keep URL keys so a partial response can never be paired with a different article on retry.
+function blog_inspect_urls(array $urls): array|WP_Error {
+	$checks = [];
 	$upstream = 0;
 	try {
-		// The same authorized client Site Kit uses for its own Search Console calls.
 		$context = new Google\Site_Kit\Context(GOOGLESITEKIT_PLUGIN_MAIN_FILE);
 		$http = (new Google\Site_Kit\Core\Authentication\Authentication($context))->get_oauth_client()->get_client()->authorize();
 		$property = (string) (get_option('googlesitekit_search-console_settings')['propertyID'] ?? '');
-		foreach ($posts as $post) {
-			$response = $http->request('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
-				'json' => ['inspectionUrl' => get_permalink($post), 'siteUrl' => $property, 'languageCode' => 'ko'],
-				'http_errors' => false,
-				'timeout' => 25,
-				'connect_timeout' => 8,
-			]);
-			$upstream = $response->getStatusCode();
-			$result = json_decode((string) $response->getBody(), true)['inspectionResult']['indexStatusResult'] ?? null;
-			if (!is_array($result)) {
-				continue;
+		foreach ($urls as $url) {
+			try {
+				$response = $http->request('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
+					'json' => ['inspectionUrl' => $url, 'siteUrl' => $property, 'languageCode' => 'ko'],
+					'http_errors' => false,
+					'timeout' => 25,
+					'connect_timeout' => 8,
+				]);
+				$upstream = $response->getStatusCode();
+				$result = json_decode((string) $response->getBody(), true)['inspectionResult']['indexStatusResult'] ?? [];
+				if ($upstream === 200 && isset($result['verdict'])) {
+					$checks[$url] = ['verdict' => $result['verdict'], 'coverage' => $result['coverageState'] ?? $result['verdict']];
+				}
+			} catch (Throwable $error) {
+				$upstream = $error::class;
 			}
-			$checked++;
-			if (($result['verdict'] ?? '') === 'PASS') {
-				$indexed++;
-				continue;
-			}
-			$state = (string) ($result['coverageState'] ?? 'unknown');
-			$states[$state] = ($states[$state] ?? 0) + 1;
 		}
 	} catch (Throwable $error) {
-		// Site Kit internals and the Google API are third-party: any failure becomes the 502.
-		return $failed($error::class);
+		$upstream = $error::class;
 	}
-	if (!$checked) {
-		return $failed($upstream);
-	}
-	arsort($states);
-	return ['checked' => $checked, 'indexed' => $indexed, 'states' => $states];
+	return $checks ?: new WP_Error('blog_index_report_failed', 'index report failed', ['status' => 502, 'upstream' => $upstream]);
 }
 
 /**
@@ -173,6 +181,129 @@ function blog_visitor_stats(string $from, string $to): array|WP_Error {
 			'views' => (int) $row['metricValues'][0]['value'],
 		], $pages),
 	];
+}
+
+// Search Console only discloses some queries. At the report limit both counts are lower bounds.
+function blog_visibility_window(string $from, string $to): array {
+	$range = ['startDate' => $from, 'endDate' => $to];
+	$pages = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => 'page', 'limit' => 1000]);
+	$queries = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => ['query', 'page'], 'limit' => 1000]);
+	$rows = blog_ga4_rows($range + [
+		'metrics' => [['name' => 'eventCount']],
+		'dimensions' => [['name' => 'eventName']],
+		'limit' => 10000,
+	]);
+	$events = null;
+	if (!is_wp_error($rows) && count($rows) < 10000) {
+		$events = ['article_tool_schedule_click' => 0, 'article_tool_score_click' => 0, 'article_tool_loan_click' => 0];
+		foreach ($rows as $row) {
+			$name = $row['dimensionValues'][0]['value'];
+			if (isset($events[$name])) {
+				$events[$name] = (int) $row['metricValues'][0]['value'];
+			}
+		}
+	}
+	$housing = null;
+	$housingPages = [];
+	$subscriptionPages = [];
+	if (!is_wp_error($queries)) {
+		$housing = [];
+		foreach ($queries as $row) {
+			$query = $row['keys'][0];
+			if ($row['impressions'] > 0 && preg_match('/청약|분양|주택|아파트|전세|디딤돌|주담대/u', $query)
+				&& !preg_match('/공모주|공모\s*청약|상장|IPO|증거금/iu', $query)) {
+				$housing[$query] = ($housing[$query] ?? 0) + (int) $row['impressions'];
+				$housingPages[$row['keys'][1]] = true;
+				if (preg_match('/청약|분양/u', $query)) {
+					$subscriptionPages[$row['keys'][1]] = true;
+				}
+			}
+		}
+		arsort($housing);
+	}
+	return [
+		'from' => $from, 'to' => $to,
+		'pages' => is_wp_error($pages) ? null : count(array_filter($pages, static fn ($row) => $row['impressions'] > 0)),
+		'pageLimit' => !is_wp_error($pages) && count($pages) === 1000,
+		'housingQueries' => $housing === null ? null : count($housing),
+		'housingPages' => $housing === null ? null : count($housingPages),
+		'subscriptionPages' => $housing === null ? null : count($subscriptionPages),
+		'queryLimit' => !is_wp_error($queries) && count($queries) === 1000,
+		'housingImpressions' => $housing === null ? null : array_sum($housing),
+		'examples' => $housing === null ? [] : array_slice($housing, 0, 3, true),
+		'events' => $events,
+		'received' => !is_wp_error($pages) && !is_wp_error($queries) && $events !== null,
+	];
+}
+
+function blog_visibility_cohort(DateTimeImmutable $now): array {
+	$today = $now->format('Y-m-d');
+	$state = get_option('blog_visibility_cohort_v1', []);
+	if (!$state) {
+		$state = ['start' => $today, 'next' => $today, 'urls' => []];
+		foreach ([
+			'gochang-desian-regional-apartments' => '고창 기사',
+			'jamsil-raemian-ipark-resupply' => '잠실 기사',
+			'housing-subscription-schedule' => '청약 일정',
+			'housing-subscription-score' => '가점 계산기',
+			'loan-calculator' => '대출 계산기',
+		] as $slug => $label) {
+			$state['urls'][home_url("/$slug/")] = ['day' => $today, 'label' => $label, 'checks' => []];
+		}
+	}
+	// Enroll the first indexable post of each finished Korean day. A missed job resumes at next.
+	for ($i = 0; $i < 7 && $state['next'] < $today; $i++) {
+		$day = $state['next'];
+		$posts = get_posts([
+			'post_type' => 'post', 'post_status' => 'publish', 'has_password' => false,
+			'numberposts' => 1, 'orderby' => ['date' => 'ASC', 'ID' => 'ASC'],
+			'date_query' => [['after' => "$day 00:00:00", 'before' => "$day 23:59:59", 'inclusive' => true]],
+		] + blog_unindexed_exclusion());
+		if ($posts) {
+			$post = $posts[0];
+			$state['urls'][get_permalink($post)] ??= ['day' => $day, 'post' => $post->ID, 'label' => "#$post->ID", 'checks' => []];
+		}
+		$state['next'] = (new DateTimeImmutable($day, $now->getTimezone()))->modify('+1 day')->format('Y-m-d');
+	}
+	$due = [];
+	foreach ($state['urls'] as $url => $entry) {
+		$age = (int) (new DateTimeImmutable($entry['day'], $now->getTimezone()))->diff($now)->days;
+		if (isset($entry['post'], $entry['checks'][14]) && $age > 60) {
+			unset($state['urls'][$url]);
+			continue;
+		}
+		if ($age >= 14 && !isset($entry['checks'][7])) {
+			// An inspection today cannot reconstruct what Google knew a week ago.
+			$state['urls'][$url]['checks'][7] = ['date' => $today, 'coverage' => '미관측'];
+		}
+		foreach ([7, 14] as $day) {
+			if ($age >= $day && !isset($state['urls'][$url]['checks'][$day])) {
+				$due[$url] = $day;
+				break;
+			}
+		}
+	}
+	// Give never-attempted URLs priority over retrying a broken one. Keep the job within its budget.
+	$lastAttempt = static fn (string $url): string => ($state['urls'][$url]['attemptDay'] ?? 0) === $due[$url] ? $state['urls'][$url]['attempt'] : '';
+	uksort($due, static fn ($a, $b) => strcmp($lastAttempt($a), $lastAttempt($b)));
+	$batch = array_slice($due, 0, 8, true);
+	$checked = $batch ? blog_inspect_urls(array_keys($batch)) : [];
+	$observations = [];
+	foreach ($batch as $url => $day) {
+		$state['urls'][$url]['attempt'] = $today;
+		$state['urls'][$url]['attemptDay'] = $day;
+		if (!is_wp_error($checked) && isset($checked[$url])) {
+			$state['urls'][$url]['checks'][$day] = ['date' => $today] + $checked[$url];
+		}
+	}
+	// A retry after Telegram fails must still report today's completed observations.
+	foreach ($state['urls'] as $url => $entry) {
+		if (($entry['attempt'] ?? '') === $today) {
+			$observations[$url] = $entry;
+		}
+	}
+	update_option('blog_visibility_cohort_v1', $state, false);
+	return ['start' => $state['start'], 'observations' => $observations, 'attempted' => count($batch), 'pending' => count($due) - (is_wp_error($checked) ? 0 : count($checked))];
 }
 
 // Visitor figures are business data: administrators only (an application password works, the

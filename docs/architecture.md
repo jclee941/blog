@@ -294,6 +294,12 @@ The link is rendered for existing articles as well as new ones. The home page li
 subscription calendar and displays its weekly summary while the stored block is fresh and
 belongs to the current Korean week.
 
+The 22:00 KST visitor report tracks both pilot articles (Jamsil and Gochang), the three tool
+pages, and one eligible article per publication day. It checks the same URLs at 7 and 14 days,
+records the actual inspection date in WordPress, and reports Search Console visibility and GA4
+article-to-tool clicks by destination. The first full 28-day window starts the day after the pilot
+is enrolled and is evaluated after the search reporting delay.
+
 ## Exported storage interface
 
 ```typescript
