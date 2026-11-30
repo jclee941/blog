@@ -129,6 +129,9 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
   Trends, then the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); none -> `skipped`.
   Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within non-lasting candidates.
+  `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
+  2026-11-30); their published posts, the digest and their archives are noindex and out of the
+  sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.

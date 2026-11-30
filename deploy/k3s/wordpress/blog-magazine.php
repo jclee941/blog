@@ -574,11 +574,12 @@ add_action('generate_after_entry_content', function () {
 // --- Footer --------------------------------------------------------------------------------------
 
 // Categories left out of the header menu (wp-setup.sh) and the footer list: the default category,
-// the leftover "작업 자동화" from the blog's earlier technical posts and "트렌드", which the six
-// sections replaced. Their posts and archive URLs stay published.
+// the leftover "작업 자동화" from the blog's earlier technical posts, "트렌드", which the six
+// sections replaced, and the sections the worker no longer writes (TOPIC_EXCLUDE: 연예, 스포츠).
+// Their posts and archive URLs stay published.
 function blog_nav_hidden_category_ids(): array {
 	$ids = [(int) get_option('default_category')];
-	foreach (['automation', 'trends'] as $slug) {
+	foreach (['automation', 'trends', 'entertainment', 'sports'] as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {
 			$ids[] = (int) $category->term_id;

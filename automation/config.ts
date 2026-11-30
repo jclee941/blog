@@ -61,6 +61,18 @@ const EnvSchema = z.object({
   TRENDS_MAX_CANDIDATES: positive.max(20).default(8),
   // Safe candidates the classifier places in this category are tried first; "none" keeps feed order.
   TOPIC_PRIORITY: z.enum(["none", ...TopicCategorySchema.options]).default("economy"),
+  // Safe candidates the classifier places in these categories are never written (comma list; empty:
+  // none). Celebrity news and match reports added no value of their own (AdSense review 2026-11-30).
+  TOPIC_EXCLUDE: z
+    .string()
+    .default("entertainment,sports")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(TopicCategorySchema)),
   GOOGLE_NEWS_FALLBACK: z
     .enum(["true", "false"])
     .default("true")

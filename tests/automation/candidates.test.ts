@@ -291,6 +291,27 @@ test.each([
   },
 );
 
+test.each([
+  [["entertainment", "sports"], { [A]: "entertainment", [B]: "tech" }, "b"],
+  [["entertainment", "sports"], { [A]: "sports", [B]: "economy" }, "b"],
+  [[], { [A]: "entertainment", [B]: "tech" }, "a"],
+] as const)(
+  "excluded categories %o with classifier categories %o publish the candidate from news/%s",
+  async (exclude, categories, prefix) => {
+    const f = await candidatesFixture();
+    f.state.modelCategories = categories;
+    await run(
+      { command: "daily" },
+      { ...f.env, TOPIC_PRIORITY: "none", TOPIC_EXCLUDE: [...exclude] },
+    );
+    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+    expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
+      `${f.server.url}news/${prefix}1`,
+      `${f.server.url}news/${prefix}2`,
+    ]);
+  },
+);
+
 function assertNever(value: never): never {
   throw new Error(`unexpected test stage ${String(value)}`);
 }
