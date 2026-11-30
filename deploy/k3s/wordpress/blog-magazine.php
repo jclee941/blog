@@ -524,12 +524,33 @@ add_action('generate_after_entry_content', function () {
 	echo '</div></aside>';
 }, 4);
 
-// Related posts: shared tags first, then same-category posts closest in publish date (before and
+// Housing needs a subject match: generic economy tags and IPO "청약" are not housing evidence.
+function bm_is_housing_post(WP_Post $post): bool {
+	$subject = blog_plain_text($post->post_title . ' ' . $post->post_excerpt);
+	return preg_match('/아파트|주택|청약홈|재건축|재개발|입주자\s*모집/u', $subject) === 1
+		&& preg_match('/청약|분양|재공급|입주자\s*모집|주택\s*공급|신규\s*택지|가구\s*(?:규모로\s*)?(?:공급|조성)/u', $subject) === 1;
+}
+
+// Other related posts: shared tags first, then same-category posts closest in publish date (before and
 // after), then the latest posts; never the current one. Picking by date proximity instead of
 // "latest three" gives every post its own neighbors, so older posts keep receiving internal links.
 function bm_related_ids(int $current): array {
 	$time = (int) get_post_time('U', true, $current);
 	$distance = fn (int $id): int => abs((int) get_post_time('U', true, $id) - $time);
+	$post = get_post($current);
+	if ($post instanceof WP_Post && bm_is_housing_post($post)) {
+		// Bound the scan and re-evaluate current text on every request; no saved positive matches.
+		$candidates = get_posts([
+			'numberposts' => 200, 'post_type' => 'post', 'post_status' => 'publish',
+			'exclude' => [$current], 'orderby' => ['date' => 'DESC', 'ID' => 'DESC'],
+			'has_password' => false,
+			'update_post_meta_cache' => false, 'update_post_term_cache' => false,
+		] + blog_unindexed_exclusion());
+		$housing = array_map(fn (WP_Post $candidate): int => $candidate->ID,
+			array_filter($candidates, 'bm_is_housing_post'));
+		usort($housing, fn (int $a, int $b): int => [$distance($a), $a] <=> [$distance($b), $b]);
+		return array_slice($housing, 0, 6);
+	}
 	$ids = [];
 	$take = function (array $found) use (&$ids): void {
 		$ids = array_slice(array_values(array_unique(array_merge($ids, $found))), 0, 6);

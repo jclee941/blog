@@ -111,11 +111,70 @@ test("the four blocks reach WordPress with what the calculators read and outside
   expect(block("housing-schedule")).toContain('href="https://www.applyhome.co.kr/notice/1"');
   expect(block("housing-schedule")).toContain("&lt;b&gt;지난주&lt;/b&gt; 단지");
   expect(block("housing-schedule")).not.toContain("<b>지난주");
-  expect(block("housing-scores")).toContain(' data-cutoff="35"');
+  expect(block("housing-scores")).toContain(
+    '<span data-cutoff="35" data-plan="84㎡A">84㎡A 35점</span>',
+  );
+  expect(block("housing-scores")).not.toMatch(/<tr[^>]*data-cutoff=/);
   expect(block("loan-didimdol").match(/data-rate=/g)).toHaveLength(12);
   expect(block("loan-didimdol")).toContain('data-rate="2.3" data-years="10"');
   expect(block("loan-jeonse")).toContain('data-rate="4.44" data-years="2" data-method="bullet"');
   expect(block("loan-jeonse")).not.toContain("산업은행");
+});
+
+test("winning score markup exposes each plan's cutoff without marking the whole complex", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAptLttotPblancScore"] = [
+    ["059.9000A", 61],
+    ["059.9000B", 58],
+    ["073.9000A", 55],
+    ["073.9000T", 44],
+    ["084.9000A", 67],
+    ["084.9000B", 64],
+    ["101.9000", 69],
+  ].map(([type, lowest]) => ({
+    HOUSE_MANAGE_NO: "2",
+    HOUSE_TY: type,
+    RESIDE_SENM: "해당지역",
+    LWET_SCORE: lowest,
+    TOP_SCORE: 74,
+  }));
+
+  await run({ command: "opendata" }, f.env);
+
+  const markup = f.wp.data["housing-scores"] ?? "";
+  expect(
+    [...markup.matchAll(/<span data-cutoff="(\d+)" data-plan="([^"]+)">/g)].map(
+      ([, cutoff, plan]) => ({ cutoff, plan }),
+    ),
+  ).toEqual([
+    { cutoff: "61", plan: "59㎡A" },
+    { cutoff: "58", plan: "59㎡B" },
+    { cutoff: "55", plan: "73㎡A" },
+    { cutoff: "44", plan: "73㎡T" },
+    { cutoff: "67", plan: "84㎡A" },
+    { cutoff: "64", plan: "84㎡B" },
+    { cutoff: "69", plan: "101㎡" },
+  ]);
+  expect(markup).not.toMatch(/<tr[^>]*data-cutoff=/);
+});
+
+test("winning plan labels cannot inject HTML or attributes", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAptLttotPblancScore"] = [
+    {
+      HOUSE_MANAGE_NO: "2",
+      HOUSE_TY: '73"<img src=x onerror=alert(1)>&',
+      RESIDE_SENM: "해당지역",
+      LWET_SCORE: 44,
+      TOP_SCORE: 60,
+    },
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  expect(f.wp.data["housing-scores"]).toContain(
+    '<span data-cutoff="44" data-plan="73&quot;&lt;img src=x onerror=alert(1)&gt;&amp;">73&quot;&lt;img src=x onerror=alert(1)&gt;&amp; 44점</span>',
+  );
 });
 
 test("a source that refuses keeps its block out while the others are stored", async () => {
@@ -380,6 +439,7 @@ test("winning scores keep the plans with a score among applicants living in the 
   expect(
     cutoffs([
       row("084.9100", "해당지역", 69, 74),
+      row("084.9100", "해당지역", 70, 73),
       row("084.8200", "해당지역", 67, 70),
       row("059.9000A", "해당지역", 47, 53),
       row("059.9000A", "기타지역", 30, 40),
@@ -390,7 +450,8 @@ test("winning scores keep the plans with a score among applicants living in the 
     lowest: 47,
     highest: 74,
     plans: [
-      { plan: "84㎡", lowest: 67 },
+      { plan: "84㎡ (084.9100)", lowest: 69 },
+      { plan: "84㎡ (084.8200)", lowest: 67 },
       { plan: "59㎡A", lowest: 47 },
     ],
   });

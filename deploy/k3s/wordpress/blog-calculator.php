@@ -54,11 +54,11 @@ function blog_calculator(string $kind): string {
 		}
 		$spouse = [[0, '없음 (0점)'], [1, '1년 미만 (1점)'], [2, '1년 이상 2년 미만 (2점)'], [3, '2년 이상 (3점)']];
 		$form = '<form class="bm-calc" data-calc="score" novalidate><div class="bm-calc__fields">'
-			. '<label>무주택 기간<select name="homeless">' . blog_calculator_options($homeless) . '</select></label>'
-			. '<label>부양가족 수<select name="family">' . blog_calculator_options($family) . '</select></label>'
-			. '<label>청약통장 가입 기간<select name="account">' . blog_calculator_options($account) . '</select></label>'
-			. '<label>배우자 청약통장 가입 기간<select name="spouse">' . blog_calculator_options($spouse) . '</select></label>'
-			. '</div><div class="bm-calc__result" aria-live="polite"><dl>'
+			. '<label>무주택 기간 (필수)<select name="homeless" required><option value="">선택해 주세요</option>' . blog_calculator_options($homeless) . '</select></label>'
+			. '<label>부양가족 수 (필수)<select name="family" required><option value="">선택해 주세요</option>' . blog_calculator_options($family) . '</select></label>'
+			. '<label>청약통장 가입 기간 (필수)<select name="account" required><option value="">선택해 주세요</option>' . blog_calculator_options($account) . '</select></label>'
+			. '<label>배우자 청약통장 가입 기간 (선택)<select name="spouse">' . blog_calculator_options($spouse) . '</select></label>'
+			. '</div><div class="bm-calc__result" aria-live="polite"><p data-out="conditions"></p><dl>'
 			. '<div><dt>총점(84점 만점)</dt><dd data-out="total">-</dd></div>'
 			. '<div><dt>무주택 기간(32점)</dt><dd data-out="homeless">-</dd></div>'
 			. '<div><dt>부양가족(35점)</dt><dd data-out="family">-</dd></div>'
@@ -139,6 +139,17 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 			);
 		},
 		score(form, out) {
+			const complete = ["homeless", "family", "account"].every((name) => form.elements[name].value !== "");
+			for (const table of document.querySelectorAll("table.bm-cutoffs")) {
+				for (const match of table.querySelectorAll(".is-reached")) match.classList.remove("is-reached");
+				for (const summary of table.querySelectorAll(".bm-calc__plans")) summary.remove();
+				if (table.previousElementSibling?.matches(".bm-calc__match")) table.previousElementSibling.remove();
+			}
+			out("conditions").textContent = complete ? "" : "필수 항목 세 가지를 모두 선택하면 총점과 주택형별 비교 결과가 표시됩니다.";
+			if (!complete) {
+				for (const name of ["homeless", "family", "account", "total"]) out(name).textContent = "-";
+				return;
+			}
 			const field = (name) => Number(form.elements[name].value);
 			const account = Math.min(17, field("account") + field("spouse"));
 			const total = field("homeless") + field("family") + account;
@@ -146,16 +157,28 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 			out("family").textContent = `${field("family")}점`;
 			out("account").textContent = `${account}점`;
 			out("total").textContent = `${total}점`;
-			// Recent winning scores (a data block of blog-opendata.php): the rows this score reaches are
-			// marked and counted above the table.
-			const rows = [...document.querySelectorAll("table.bm-cutoffs tr[data-cutoff]")];
-			const table = rows[0]?.closest("table");
-			if (!table) return;
-			const reached = rows.filter((row) => row.classList.toggle("is-reached", total >= Number(row.dataset.cutoff)));
-			const note = table.previousElementSibling?.matches(".bm-calc__match")
-				? table.previousElementSibling
-				: table.insertAdjacentElement("beforebegin", Object.assign(document.createElement("p"), { className: "bm-calc__match" }));
-			note.textContent = `내 가점 ${total}점은 아래 ${rows.length}개 단지 가운데 ${reached.length}곳에서 최저 당첨 가점 이상입니다.`;
+			// Only individually identified housing plans can be compared; older rows remain historical data.
+			for (const table of document.querySelectorAll("table.bm-cutoffs")) {
+				let planCount = 0;
+				let reachedCount = 0;
+				for (const row of table.querySelectorAll("tbody tr")) {
+					const plans = [...row.querySelectorAll("span[data-cutoff][data-plan]")];
+					if (plans.length === 0) continue;
+					const reached = plans.filter((plan) => plan.classList.toggle("is-reached", total >= Number(plan.dataset.cutoff)));
+					planCount += plans.length;
+					reachedCount += reached.length;
+					const summary = document.createElement("small");
+					summary.className = "bm-calc__plans";
+					summary.textContent = `${plans.length}개 주택형 중 ${reached.length}개${reached.length ? ` · ${reached.map((plan) => plan.dataset.plan).join(", ")}` : ""}`;
+					plans[0].parentElement.appendChild(summary);
+				}
+				if (planCount === 0) continue;
+				const note = document.createElement("p");
+				note.className = "bm-calc__match";
+				note.setAttribute("aria-live", "polite");
+				note.textContent = `내 가점 ${total}점은 비교 가능한 ${planCount}개 주택형 중 ${reachedCount}개의 최저 당첨 가점 이상입니다.`;
+				table.before(note);
+			}
 		},
 	};
 	for (const form of document.querySelectorAll("form.bm-calc")) {

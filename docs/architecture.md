@@ -282,8 +282,9 @@ link and `CollectionPage` JSON-LD; the paginated front page gets its own canonic
 with at least `BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical
 and `CollectionPage` JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the
 tag sitemap; thinner tags stay `noindex,follow` and out of the sitemap. The homepage surfaces up to
-12 topic hubs directly (tags with 5+ indexable posts), excludes the unindexed categories, and shows 16 posts (1 lead + 15 cards); posts link to 6
-related articles without leaking per-post thin tag links. A Google News sitemap of the last 48 hours
+12 topic hubs directly (tags with 5+ indexable posts), excludes the unindexed categories, and shows 16 posts (1 lead + 15 cards). Posts link to up to six
+related articles. Housing subscription stories can show fewer when few other stories cover housing subscriptions.
+A Google News sitemap of the last 48 hours
 is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap (which adds
 `lastmod` to index and taxonomy entries and excludes non-indexable categories), and every non-digest
 publish pings IndexNow (both the shared endpoint and Naver's own, omitting the root URL for Naver).
