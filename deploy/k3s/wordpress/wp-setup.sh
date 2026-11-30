@@ -180,7 +180,9 @@ ensure_page() {
 }
 ensure_page about "소개"
 ensure_page subscribe "구독"
-# Tools: the body is the explanation; blog-calculator.php adds the calculator above it.
+# Tools: the body is the explanation; blog-calculator.php adds the calculator above it and
+# blog-opendata.php puts the worker's data blocks where the body says [blog_data name="..."].
+ensure_page housing-subscription-schedule "아파트 청약 일정"
 ensure_page loan-calculator "대출 이자 계산기"
 ensure_page housing-subscription-score "청약 가점 계산기"
 ensure_page contact "문의" open
@@ -190,7 +192,7 @@ wp option update wp_page_for_privacy_policy "$(wp post list --post_type=page --n
 # Menus: the header menu (home + categories that have posts) and the footer menu (review pages).
 # Created when missing and assigned to a location only while that location is empty; items that are
 # missing are added, nothing an admin added is removed. The header order is set on every run: home,
-# the sections by post count, the calculators, the subscribe page.
+# the sections by post count, the tools (subscription schedule, calculators), the subscribe page.
 cat >"$work/menus.php" <<'PHP'
 <?php
 function blog_menu(string $name, string $location): int {
@@ -261,7 +263,7 @@ foreach (is_array($terms) ? $terms : [] as $term) {
 	]);
 	$order[] = 'category:' . (int) $term->term_id;
 }
-foreach (['loan-calculator', 'housing-subscription-score', 'subscribe'] as $slug) {
+foreach (['housing-subscription-schedule', 'housing-subscription-score', 'loan-calculator', 'subscribe'] as $slug) {
 	$page = get_page_by_path($slug);
 	if ($page instanceof WP_Post) {
 		blog_menu_item($main, [

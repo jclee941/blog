@@ -157,6 +157,7 @@ spec:
 ---
 # Feed collector: fills the feed database (/data/feeds.sqlite) from config/feeds.json every 15 minutes.
 # It needs no model key and no WordPress credential, only HTTPS egress (the worker NetworkPolicy).
+# The data.go.kr key serves the policy-news feed alone: without the Secret only that feed fails.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -240,6 +241,13 @@ spec:
               envFrom:
                 - configMapRef:
                     name: blog-env
+              env:
+                - name: DATA_GO_KR_SERVICE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-opendata
+                      key: DATA_GO_KR_SERVICE_KEY
+                      optional: true
               resources:
                 requests:
                   cpu: 1m
@@ -546,3 +554,127 @@ spec:
             - name: tmp
               emptyDir:
                 sizeLimit: 64Mi
+---
+# Public data blocks: reads 청약홈 and 한국주택금융공사 data from data.go.kr and stores the rendered
+# blocks in WordPress (POST /wp-json/blog/v1/data/<name>, blog-opendata.php), before the morning and
+# after the day's reception results are published. No model, no store, no writer lease.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: blog-opendata
+  namespace: blog
+  labels:
+    app.kubernetes.io/name: blog
+    app.kubernetes.io/component: worker
+spec:
+  schedule: "40 6,20 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: blog
+            app.kubernetes.io/component: worker
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: jclee-prd
+          serviceAccountName: blog-worker
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          # kube-router adds a new pod's IP to the NetworkPolicy sets about a second after start; until then
+          # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
+          initContainers:
+            - name: wait-network
+              image: registry.jclee.me/blog/app
+              command:
+                - bun
+                - -e
+                - |
+                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  for (let i = 0; i < 60; i++) {
+                    try {
+                      await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
+                      process.exit(0);
+                    } catch {
+                      await Bun.sleep(1000);
+                    }
+                  }
+                  console.error("wait-network: WordPress unreachable after 60 attempts");
+                  process.exit(1);
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: opendata
+              image: registry.jclee.me/blog/app
+              command: ["bun", "automation/cli.ts", "opendata"]
+              envFrom:
+                - configMapRef:
+                    name: blog-env
+              env:
+                # Operator Secret: one key serves every data.go.kr API the account applied for.
+                - name: DATA_GO_KR_SERVICE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-opendata
+                      key: DATA_GO_KR_SERVICE_KEY
+                # Written by the wp-setup PostSync Job; storing a block through the REST API needs both.
+                - name: WP_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_USER
+                - name: WP_APP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: blog-wp-publisher
+                      key: WP_APP_PASSWORD
+              resources:
+                requests:
+                  cpu: 1m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi

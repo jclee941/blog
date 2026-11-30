@@ -9,25 +9,29 @@ the suites drive real processes, real SQLite and rendered manifests, each throug
 
 ## WHERE TO LOOK
 
-| Suite        | Harness                                  | Notes                                                                    |
-| ------------ | ---------------------------------------- | ------------------------------------------------------------------------ |
-| `automation` | `fixture.ts`                             | One loopback `Bun.serve` plays model, sources, Trends, images, WordPress |
-| `automation` | `wordpress-fixture.ts`                   | Wire-level REST subset; `wp.posts`, lost create/media responses          |
-| `automation` | `google-news-fixture.ts`                 | RSS sections, article pages, batchexecute decode log                     |
-| `core`       | `fixtures.ts`                            | Real `BlogStore` on a temp dir; `clock.now` is the only clock            |
-| `ci`         | `sh.ts` (`sh`, `must`, `root`)           | Spawns the `.cicd` shell scripts and reads workflow YAML                 |
-| `infra`      | `manifests.test.ts`                      | `kubectl kustomize` render of every root, Zod-parsed, then asserted      |
-| `domain`     | `run-terraform-tests.sh`, `*.tftest.hcl` | Mock-provider `terraform test` on a throwaway copy of `infra/cloudflare` |
-| `domain`     | `ci.test.ts`                             | `.cicd/cloudflare/run.sh` with stubbed binaries on `PATH`                |
+| Suite        | Harness                                  | Notes                                                                            |
+| ------------ | ---------------------------------------- | -------------------------------------------------------------------------------- |
+| `automation` | `fixture.ts`                             | One loopback `Bun.serve` plays model, sources, Trends, images, WordPress         |
+| `automation` | `wordpress-fixture.ts`                   | Wire-level REST subset; `wp.posts`, lost create/media responses                  |
+| `automation` | `google-news-fixture.ts`                 | RSS sections, article pages, batchexecute decode log                             |
+| `automation` | `opendata-fixture.ts`                    | data.go.kr: odcloud tables with `cond[...]` filters and pages, gateway documents |
+| `core`       | `fixtures.ts`                            | Real `BlogStore` on a temp dir; `clock.now` is the only clock                    |
+| `ci`         | `sh.ts` (`sh`, `must`, `root`)           | Spawns the `.cicd` shell scripts and reads workflow YAML                         |
+| `infra`      | `manifests.test.ts`                      | `kubectl kustomize` render of every root, Zod-parsed, then asserted              |
+| `domain`     | `run-terraform-tests.sh`, `*.tftest.hcl` | Mock-provider `terraform test` on a throwaway copy of `infra/cloudflare`         |
+| `domain`     | `ci.test.ts`                             | `.cicd/cloudflare/run.sh` with stubbed binaries on `PATH`                        |
 
 ## CONVENTIONS
 
-- `fixture()` returns `{ env, state, wp, google, server }`. A test steers the fake services by
+- `fixture()` returns `{ env, state, wp, google, opendata, server }`. A test steers the fake services by
   setting `state` knobs before `run()`: `model` (`valid`, `invalid`, `rate`, `timeout`,
   `timeout-once`, `prose`, `linkified`, `pasted`), `unknownModels`, `stalledModels`, `servedModels`,
   `generationStatus`, `repeats` / `expandedRepeats` (body length), `feed` + `news` (trend topics),
   `modelDeny` / `modelLasting` / `modelCategories` (classifier). It records what the worker sent:
-  `models`, `responseFormats`, `generationCount`, `classifyCount`, `expansions`.
+  `models`, `responseFormats`, `generationCount`, `classifyCount`, `expansions`, `newsQueries`.
+  `opendata.tables` (odcloud rows per operation, filtered by the request's `cond[...]`) and
+  `opendata.documents` (apis.data.go.kr XML, or a status) play data.go.kr; `wp.data` holds the stored
+  data blocks and accepts only the names `blog-opendata.php` lists.
 - Default fixture env is `TOPIC_MODE=sources`, `MIN_ARTICLE_CHARS=1`, `GOOGLE_NEWS_FALLBACK=false`;
   a trend test spreads `{ ...f.env, TOPIC_MODE: "trends" }` and fills `state.feed` / `state.news`.
 - Behavior of the CLI itself (exit codes, SIGTERM, alerts, run records) is tested by spawning

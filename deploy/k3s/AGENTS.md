@@ -10,21 +10,22 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 
 ## WHERE TO LOOK
 
-| Task                              | File                                               | Notes                                                                               |
-| --------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Root resources, ConfigMaps, image | `kustomization.yaml`                               | `blog-env`, `blog-wordpress-*` generators; `images:` = bot                          |
-| Worker schedules                  | `jobs.yaml`                                        | `blog-daily` `10 7,19 * * *`, `-feeds` */15, `-digest` 21:30, `-visitors` 22:00     |
-| WordPress Deployment / Service    | `wordpress.yaml`                                   | 1 replica, surge rollout; Service `blog` keeps port 8080                            |
-| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; every claim local-path, no NFS; no backups                |
-| Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`          | PostSync; init `core.sh` copies pinned core first                                   |
-| Namespace RBAC                    | `rbac.yaml`, `serviceaccounts.yaml`                | Roles: Terraform state, connector token, `blog-wp-setup`                            |
-| Cloudflare tunnel connector       | `connector.yaml`                                   | token Secret written by `blog-connector-token-writer`                               |
-| PHP / Apache / core copy          | `wordpress/php.ini`, `apache-blog.conf`, `core.sh` | own generators for PHP and Apache; `core.sh` in scripts, `config-extra.php` in env  |
-| Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml`  | default deny both ways; shared DNS and explicit flows                               |
-| Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`         | mounted as mu-plugins / scripts ConfigMaps                                          |
-| Calculators (loan, 청약 가점)     | `wordpress/blog-calculator.php` + its two pages    | WordPress strips forms and scripts from page bodies, so the plugin renders the tool |
-| Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                     | admin `GET /wp-json/blog/v1/visitors?days=N`; nightly report adds index sample      |
-| Runner pod                        | `runner.yaml`                                      | Documented exception: host Docker socket, root                                      |
+| Task                              | File                                               | Notes                                                                                                                                     |
+| --------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Root resources, ConfigMaps, image | `kustomization.yaml`                               | `blog-env`, `blog-wordpress-*` generators; `images:` = bot                                                                                |
+| Worker schedules                  | `jobs.yaml`                                        | `blog-daily` `10 7,19 * * *`, `-feeds` */15, `-digest` 21:30, `-visitors` 22:00, `-opendata` 06:40 and 20:40                              |
+| WordPress Deployment / Service    | `wordpress.yaml`                                   | 1 replica, surge rollout; Service `blog` keeps port 8080                                                                                  |
+| Database / volumes                | `mariadb.yaml`, `storage.yaml`                     | StatefulSet PVC `Retain`; every claim local-path, no NFS; no backups                                                                      |
+| Bootstrap hook                    | `wp-setup.yaml` + `wordpress/wp-setup.sh`          | PostSync; init `core.sh` copies pinned core first                                                                                         |
+| Namespace RBAC                    | `rbac.yaml`, `serviceaccounts.yaml`                | Roles: Terraform state, connector token, `blog-wp-setup`                                                                                  |
+| Cloudflare tunnel connector       | `connector.yaml`                                   | token Secret written by `blog-connector-token-writer`                                                                                     |
+| PHP / Apache / core copy          | `wordpress/php.ini`, `apache-blog.conf`, `core.sh` | own generators for PHP and Apache; `core.sh` in scripts, `config-extra.php` in env                                                        |
+| Traffic rules                     | `networkpolicy.yaml`, `runner-networkpolicy.yaml`  | default deny both ways; shared DNS and explicit flows                                                                                     |
+| Theme, SEO, pages                 | `wordpress/blog-*.php/.css`, `page-*.html`         | mounted as mu-plugins / scripts ConfigMaps                                                                                                |
+| Calculators (loan, 청약 가점)     | `wordpress/blog-calculator.php` + its two pages    | WordPress strips forms and scripts from page bodies, so the plugin renders the tool                                                       |
+| Public data blocks                | `wordpress/blog-opendata.php`                      | stores the worker's blocks (`POST /wp-json/blog/v1/data/<name>`, publisher only) and shows one where a page says `[blog_data name="..."]` |
+| Visitor + search stats (Site Kit) | `wordpress/blog-analytics.php`                     | admin `GET /wp-json/blog/v1/visitors?days=N`; nightly report adds index sample                                                            |
+| Runner pod                        | `runner.yaml`                                      | Documented exception: host Docker socket, root                                                                                            |
 
 ## CONVENTIONS
 
@@ -36,8 +37,8 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   `blog-wordpress-<hash>-<id>`, `blog-daily-<run>-<id>`), and a Job made by hand is
   `blog-verify-<topic>`. The component label is the pod's network role and differs from the name in
   two places: `blog-db` is `mariadb` (a StatefulSet selector is immutable, so changing the label
-  means recreating the database pod) and the writer CronJobs `blog-daily`, `blog-digest` and
-  `blog-feeds` share `worker`, the label their one NetworkPolicy selects.
+  means recreating the database pod) and the worker CronJobs `blog-daily`, `blog-digest`,
+  `blog-feeds` and `blog-opendata` share `worker`, the label their one NetworkPolicy selects.
 - A new file under `wordpress/` must be listed in a `configMapGenerator` here, or it never mounts.
 - Every container: requests + limits, pinned image, non-root, read-only rootfs, no default SA
   token (runner pod is the one documented security exception). Namespace admission enforces

@@ -9,6 +9,7 @@ the REST API. Production runs twice a day (`10 7,19 * * *` KST) with hourly job 
 ```sh
 bun run job:daily                                      # scheduled post for the configured UTC period
 bun run job:digest [YYYY-MM-DD] [job-key]              # the Korean day's digest post (no model call)
+bun run job:opendata                                   # public data blocks -> WordPress (no model call)
 bun run worker refresh <article-id> <unique-job-key>   # regenerate, update the same post
 bun run worker publish <article-id> [job-key]          # publish a persisted draft
 bun run worker runs [YYYY-MM-DD]                       # that Korean day's run summary (runs.jsonl)
@@ -17,35 +18,37 @@ bun test --timeout 30000 ./tests/automation
 
 ## Configuration
 
-| Variable                                                                                                               | Default / use                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `BLOG_DATA_DIR`                                                                                                        | `/data`; SQLite job state, sources, drafts, approved articles                                                                  |
-| `SOURCE_CONFIG_PATH`                                                                                                   | `config/sources.json`                                                                                                          |
-| `LLM_BASE_URL`                                                                                                         | `http://192.168.50.220:8317/v1`                                                                                                |
-| `LLM_MODEL`                                                                                                            | `gemini-4-neon`                                                                                                                |
-| `LLM_FALLBACK_MODEL`                                                                                                   | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
-| `IMAGE_MODEL`                                                                                                          | `gpt-image-2.6`                                                                                                                |
-| `IMAGE_FALLBACK_MODEL`                                                                                                 | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
-| `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                    |
-| `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                 |
-| `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                                                      |
-| `WP_USER`                                                                                                              | WordPress user that owns automated posts (Secret)                                                                              |
-| `WP_APP_PASSWORD`                                                                                                      | that user's application password (Secret)                                                                                      |
-| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `LLM_STRICT_JSON`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                                                         |
-| `TOPIC_MODE`                                                                                                           | `trends` (default) or `sources` (`config/sources.json`)                                                                        |
-| `TRENDS_RSS_URL`, `TRENDS_MAX_CANDIDATES`                                                                              | Trends feed (`https://trends.google.com/trending/rss?geo=KR`), candidates per run (8, max 20)                                  |
-| `TOPIC_PRIORITY`                                                                                                       | `economy`; safe candidates in this category go first, `none` keeps feed order                                                  |
-| `TOPIC_EXCLUDE`                                                                                                        | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
-| `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (1500); news page size bound (3000000)                                                             |
-| `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                    |
-| `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
-| `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                     |
-| `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                  |
-| `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category, `official`) for the feed database                                       |
-| `FEED_RETENTION_HOURS`                                                                                                 | `168`; items older than this are deleted from `feeds.sqlite` (max 720)                                                         |
-| `FEED_WINDOW_HOURS`                                                                                                    | `12`; recent items clustered into stories (max 72)                                                                             |
-| `FEED_TOPICS`                                                                                                          | `true`; ask the feed database for stories after Trends; accepts `true` or `false`                                              |
-| `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base                                               |
+| Variable                                                                                                               | Default / use                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`                                                                                                        | `/data`; SQLite job state, sources, drafts, approved articles                                                                     |
+| `SOURCE_CONFIG_PATH`                                                                                                   | `config/sources.json`                                                                                                             |
+| `LLM_BASE_URL`                                                                                                         | `http://192.168.50.220:8317/v1`                                                                                                   |
+| `LLM_MODEL`                                                                                                            | `gemini-4-neon`                                                                                                                   |
+| `LLM_FALLBACK_MODEL`                                                                                                   | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                     |
+| `IMAGE_MODEL`                                                                                                          | `gpt-image-2.6`                                                                                                                   |
+| `IMAGE_FALLBACK_MODEL`                                                                                                 | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                   |
+| `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                       |
+| `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                    |
+| `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                                                         |
+| `WP_USER`                                                                                                              | WordPress user that owns automated posts (Secret)                                                                                 |
+| `WP_APP_PASSWORD`                                                                                                      | that user's application password (Secret)                                                                                         |
+| `HTTP_TIMEOUT_MS`, `SOURCE_MAX_BYTES`, `SOURCE_MAX_AGE_HOURS`, `LLM_TIMEOUT_MS`, `LLM_STRICT_JSON`, `MAX_NEW_ARTICLES` | network/size/freshness bounds; `MAX_NEW_ARTICLES=0` disables new posts                                                            |
+| `TOPIC_MODE`                                                                                                           | `trends` (default) or `sources` (`config/sources.json`)                                                                           |
+| `TRENDS_RSS_URL`, `TRENDS_MAX_CANDIDATES`                                                                              | Trends feed (`https://trends.google.com/trending/rss?geo=KR`), candidates per run (8, max 20)                                     |
+| `TOPIC_PRIORITY`                                                                                                       | `economy`; safe candidates in this category go first, `none` keeps feed order                                                     |
+| `TOPIC_EXCLUDE`                                                                                                        | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                     |
+| `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (1500); news page size bound (3000000)                                                                |
+| `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                       |
+| `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id    |
+| `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                        |
+| `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                     |
+| `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category, `official`) for the feed database                                          |
+| `FEED_RETENTION_HOURS`                                                                                                 | `168`; items older than this are deleted from `feeds.sqlite` (max 720)                                                            |
+| `FEED_WINDOW_HOURS`                                                                                                    | `12`; recent items clustered into stories (max 72)                                                                                |
+| `FEED_TOPICS`                                                                                                          | `true`; ask the feed database for stories after Trends; accepts `true` or `false`                                                 |
+| `GOOGLE_NEWS_BASE_URL`                                                                                                 | `https://news.google.com`; Google News feed and publisher-decoding endpoint base                                                  |
+| `DATA_GO_KR_SERVICE_KEY`                                                                                               | data.go.kr key (Secret `blog-opendata`): required by `opendata`, optional for `feeds` (policy-news feed)                          |
+| `DATA_GO_KR_BASE_URL`, `ODCLOUD_BASE_URL`                                                                              | data.go.kr gateways: `https://apis.data.go.kr` (key in the query), `https://api.odcloud.kr/api` (key in the Authorization header) |
 
 Every command fails (nonzero exit, `wordpress-not-configured`) before any
 source or model call when the WordPress credentials are absent.
@@ -161,6 +164,11 @@ of items: headlines sharing two uncommon words form a story, and a story needs t
 outlets. At most six clusters are tried, with the same safety, coverage and rejection checks,
 before Google News.
 
+A feed entry with `"service": "policy-news"` is a data.go.kr service instead of a feed document:
+정책브리핑 policy news is asked with `DATA_GO_KR_SERVICE_KEY` and the last two Korean days, and its
+items are stored like any feed's. Without the key that feed alone is reported as failed
+(`service-key-missing`).
+
 When Trends and the feed database have no eligible topic, `GOOGLE_NEWS_FALLBACK=true` tries Google News
 clusters from BUSINESS, SPORTS, ENTERTAINMENT, TECHNOLOGY, SCIENCE and HEALTH.
 Section priority rotates randomly per run and their items are interleaved.
@@ -217,3 +225,14 @@ last two labels, or three for common category/country suffixes such as `.co.kr`,
 `.or.kr`, `.go.kr`, `.co.uk` and `.com.au`. This is not full public-suffix or DNS
 private-address filtering; the existing HTTP(S)/credential checks remain intact.
 Other request paths, including the model and WordPress, keep manual redirects.
+
+## Public data blocks
+
+`bun run job:opendata` (the `opendata` CronJob, 06:40 and 20:40 KST) reads 청약홈 (announcements,
+plan prices, competition, winning scores, regional score statistics) and 한국주택금융공사 (디딤돌 and
+jeonse loan rates) from data.go.kr and stores four HTML blocks in WordPress with
+`POST /wp-json/blog/v1/data/<name>`: `housing-schedule`, `housing-scores`, `loan-didimdol` and
+`loan-jeonse`. It needs `DATA_GO_KR_SERVICE_KEY` and the publisher credential; it uses no model, no
+store and no writer lease. Each block is built on its own: a failed one is listed in `failed` and
+WordPress keeps its last version; when none is stored the run fails as `opendata-unavailable`
+(retryable). Text from the API is escaped, and WordPress keeps only the markup a post may hold.

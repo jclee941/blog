@@ -255,6 +255,13 @@
       "outlet": "보건복지부",
       "category": "society",
       "official": true
+    },
+    {
+      "url": "https://apis.data.go.kr/1371000/policyNewsService2/policyNewsList2",
+      "outlet": "정책브리핑",
+      "category": "society",
+      "official": true,
+      "service": "policy-news"
     }
   ]
 }

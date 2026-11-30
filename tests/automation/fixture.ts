@@ -7,6 +7,7 @@ import { ArticleSchema } from "../../src/core";
 import { settings } from "../../automation/config";
 import { wordpressFixture } from "./wordpress-fixture";
 import { googleNewsFixture } from "./google-news-fixture";
+import { openDataFixture } from "./opendata-fixture";
 
 export async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "blog-worker-"));
@@ -37,6 +38,8 @@ export async function fixture() {
     // Google Trends RSS body and news pages (path under /news/ -> HTML, or an HTTP status).
     feed: "",
     news: {} as Record<string, string | number>,
+    // Query string of the latest request for each news path.
+    newsQueries: {} as Record<string, string>,
     newsAfterGeneration: {} as Record<string, { after: number; response: string | number }>,
     newsRedirects: {} as Record<string, string>,
     generationStatus: {} as Record<string, number>,
@@ -91,17 +94,21 @@ export async function fixture() {
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const googleNews = googleNewsFixture();
+  const openData = openDataFixture(SERVICE_KEY);
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req): Promise<Response> {
       const path = new URL(req.url).pathname;
       if (path.startsWith("/wp-json/")) return wordpress.handle(req);
+      const openDataResponse = openData.handle(req);
+      if (openDataResponse) return openDataResponse;
       const googleResponse = await googleNews.handle(req);
       if (googleResponse) return googleResponse;
       if (path === "/trends.xml") return new Response(state.feed, { headers: XML });
       if (path.startsWith("/news/")) {
         const id = path.slice("/news/".length);
+        state.newsQueries[id] = new URL(req.url).search;
         const change = state.newsAfterGeneration[id];
         const after = change && state.generationCount >= change.after ? change.response : undefined;
         if (typeof after === "string") return Response.redirect(after, 302);
@@ -350,6 +357,9 @@ export async function fixture() {
     TRENDS_RSS_URL: `${server.url}trends.xml`,
     GOOGLE_NEWS_FALLBACK: "false",
     GOOGLE_NEWS_BASE_URL: server.url.toString(),
+    DATA_GO_KR_SERVICE_KEY: SERVICE_KEY,
+    DATA_GO_KR_BASE_URL: server.url.toString(),
+    ODCLOUD_BASE_URL: `${server.url}api`,
   });
   onTestFinished(async () => {
     await server.stop(true);
@@ -363,10 +373,12 @@ export async function fixture() {
     wp: wordpress.state,
     writerId: wordpress.writerId,
     google: googleNews.state,
+    opendata: openData.state,
   };
 }
 
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
+const SERVICE_KEY = "fixture-service-key";
 const XML = { "content-type": "text/xml; charset=utf-8" };
 const TopicsSchema = z.strictObject({ topics: z.array(z.object({ keyword: z.string() })) });
 const everyPropertyRequired = (node: unknown): boolean => {

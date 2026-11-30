@@ -12,10 +12,19 @@ import { selectArticle } from "./candidates";
 import { kstDay, publishDigest } from "./digest";
 import { WorkerError } from "./http";
 import { collectFeeds } from "./feeds";
+import { publishOpenData } from "./opendata";
 import { summarizeRuns } from "./alerts";
 import { readRuns, record } from "./runlog";
 
-export const CommandSchema = z.enum(["daily", "digest", "publish", "refresh", "feeds", "runs"]);
+export const CommandSchema = z.enum([
+  "daily",
+  "digest",
+  "publish",
+  "refresh",
+  "feeds",
+  "opendata",
+  "runs",
+]);
 export class PermanentJobFailure extends WorkerError {
   constructor(
     code: string,
@@ -61,6 +70,12 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
   if (input.command === "feeds") {
     return JSON.stringify(
       await collectFeeds(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
+    );
+  }
+  // Public data blocks go from data.go.kr straight to WordPress: no store, no lease, no model.
+  if (input.command === "opendata") {
+    return JSON.stringify(
+      await publishOpenData(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
     );
   }
   const day = z.iso.date().parse(input.day ?? kstDay(new Date()));

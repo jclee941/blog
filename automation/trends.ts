@@ -32,29 +32,45 @@ const PRACTICAL_HEADLINE =
   /청약|분양|재건축|재개발|공시가|보유세|종부세|양도세|상속세|증여세|세액공제|연말정산|환급|연금|정년|최저임금|실업급여|육아휴직|지원금|보조금|장려금|바우처|금리|주담대|대출|전세|월세|보험료|건보료|요금|교통카드|출시|사전예약|리콜/u;
 
 /**
- * Feed clusters with a practical headline first; the stable sort keeps the size and recency order
- * within each half. The classifier still decides what is safe and lasting: this only chooses which
- * clusters it gets to see.
+ * The order feed clusters are screened in. Only a few are screened per run, so the two signs of a
+ * story worth explaining take turns: a ministry's own press release among the cluster's outlets
+ * (`official`) and a practical word in its headline. A cluster with both leads, the rest follow, and
+ * each group keeps the given order (size, then recency). Measured on the feed database of
+ * 2026-11-30: 6 of 985 clusters carried a press release (one application for after-school care, card
+ * points turned into local vouchers), none of them had a practical word, and with practical
+ * headlines alone in front none was among the six screened. The classifier still decides what is
+ * safe and lasting: this only chooses which clusters it gets to see.
  */
-export function practicalFirst<T extends { readonly keyword: string }>(
-  clusters: readonly T[],
-): T[] {
-  return clusters.toSorted(
-    (a, b) =>
-      Number(PRACTICAL_HEADLINE.test(b.keyword)) - Number(PRACTICAL_HEADLINE.test(a.keyword)),
-  );
+export function screeningOrder<
+  T extends { readonly keyword: string; readonly news: readonly { readonly outlet: string }[] },
+>(clusters: readonly T[], official: ReadonlySet<string>): T[] {
+  const both: T[] = [];
+  const released: T[] = [];
+  const practical: T[] = [];
+  const rest: T[] = [];
+  for (const cluster of clusters) {
+    const release = cluster.news.some((news) => official.has(news.outlet));
+    const headline = PRACTICAL_HEADLINE.test(cluster.keyword);
+    (release && headline ? both : release ? released : headline ? practical : rest).push(cluster);
+  }
+  const turns = Array.from({ length: Math.max(released.length, practical.length) }, (_, index) => [
+    released[index],
+    practical[index],
+  ])
+    .flat()
+    .filter((cluster) => cluster !== undefined);
+  return [...both, ...turns, ...rest];
 }
 
 /**
- * Feed clusters that include a ministry's own press release first, so the post can cite the primary
- * source next to the outlets that retell it; the stable sort keeps the given order otherwise.
+ * A cluster's links with its press releases first. A release is the oldest item of its story, so
+ * among the links a post is written from it would lose its place to newer outlets.
  */
-export function officialFirst<T extends { readonly news: readonly { readonly outlet: string }[] }>(
-  clusters: readonly T[],
+export function pressReleasesFirst<T extends { readonly outlet: string }>(
+  news: readonly T[],
   official: ReadonlySet<string>,
 ): T[] {
-  const cites = (cluster: T) => Number(cluster.news.some((news) => official.has(news.outlet)));
-  return clusters.toSorted((a, b) => cites(b) - cites(a));
+  return news.toSorted((a, b) => Number(official.has(b.outlet)) - Number(official.has(a.outlet)));
 }
 
 function tokensMatch(a: string, b: string): boolean {
@@ -195,11 +211,10 @@ export async function* chooseTopics(
           break;
         }
         case "feeds": {
-          // Practical headlines lead; among equals a cluster with a press release goes first. The
-          // feed list is read only when the database it filled has clusters.
+          // The feed list is read only when the database it filled has clusters.
           const clusters = feedClusters(env);
           topics = clusters.length
-            ? practicalFirst(officialFirst(clusters, await officialOutlets(env)))
+            ? screeningOrder(clusters, await officialOutlets(env))
             : clusters;
           limit = MAX_GOOGLE_NEWS_CLUSTERS;
           break;
@@ -304,7 +319,11 @@ async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
   const sources: Awaited<ReturnType<typeof fetchSource>>[] = [];
   const seen = new Set<string>();
   let failure: WorkerError | null = null;
-  const urls = [...new Map(trend.news.map((n) => [n.url, n])).values()];
+  const listed =
+    trend.kind === "feeds"
+      ? pressReleasesFirst(trend.news, await officialOutlets(env))
+      : trend.news;
+  const urls = [...new Map(listed.map((n) => [n.url, n])).values()];
   for (const news of urls.slice(0, MAX_NEWS_PER_TREND)) {
     signal.throwIfAborted();
     try {

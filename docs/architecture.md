@@ -35,19 +35,20 @@ WordPress, WP-CLI and MariaDB images are pinned by digest in `deploy/k3s`.
 
 Run from the repository root or `/app` in the image:
 
-| Command                                     | Behavior                                                             |
-| ------------------------------------------- | -------------------------------------------------------------------- |
-| `bun install --frozen-lockfile`             | Reproducible dependency installation                                 |
-| `bun run check`                             | Strict types of core + core tests, then automation + its tests       |
-| `bun run check:core`                        | Core and core-test strict type checking                              |
-| `bun run check:types`                       | All TypeScript in the repository                                     |
-| `bun run lint`                              | Type-aware oxlint, warnings treated as failures                      |
-| `bun run format:check`                      | Bun formatter, using `.oxfmtrc.json`                                 |
-| `bun run test`                              | Every test suite (core, automation, CI, infra, domain)               |
-| `bun run job:daily`                         | Collect, generate, validate, approve and publish at most one article |
-| `bun run job:digest [YYYY-MM-DD]`           | Publish the Korean day's digest post (today when omitted)            |
-| `bun run worker publish <article-id> [key]` | Validate and publish a stored draft                                  |
-| `bun run worker refresh <article-id> <key>` | Regenerate an existing article from current sources, same post       |
+| Command                                     | Behavior                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------ |
+| `bun install --frozen-lockfile`             | Reproducible dependency installation                                     |
+| `bun run check`                             | Strict types of core + core tests, then automation + its tests           |
+| `bun run check:core`                        | Core and core-test strict type checking                                  |
+| `bun run check:types`                       | All TypeScript in the repository                                         |
+| `bun run lint`                              | Type-aware oxlint, warnings treated as failures                          |
+| `bun run format:check`                      | Bun formatter, using `.oxfmtrc.json`                                     |
+| `bun run test`                              | Every test suite (core, automation, CI, infra, domain)                   |
+| `bun run job:daily`                         | Collect, generate, validate, approve and publish at most one article     |
+| `bun run job:digest [YYYY-MM-DD]`           | Publish the Korean day's digest post (today when omitted)                |
+| `bun run job:opendata`                      | Build the public data blocks from data.go.kr and store them in WordPress |
+| `bun run worker publish <article-id> [key]` | Validate and publish a stored draft                                      |
+| `bun run worker refresh <article-id> <key>` | Regenerate an existing article from current sources, same post           |
 
 `.cicd/check.sh` runs check, check:types, lint, format:check and test; `.cicd/build.sh` builds and
 smoke-tests the worker image (`automation/README.md` documents worker configuration and failures).
@@ -61,42 +62,45 @@ A successful idempotent replay returns the original job result without creating 
 
 ## Environment contract (worker)
 
-| Variable                | Default / meaning                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `BLOG_DATA_DIR`         | `/data`; local persistent storage root                                                                                         |
-| `SOURCE_CONFIG_PATH`    | `/app/config/sources.json`; source allow-list                                                                                  |
-| `HTTP_TIMEOUT_MS`       | `15000`; bounded source and REST requests                                                                                      |
-| `SOURCE_MAX_BYTES`      | `500000`; bounded source response body                                                                                         |
-| `SOURCE_MAX_AGE_HOURS`  | `168`; publication freshness policy                                                                                            |
-| `MIN_ARTICLE_CHARS`     | `1500`; minimum visible body characters per article                                                                            |
-| `TOPIC_MODE`            | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                                                      |
-| `TRENDS_RSS_URL`        | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                   |
-| `TRENDS_MAX_CANDIDATES` | `8`; Trends candidates considered per run (max 20)                                                                             |
-| `TOPIC_PRIORITY`        | `economy`; safe candidates in this category are tried first, `none` disables                                                   |
-| `TOPIC_EXCLUDE`         | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
-| `NEWS_MAX_BYTES`        | `3000000`; bounded news page body (only extracted text is stored)                                                              |
-| `NEWS_MAX_AGE_HOURS`    | `72`; maximum known news age during trend selection; undated pages remain eligible                                             |
-| `TELEGRAM_DIR`          | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
-| `TELEGRAM_API_URL`      | `https://api.telegram.org`                                                                                                     |
-| `GOOGLE_NEWS_FALLBACK`  | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted                                              |
-| `FEED_CONFIG_PATH`      | `config/feeds.json`; feed list for the feed database                                                                           |
-| `FEED_RETENTION_HOURS`  | `168`; feed items kept in `feeds.sqlite` (max 720)                                                                             |
-| `FEED_WINDOW_HOURS`     | `12`; window of recent items clustered into stories (max 72)                                                                   |
-| `FEED_TOPICS`           | `true`; literal `true` or `false`, enabling feed clusters after Trends                                                         |
-| `GOOGLE_NEWS_BASE_URL`  | `https://news.google.com`; Google News feed and decoding endpoint base                                                         |
-| `MAX_NEW_ARTICLES`      | `1`; creation limit per configured period (`0` blocks creation)                                                                |
-| `PUBLISH_PERIOD`        | `day` by default; `day` or `hour`; deployment sets `hour`                                                                      |
-| `LLM_BASE_URL`          | `http://192.168.50.220:8317/v1`                                                                                                |
-| `LLM_MODEL`             | `gemini-4-neon`                                                                                                                |
-| `LLM_FALLBACK_MODEL`    | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
-| `IMAGE_MODEL`           | `gpt-image-2.6`; primary image generation model                                                                                |
-| `IMAGE_FALLBACK_MODEL`  | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
-| `LLM_API_KEY`           | Required for generation; Secret `blog-llm`                                                                                     |
-| `LLM_TIMEOUT_MS`        | `120000`; bounded model request                                                                                                |
-| `LLM_STRICT_JSON`       | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                    |
-| `WP_BASE_URL`           | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect                                                      |
-| `WP_USER`               | WordPress user of the application password; Secret `blog-wp-publisher`                                                         |
-| `WP_APP_PASSWORD`       | Application password; Secret `blog-wp-publisher` (written by wp-setup)                                                         |
+| Variable                 | Default / meaning                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `BLOG_DATA_DIR`          | `/data`; local persistent storage root                                                                                         |
+| `SOURCE_CONFIG_PATH`     | `/app/config/sources.json`; source allow-list                                                                                  |
+| `HTTP_TIMEOUT_MS`        | `15000`; bounded source and REST requests                                                                                      |
+| `SOURCE_MAX_BYTES`       | `500000`; bounded source response body                                                                                         |
+| `SOURCE_MAX_AGE_HOURS`   | `168`; publication freshness policy                                                                                            |
+| `MIN_ARTICLE_CHARS`      | `1500`; minimum visible body characters per article                                                                            |
+| `TOPIC_MODE`             | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                                                      |
+| `TRENDS_RSS_URL`         | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                   |
+| `TRENDS_MAX_CANDIDATES`  | `8`; Trends candidates considered per run (max 20)                                                                             |
+| `TOPIC_PRIORITY`         | `economy`; safe candidates in this category are tried first, `none` disables                                                   |
+| `TOPIC_EXCLUDE`          | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
+| `NEWS_MAX_BYTES`         | `3000000`; bounded news page body (only extracted text is stored)                                                              |
+| `NEWS_MAX_AGE_HOURS`     | `72`; maximum known news age during trend selection; undated pages remain eligible                                             |
+| `TELEGRAM_DIR`           | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
+| `TELEGRAM_API_URL`       | `https://api.telegram.org`                                                                                                     |
+| `GOOGLE_NEWS_FALLBACK`   | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted                                              |
+| `FEED_CONFIG_PATH`       | `config/feeds.json`; feed list for the feed database                                                                           |
+| `FEED_RETENTION_HOURS`   | `168`; feed items kept in `feeds.sqlite` (max 720)                                                                             |
+| `FEED_WINDOW_HOURS`      | `12`; window of recent items clustered into stories (max 72)                                                                   |
+| `FEED_TOPICS`            | `true`; literal `true` or `false`, enabling feed clusters after Trends                                                         |
+| `GOOGLE_NEWS_BASE_URL`   | `https://news.google.com`; Google News feed and decoding endpoint base                                                         |
+| `DATA_GO_KR_SERVICE_KEY` | data.go.kr key (Secret `blog-opendata`): required by `opendata`, optional for `feeds` (policy-news feed)                       |
+| `DATA_GO_KR_BASE_URL`    | `https://apis.data.go.kr`; gateway that takes the key as a query parameter                                                     |
+| `ODCLOUD_BASE_URL`       | `https://api.odcloud.kr/api`; gateway that takes the key as an Authorization header                                            |
+| `MAX_NEW_ARTICLES`       | `1`; creation limit per configured period (`0` blocks creation)                                                                |
+| `PUBLISH_PERIOD`         | `day` by default; `day` or `hour`; deployment sets `hour`                                                                      |
+| `LLM_BASE_URL`           | `http://192.168.50.220:8317/v1`                                                                                                |
+| `LLM_MODEL`              | `gemini-4-neon`                                                                                                                |
+| `LLM_FALLBACK_MODEL`     | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
+| `IMAGE_MODEL`            | `gpt-image-2.6`; primary image generation model                                                                                |
+| `IMAGE_FALLBACK_MODEL`   | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
+| `LLM_API_KEY`            | Required for generation; Secret `blog-llm`                                                                                     |
+| `LLM_TIMEOUT_MS`         | `120000`; bounded model request                                                                                                |
+| `LLM_STRICT_JSON`        | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                    |
+| `WP_BASE_URL`            | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect                                                      |
+| `WP_USER`                | WordPress user of the application password; Secret `blog-wp-publisher`                                                         |
+| `WP_APP_PASSWORD`        | Application password; Secret `blog-wp-publisher` (written by wp-setup)                                                         |
 
 `automation/config.ts` parses these at the boundary and rejects invalid values; configuration
 objects containing secrets are never printed.
@@ -351,6 +355,12 @@ description and a `<분야> 글 더 보기` link to `/category/<slug>/`, a closi
 and the featured image of the most searched one as cover. Fewer than three
 published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
 The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
+CronJob `opendata` runs `bun automation/cli.ts opendata` at 06:40 and 20:40 (`40 6,20 * * *`,
+`Asia/Seoul`, active deadline 900 seconds). It reads 청약홈 and 한국주택금융공사 data from data.go.kr
+with the key of Secret `blog-opendata` and stores four HTML blocks in WordPress through
+`POST /wp-json/blog/v1/data/<name>` (mu-plugin `blog-opendata.php`, publisher credential): no model
+call, no `/data`. A page shows a block where its body says `[blog_data name="..."]`:
+`/housing-subscription-schedule/`, `/housing-subscription-score/` and `/loan-calculator/`.
 The image contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production
 `node_modules`. `/app` stays read-only; workers need writable `/data` and `/tmp`.

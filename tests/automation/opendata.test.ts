@@ -1,0 +1,268 @@
+import { expect, onTestFinished, setSystemTime, test } from "bun:test";
+import { competition, cutoffs, schedule, weekOf } from "../../automation/opendata";
+import type { Complex } from "../../automation/opendata";
+import { run } from "../../automation/worker";
+import { fixture } from "./fixture";
+
+const DIDIMDOL = "/B551408/didimdol-loan-rate/didimdol-info";
+const JEONSE = "/B551408/rent-loan-rate-info/rate-list";
+const BLOCKS = ["housing-schedule", "housing-scores", "loan-didimdol", "loan-jeonse"];
+const REFUSAL =
+  "<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>HTTP_ERROR</errMsg><returnReasonCode>04</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>";
+
+const announcement = (
+  id: string,
+  name: string,
+  from: string,
+  to: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  HOUSE_MANAGE_NO: id,
+  HOUSE_NM: name,
+  HOUSE_DTL_SECD_NM: "민영",
+  SUBSCRPT_AREA_CODE_NM: "경기",
+  HSSPLY_ADRES: "경기도 용인시 처인구 원삼면",
+  TOT_SUPLY_HSHLDCO: 100,
+  RCRIT_PBLANC_DE: "2026-11-20",
+  RCEPT_BGNDE: from,
+  RCEPT_ENDDE: to,
+  GNRL_RNK1_CRSPAREA_RCPTDE: from,
+  PBLANC_URL: `https://www.applyhome.co.kr/notice/${id}`,
+  ...extra,
+});
+// The rate of a term and an income ceiling is 2 + years / 100 + income / 10000: 2.3 for 10 years, 2000.
+const didimdol = `<response><header><resultCode>00</resultCode></header><body><item><applyDy>20261130</applyDy>${[
+  10, 15, 20, 30,
+]
+  .flatMap((years) =>
+    [2000, 4000, 6000].map(
+      (income) =>
+        `<interest_${years}y_${income}>${(2 + years / 100 + income / 10000).toFixed(2)}</interest_${years}y_${income}>`,
+    ),
+  )
+  .join("")}</item></body></response>`;
+const jeonse = (rates: Readonly<Record<string, string>>) =>
+  `<response><header><resultCode>00</resultCode></header><body><items>${Object.entries(rates)
+    .map(
+      ([bank, rate]) =>
+        `<item><bssYmdStart>20261116</bssYmdStart><bssYmdEnd>20261122</bssYmdEnd><organId>${bank}</organId><interest4_1>${rate}</interest4_1></item>`,
+    )
+    .join("")}</items></body></response>`;
+
+/**
+ * Noon of Wednesday 2026-12-02 in Korea with one complex receiving this week and one that closed
+ * last week, announced its winners and has a competition rate and a winning score.
+ */
+async function stocked() {
+  const f = await fixture();
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date("2026-12-02T03:00:00Z"));
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("1", "이번 주 단지", "2026-12-01", "2026-12-03"),
+    announcement("2", "<b>지난주</b> 단지", "2026-11-23", "2026-11-25", {
+      PRZWNER_PRESNATN_DE: "2026-11-27",
+    }),
+  ];
+  f.opendata.tables["getAPTLttotPblancMdl"] = [
+    { HOUSE_MANAGE_NO: "1", HOUSE_TY: "084.9409A", LTTOT_TOP_AMOUNT: "59800" },
+  ];
+  f.opendata.tables["getAPTLttotPblancCmpet"] = [
+    {
+      HOUSE_MANAGE_NO: "2",
+      HOUSE_TY: "084.9409A",
+      SUBSCRPT_RANK_CODE: 1,
+      SUPLY_HSHLDCO: 50,
+      REQ_CNT: "700",
+    },
+  ];
+  f.opendata.tables["getAptLttotPblancScore"] = [
+    {
+      HOUSE_MANAGE_NO: "2",
+      HOUSE_TY: "084.9409A",
+      RESIDE_SENM: "해당지역",
+      LWET_SCORE: "35",
+      TOP_SCORE: "60",
+    },
+  ];
+  f.opendata.tables["getAPTApsPrzwnerStat"] = [
+    {
+      STAT_DE: "202610",
+      SUBSCRPT_AREA_CODE_NM: "경기",
+      RESIDE_SECD_NM: "해당지역",
+      LWET_SCORE: 20,
+      MED_SCORE: 60,
+      AVRG_SCORE: 55.67,
+      TOP_SCORE: 75,
+    },
+  ];
+  f.opendata.documents[DIDIMDOL] = didimdol;
+  f.opendata.documents[JEONSE] = jeonse({ 광주은행: "4.44", 산업은행: "0" });
+  return f;
+}
+
+test("the four blocks reach WordPress with what the calculators read and outside text escaped", async () => {
+  const f = await stocked();
+  const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
+  expect(result).toEqual({ published: BLOCKS, failed: [] });
+  expect(Object.keys(f.wp.data)).toEqual(BLOCKS);
+  const block = (name: string) => f.wp.data[name] ?? "";
+  expect(block("housing-schedule")).toContain('href="https://www.applyhome.co.kr/notice/1"');
+  expect(block("housing-schedule")).toContain("&lt;b&gt;지난주&lt;/b&gt; 단지");
+  expect(block("housing-schedule")).not.toContain("<b>지난주");
+  expect(block("housing-scores")).toContain(' data-cutoff="35"');
+  expect(block("loan-didimdol").match(/data-rate=/g)).toHaveLength(12);
+  expect(block("loan-didimdol")).toContain('data-rate="2.3" data-years="10"');
+  expect(block("loan-jeonse")).toContain('data-rate="4.44" data-years="2" data-method="bullet"');
+  expect(block("loan-jeonse")).not.toContain("산업은행");
+});
+
+test("a source that refuses keeps its block out while the others are stored", async () => {
+  const f = await stocked();
+  f.opendata.documents[JEONSE] = REFUSAL;
+  const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
+  expect(result).toEqual({
+    published: BLOCKS.slice(0, 3),
+    failed: [{ block: "loan-jeonse", code: "data-go-kr-refused-04" }],
+  });
+  expect(Object.keys(f.wp.data)).toEqual(BLOCKS.slice(0, 3));
+});
+
+test("no block at all is a retryable failure", async () => {
+  const f = await fixture();
+  f.opendata.documents[DIDIMDOL] = 503;
+  f.opendata.documents[JEONSE] = 503;
+  const error = await run({ command: "opendata" }, f.env).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toMatchObject({ code: "opendata-unavailable", transient: true });
+  expect(f.wp.data).toEqual({});
+});
+
+test("without the service key the command is not configured", async () => {
+  const f = await stocked();
+  const error = await run(
+    { command: "opendata" },
+    { ...f.env, DATA_GO_KR_SERVICE_KEY: undefined },
+  ).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toMatchObject({ code: "opendata-not-configured" });
+  expect(f.wp.data).toEqual({});
+});
+
+test("announcements beyond the gateway's first page are read", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    ...Array.from({ length: 500 }, (_, index) =>
+      announcement(`old-${index}`, `지난 단지 ${index}`, "2026-10-20", "2026-10-22"),
+    ),
+    announcement("501", "둘째 쪽 단지", "2026-12-01", "2026-12-03"),
+  ];
+  await run({ command: "opendata" }, f.env);
+  expect(f.wp.data["housing-schedule"]).toContain("둘째 쪽 단지");
+});
+
+test("a week runs from Monday to Sunday", () => {
+  expect(weekOf("2026-12-02")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
+  expect(weekOf("2026-12-06")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
+  expect(weekOf("2026-11-30", 1)).toEqual({ from: "2026-12-07", to: "2026-12-13" });
+});
+
+test("the schedule sorts complexes into this week, next week, this week's results and recent closings", () => {
+  const complex = (
+    name: string,
+    from: string,
+    to: string,
+    winners: string | null = null,
+  ): Complex => ({
+    id: name,
+    name,
+    region: "경기 용인시",
+    kind: "민영",
+    households: 100,
+    reception: { from, to },
+    special: null,
+    first: from,
+    firstElsewhere: null,
+    second: null,
+    winners,
+    contract: null,
+    moveIn: null,
+    priceCap: false,
+    url: null,
+  });
+  const view = schedule(
+    [
+      complex("다음 주", "2026-12-07", "2026-12-09"),
+      complex("이번 주 늦게", "2026-12-03", "2026-12-04"),
+      complex("지난주에 시작", "2026-11-27", "2026-11-30"),
+      complex("지난주 마감", "2026-11-23", "2026-11-25", "2026-12-01"),
+      complex("오래전 마감", "2026-11-10", "2026-11-12", "2026-11-20"),
+    ],
+    "2026-12-02",
+  );
+  const names = (complexes: readonly Complex[]) => complexes.map(({ name }) => name);
+  expect({
+    thisWeek: names(view.thisWeek.complexes),
+    nextWeek: names(view.nextWeek.complexes),
+    winners: names(view.winners),
+    closed: names(view.closed),
+  }).toEqual({
+    thisWeek: ["지난주에 시작", "이번 주 늦게"],
+    nextWeek: ["다음 주"],
+    winners: ["지난주 마감"],
+    closed: ["지난주에 시작", "지난주 마감"],
+  });
+});
+
+test("competition counts first-priority applications per home of the general supply", () => {
+  const row = (type: string, rank: number, supply: number, applications: number | null) => ({
+    type,
+    rank,
+    supply,
+    applications,
+  });
+  expect(
+    competition([
+      row("084.9409A", 1, 51, 707),
+      row("084.9409A", 1, 51, null),
+      row("084.9409A", 2, 51, 9),
+      row("084.9708B", 1, 25, 186),
+    ]),
+  ).toEqual({
+    supply: 76,
+    applications: 893,
+    rate: 893 / 76,
+    top: { type: "084.9409A", rate: 707 / 51 },
+  });
+  expect(competition([row("084.9409A", 2, 51, 9)])).toBeNull();
+});
+
+test("winning scores keep the plans with a score among applicants living in the supply area", () => {
+  const row = (type: string, residence: string, lowest: number | null, highest: number | null) => ({
+    type,
+    residence,
+    lowest,
+    highest,
+  });
+  expect(
+    cutoffs([
+      row("084.9100", "해당지역", 69, 74),
+      row("084.8200", "해당지역", 67, 70),
+      row("059.9000A", "해당지역", 47, 53),
+      row("059.9000A", "기타지역", 30, 40),
+      row("074.0000B", "해당지역", null, null),
+      row("101.0000", "해당지역", 0, 0),
+    ]),
+  ).toEqual({
+    lowest: 47,
+    highest: 74,
+    plans: [
+      { plan: "84㎡", lowest: 67 },
+      { plan: "59㎡A", lowest: 47 },
+    ],
+  });
+  expect(cutoffs([row("084.9100", "기타지역", 60, 70)])).toBeNull();
+});

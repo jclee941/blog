@@ -90,6 +90,13 @@ const EnvSchema = z.object({
     .enum(["true", "false"])
     .default("true")
     .transform((value) => value === "true"),
+  // data.go.kr key: one per account, valid for every API the account applied for (Secret
+  // blog-opendata). Unset: the opendata command is not configured and the policy-news feed fails.
+  DATA_GO_KR_SERVICE_KEY: optionalSecret,
+  // The portal's two gateways: apis.data.go.kr takes the key as a query parameter, api.odcloud.kr
+  // as an Authorization header.
+  DATA_GO_KR_BASE_URL: HttpUrlSchema.default("https://apis.data.go.kr"),
+  ODCLOUD_BASE_URL: HttpUrlSchema.default("https://api.odcloud.kr/api"),
   // Operator Secret blog-telegram mounted as files; without its token and chat id no alert is sent.
   TELEGRAM_DIR: z.string().default("/run/secrets/blog-telegram"),
   TELEGRAM_API_URL: HttpUrlSchema.default("https://api.telegram.org"),
