@@ -60,7 +60,9 @@ configMapGenerator:
       - LLM_MODEL=gemini-4-neon
       # Asked in order while requests fail at the HTTP level (400 unknown id, outage, timeouts); measured
       # 2026-11-26: hydrogen 54 s, argon 36 s, carbon 82 s; neon, ais-*, *-flash, xhigh failed or timed out.
-      - LLM_FALLBACK_MODEL=gemini-4-hydrogen,gemini-argon,gemini-4-carbon
+      # The three gemini-ais-4-* ids (AI Studio route, its own quota) answered again on 2026-11-30 and
+      # close the chain: they are asked only after the web ids, so a stall there costs nothing earlier.
+      - LLM_FALLBACK_MODEL=gemini-4-hydrogen,gemini-argon,gemini-4-carbon,gemini-ais-4-neon,gemini-ais-4-hydrogen,gemini-ais-4-carbon
       # Per model request; a stalled request is sent once more, then the run moves to the next model
       # for good (automation/model.ts chat()). Answers measured 2026-11-27..29 took 60-215 s.
       - LLM_TIMEOUT_MS=240000
