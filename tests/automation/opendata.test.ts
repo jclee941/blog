@@ -180,6 +180,123 @@ test("announcements beyond the gateway's first page are read", async () => {
   expect(f.wp.data["housing-schedule"]).toContain("둘째 쪽 단지");
 });
 
+test.each([
+  ["2026-11-30T14:59:59Z", "2026-11-30", "upcoming", "접수 예정"],
+  ["2026-11-30T15:00:00Z", "2026-12-01", "active", "특별공급 접수일"],
+  ["2026-12-01T15:00:00Z", "2026-12-02", "active", "특별공급 접수일"],
+  ["2026-12-02T15:00:00Z", "2026-12-03", "gap", "접수일 아님"],
+  ["2026-12-03T15:00:00Z", "2026-12-04", "active", "1순위 해당지역 접수일"],
+  ["2026-12-04T15:00:00Z", "2026-12-05", "active", "1순위 경기지역 접수일"],
+  ["2026-12-05T15:00:00Z", "2026-12-06", "active", "1순위 기타지역 접수일"],
+  ["2026-12-06T15:00:00Z", "2026-12-07", "active", "2순위 해당지역 접수일"],
+  ["2026-12-07T15:00:00Z", "2026-12-08", "active", "2순위 경기지역 접수일"],
+  ["2026-12-08T15:00:00Z", "2026-12-09", "active", "2순위 기타지역 접수일"],
+  ["2026-12-09T15:00:00Z", "2026-12-10", "ended", "접수 종료"],
+])(
+  "housing cards classify actual regional reception days at %s",
+  async (instant, day, state, label) => {
+    const f = await stocked();
+    setSystemTime(new Date(instant));
+    f.opendata.tables["getAPTLttotPblancDetail"] = [
+      announcement("1", "지역별 접수 단지", "2026-12-01", "2026-12-09", {
+        SPSPLY_RCEPT_BGNDE: "2026-12-01",
+        SPSPLY_RCEPT_ENDDE: "2026-12-02",
+        GNRL_RNK1_CRSPAREA_RCPTDE: "2026-12-04",
+        GNRL_RNK1_ETC_GG_RCPTDE: "2026-12-05",
+        GNRL_RNK1_ETC_AREA_RCPTDE: "2026-12-06",
+        GNRL_RNK2_CRSPAREA_RCPTDE: "2026-12-07",
+        GNRL_RNK2_ETC_GG_RCPTDE: "2026-12-08",
+        GNRL_RNK2_ETC_AREA_RCPTDE: "2026-12-09",
+      }),
+    ];
+
+    await run({ command: "opendata" }, f.env);
+
+    const statuses = [
+      ...(f.wp.data["housing-schedule"] ?? "").matchAll(
+        /<p class="bm-apt__status[^>]*>(.*?)<\/p>/g,
+      ),
+    ];
+    expect(statuses.length).toBeGreaterThan(0);
+    for (const status of statuses) {
+      expect(status[0]).toContain(`bm-apt__status--${state}`);
+      expect(status[1]).toContain(`${day} (KST) 기준`);
+      expect(status[1]).toContain(label);
+    }
+  },
+);
+
+test("housing cards put today's actual phases first and keep incomplete dates uncertain", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("ended", "접수 끝난 단지", "2026-11-30", "2026-12-01"),
+    announcement("gap", "사이 날짜 단지", "2026-12-01", "2026-12-04", {
+      GNRL_RNK2_CRSPAREA_RCPTDE: "2026-12-04",
+    }),
+    announcement("unknown", "날짜 미제공 단지", "2026-12-01", "2026-12-04", {
+      GNRL_RNK1_CRSPAREA_RCPTDE: null,
+    }),
+    announcement("active", "오늘 접수 단지", "2026-12-02", "2026-12-04", {
+      GNRL_RNK1_ETC_AREA_RCPTDE: "2026-12-02",
+    }),
+    announcement("upcoming", "접수 예정 단지", "2026-12-04", "2026-12-05"),
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  const block = f.wp.data["housing-schedule"] ?? "";
+  const cards = [...block.matchAll(/<article class="bm-apt">(.*?)<\/article>/g)].map(
+    (match) => match[1] ?? "",
+  );
+  expect(cards).toHaveLength(5);
+  expect(cards[0]).toContain("오늘 접수 단지");
+  expect(cards[0]).toContain("1순위 해당지역 · 1순위 기타지역 접수일");
+  expect(cards.find((card) => card.includes("날짜 미제공 단지"))).toContain(
+    "bm-apt__status--unknown",
+  );
+  expect(cards.find((card) => card.includes("사이 날짜 단지"))).toContain("bm-apt__status--gap");
+});
+
+test.each([
+  ["GNRL_RNK1_CRSPAREA", "1순위 해당지역"],
+  ["GNRL_RNK1_ETC_GG", "1순위 경기지역"],
+  ["GNRL_RNK1_ETC_AREA", "1순위 기타지역"],
+  ["GNRL_RNK2_CRSPAREA", "2순위 해당지역"],
+  ["GNRL_RNK2_ETC_GG", "2순위 경기지역"],
+  ["GNRL_RNK2_ETC_AREA", "2순위 기타지역"],
+])("housing cards include the end of each regional reception range: %s", async (field, label) => {
+  const f = await stocked();
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("1", "여러 날 접수 단지", "2026-12-01", "2026-12-02", {
+      GNRL_RNK1_CRSPAREA_RCPTDE: null,
+      [`${field}_RCPTDE`]: "2026-12-01",
+      [`${field}_ENDDE`]: "2026-12-02",
+    }),
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  const block = f.wp.data["housing-schedule"] ?? "";
+  expect(block).toContain("bm-apt__status--active");
+  expect(block).toContain(`${label} 접수일`);
+  expect(block).toContain(`<dt>${label}</dt><dd>12월 1일(화)~2일(수)</dd>`);
+});
+
+test("a failed refresh after Korean midnight keeps the visible status anchored to its original date", async () => {
+  const f = await stocked();
+  setSystemTime(new Date("2026-12-01T14:59:59Z"));
+  await run({ command: "opendata" }, f.env);
+  const before = f.wp.data["housing-schedule"];
+  f.opendata.tables["getAPTLttotPblancDetail"] = [{ RCRIT_PBLANC_DE: "2026-11-20" }];
+  setSystemTime(new Date("2026-12-01T15:00:00Z"));
+
+  const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
+
+  expect(result).toMatchObject({ published: ["loan-didimdol", "loan-jeonse"] });
+  expect(f.wp.data["housing-schedule"]).toBe(before);
+  expect(f.wp.data["housing-schedule"]).toContain("2026-12-01 (KST) 기준 · 1순위 해당지역 접수일");
+});
+
 test("a week runs from Monday to Sunday", () => {
   expect(weekOf("2026-12-02")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
   expect(weekOf("2026-12-06")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
@@ -199,10 +316,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     kind: "민영",
     households: 100,
     reception: { from, to },
-    special: null,
-    first: from,
-    firstElsewhere: null,
-    second: null,
+    phases: [{ label: "1순위 해당지역", from, to: from }],
     winners,
     contract: null,
     moveIn: null,

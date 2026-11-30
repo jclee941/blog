@@ -81,8 +81,17 @@ const AnnouncementSchema = z
     SPSPLY_RCEPT_BGNDE: dayOrNull,
     SPSPLY_RCEPT_ENDDE: dayOrNull,
     GNRL_RNK1_CRSPAREA_RCPTDE: dayOrNull,
+    GNRL_RNK1_CRSPAREA_ENDDE: dayOrNull,
+    GNRL_RNK1_ETC_GG_RCPTDE: dayOrNull,
+    GNRL_RNK1_ETC_GG_ENDDE: dayOrNull,
     GNRL_RNK1_ETC_AREA_RCPTDE: dayOrNull,
+    GNRL_RNK1_ETC_AREA_ENDDE: dayOrNull,
     GNRL_RNK2_CRSPAREA_RCPTDE: dayOrNull,
+    GNRL_RNK2_CRSPAREA_ENDDE: dayOrNull,
+    GNRL_RNK2_ETC_GG_RCPTDE: dayOrNull,
+    GNRL_RNK2_ETC_GG_ENDDE: dayOrNull,
+    GNRL_RNK2_ETC_AREA_RCPTDE: dayOrNull,
+    GNRL_RNK2_ETC_AREA_ENDDE: dayOrNull,
     PRZWNER_PRESNATN_DE: dayOrNull,
     CNTRCT_CNCLS_BGNDE: dayOrNull,
     CNTRCT_CNCLS_ENDDE: dayOrNull,
@@ -104,10 +113,17 @@ const AnnouncementSchema = z
       kind: row.HOUSE_DTL_SECD_NM?.trim() ?? "",
       households: row.TOT_SUPLY_HSHLDCO,
       reception,
-      special: span(row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE),
-      first: row.GNRL_RNK1_CRSPAREA_RCPTDE,
-      firstElsewhere: row.GNRL_RNK1_ETC_AREA_RCPTDE,
-      second: row.GNRL_RNK2_CRSPAREA_RCPTDE,
+      phases: [
+        ["특별공급", row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE],
+        ["1순위 해당지역", row.GNRL_RNK1_CRSPAREA_RCPTDE, row.GNRL_RNK1_CRSPAREA_ENDDE],
+        ["1순위 경기지역", row.GNRL_RNK1_ETC_GG_RCPTDE, row.GNRL_RNK1_ETC_GG_ENDDE],
+        ["1순위 기타지역", row.GNRL_RNK1_ETC_AREA_RCPTDE, row.GNRL_RNK1_ETC_AREA_ENDDE],
+        ["2순위 해당지역", row.GNRL_RNK2_CRSPAREA_RCPTDE, row.GNRL_RNK2_CRSPAREA_ENDDE],
+        ["2순위 경기지역", row.GNRL_RNK2_ETC_GG_RCPTDE, row.GNRL_RNK2_ETC_GG_ENDDE],
+        ["2순위 기타지역", row.GNRL_RNK2_ETC_AREA_RCPTDE, row.GNRL_RNK2_ETC_AREA_ENDDE],
+      ].flatMap(([label, from, to]) =>
+        label && from ? [{ label, from, to: to && to >= from ? to : from }] : [],
+      ),
       winners: row.PRZWNER_PRESNATN_DE,
       contract: span(row.CNTRCT_CNCLS_BGNDE, row.CNTRCT_CNCLS_ENDDE),
       // YYYYMM.
@@ -283,9 +299,15 @@ export function schedule(complexes: readonly Complex[], today: Day) {
   const nextWeek = weekOf(today, 1);
   const receiving = (week: Span) =>
     complexes
-      .filter(({ reception }) => reception.from <= week.to && reception.to >= week.from)
+      .filter(({ reception, phases }) =>
+        [reception, ...phases].some(({ from, to }) => from <= week.to && to >= week.from),
+      )
       .toSorted(
-        (a, b) => a.reception.from.localeCompare(b.reception.from) || a.name.localeCompare(b.name),
+        (a, b) =>
+          Number(receptionStatus(b, today).state === "active") -
+            Number(receptionStatus(a, today).state === "active") ||
+          a.reception.from.localeCompare(b.reception.from) ||
+          a.name.localeCompare(b.name),
       );
   return {
     thisWeek: { week: thisWeek, complexes: receiving(thisWeek) },
@@ -470,17 +492,25 @@ function renderTable(
     .join("")}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function complexCard(complex: Complex, price: string | null, today: Day): string {
-  const facts: [string, string][] = [];
-  if (complex.special) facts.push(["특별공급", spanLabel(complex.special, today)]);
-  if (complex.first) {
-    const elsewhere =
-      complex.firstElsewhere && complex.firstElsewhere !== complex.first
-        ? `, 기타지역 ${dayLabel(complex.firstElsewhere, today)}`
-        : "";
-    facts.push(["1순위", `${dayLabel(complex.first, today)}${elsewhere}`]);
+function receptionStatus({ reception, phases }: Complex, today: Day) {
+  const active = phases.filter(({ from, to }) => from <= today && today <= to);
+  if (active.length) {
+    return { state: "active", label: `${active.map(({ label }) => label).join(" · ")} 접수일` };
   }
-  if (complex.second) facts.push(["2순위", dayLabel(complex.second, today)]);
+  const dates = [reception, ...phases];
+  if (dates.every(({ from }) => today < from)) return { state: "upcoming", label: "접수 예정" };
+  if (dates.every(({ to }) => today > to)) return { state: "ended", label: "접수 종료" };
+  if (phases.some(({ to }) => to < today) && phases.some(({ from }) => from > today)) {
+    return { state: "gap", label: "접수일 아님 · 다음 순위 일정 확인" };
+  }
+  return { state: "unknown", label: "세부 접수일 확인 필요" };
+}
+
+function complexCard(complex: Complex, price: string | null, today: Day): string {
+  const facts: [string, string][] = complex.phases.map((phase) => [
+    phase.label,
+    spanLabel(phase, today),
+  ]);
   if (!facts.length) facts.push(["접수", spanLabel(complex.reception, today)]);
   if (complex.winners) facts.push(["당첨자 발표", dayLabel(complex.winners, today)]);
   if (complex.contract) facts.push(["계약", spanLabel(complex.contract, today)]);
@@ -497,9 +527,10 @@ function complexCard(complex: Complex, price: string | null, today: Day): string
     complex.households === null ? "" : `${count(complex.households)}세대`,
     complex.priceCap ? "분양가상한제" : "",
   ].filter(Boolean);
+  const status = receptionStatus(complex, today);
   return `<article class="bm-apt"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
-  )}</p><dl>${facts
+  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts
     .map(([term, value]) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`)
     .join("")}</dl></article>`;
 }
