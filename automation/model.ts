@@ -130,7 +130,7 @@ const ILLUSTRATION_PLACEHOLDERS: readonly IllustrationBrief[] = [
     caption: "핵심 배경 이미지",
   },
 ];
-const PROMPT_VERSIONS = { article: "article-v6", trend: "trend-article-v13" } as const;
+const PROMPT_VERSIONS = { article: "article-v6", trend: "trend-article-v14" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).

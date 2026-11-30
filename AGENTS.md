@@ -7,7 +7,7 @@
 ## OVERVIEW
 
 blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
-TypeScript worker that writes grounded Korean articles six times a day via an LLM, with a
+TypeScript worker that writes grounded Korean articles twice a day via an LLM, with a
 generated featured image and 1-2 in-body illustrations, and publishes through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
@@ -18,7 +18,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list, feeds.json (50 feeds from 24 Korean outlets)
+├── config/          # sources.json allow-list, feeds.json (51 feeds: 24 Korean outlets + 1 ministry press-release feed)
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
@@ -40,7 +40,7 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                            |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                         |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                          |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,10,13,16,19,21 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`                                            |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,19 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`                                                        |
 | Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                               |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                       |
 | WordPress SEO / hardening    | `deploy/k3s/wordpress/blog-hardening.php`                                                      | OG/Twitter, Article/category JSON-LD, archive + front page canonical, `/news-sitemap.xml` (48 h), IndexNow (shared + Naver), Naver verification, ads.txt, sitemap scope/lastmod |
@@ -132,6 +132,10 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
   2026-11-30); their published posts, the digest and their archives are noindex and out of the
   sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.
+  A feed marked `official` in `config/feeds.json` (a ministry's own press releases; only 보건복지부
+  passed collection, clustering and text extraction on 2026-11-30) puts its clusters first among
+  equals, so the post cites the primary source. Two posts a day (07:10, 19:10) are below the three
+  a digest needs: `blog-digest` still runs for the Telegram day summary but publishes nothing.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
   `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.

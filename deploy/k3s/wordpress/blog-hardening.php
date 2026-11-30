@@ -4,7 +4,7 @@
  * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt, the IndexNow key and the Google News sitemap; sets the Korean tagline fallback; search engine metadata (description, canonical, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
  */
 
-// A tag archive with at least this many posts is an indexable topic hub; thinner ones stay noindex.
+// A tag archive with at least this many indexable posts is a topic hub; thinner ones stay noindex.
 // mu-plugins load in file name order, so blog-magazine.php can read it too.
 if (!defined('BLOG_HUB_MIN_POSTS')) {
 	define('BLOG_HUB_MIN_POSTS', 5);
@@ -102,8 +102,40 @@ function blog_plain_text(string $html): string {
 	return html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
+// Tags with at least BLOG_HUB_MIN_POSTS indexable posts, as term id => that number. Posts in
+// BLOG_UNINDEXED_CATEGORIES do not count: a tag made of match reports would be a hub of noindex
+// pages. One query for all tags, kept until a post or its terms change.
+function blog_hub_counts(): array {
+	$cached = get_transient('blog_hub_counts');
+	if (is_array($cached)) {
+		return $cached;
+	}
+	global $wpdb;
+	$excluded = array_map('intval', blog_unindexed_exclusion()['category__not_in'] ?? []);
+	$skip = $excluded
+		? " AND p.ID NOT IN (SELECT r.object_id FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} x ON x.term_taxonomy_id = r.term_taxonomy_id WHERE x.taxonomy = 'category' AND x.term_id IN (" . implode(',', $excluded) . '))'
+		: '';
+	$rows = $wpdb->get_results(
+		"SELECT tt.term_id AS id, COUNT(*) AS posts FROM {$wpdb->term_relationships} tr"
+		. " JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'post_tag'"
+		. " JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'post' AND p.post_status = 'publish'{$skip}"
+		. ' GROUP BY tt.term_id HAVING posts >= ' . (int) BLOG_HUB_MIN_POSTS
+	);
+	$counts = [];
+	foreach (is_array($rows) ? $rows : [] as $row) {
+		$counts[(int) $row->id] = (int) $row->posts;
+	}
+	set_transient('blog_hub_counts', $counts, HOUR_IN_SECONDS);
+	return $counts;
+}
+foreach (['set_object_terms', 'transition_post_status', 'deleted_post'] as $hook) {
+	add_action($hook, static function (): void {
+		delete_transient('blog_hub_counts');
+	});
+}
+
 function blog_is_hub(WP_Term $term): bool {
-	return $term->count >= BLOG_HUB_MIN_POSTS;
+	return isset(blog_hub_counts()[$term->term_id]);
 }
 
 // The queried tag when it has enough posts to be a topic hub, otherwise null.

@@ -249,6 +249,12 @@
       "url": "https://kormedi.com/feed/",
       "outlet": "코메디닷컴",
       "category": "life"
+    },
+    {
+      "url": "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027",
+      "outlet": "보건복지부",
+      "category": "society",
+      "official": true
     }
   ]
 }

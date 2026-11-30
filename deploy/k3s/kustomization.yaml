@@ -97,6 +97,7 @@ configMapGenerator:
     namespace: blog
     files:
       - wordpress/blog-analytics.php
+      - wordpress/blog-calculator.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
       - wordpress/blog-magazine.css
@@ -116,5 +117,7 @@ configMapGenerator:
       - wordpress/visitors.php
       - wordpress/page-about.html
       - wordpress/page-subscribe.html
+      - wordpress/page-loan-calculator.html
+      - wordpress/page-housing-subscription-score.html
       - wordpress/page-contact.html
       - wordpress/page-privacy-policy.html

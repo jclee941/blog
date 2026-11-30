@@ -26,16 +26,17 @@ const atom = (items: Item[]) =>
     )
     .join("")}</feed>`;
 
-async function feeds(outlets: { id: string; outlet: string }[]) {
+async function feeds(outlets: { id: string; outlet: string; official?: boolean }[]) {
   const f = await fixture();
   const path = join(f.root, "feeds.json");
   await Bun.write(
     path,
     JSON.stringify({
-      feeds: outlets.map(({ id, outlet }) => ({
+      feeds: outlets.map(({ id, outlet, official }) => ({
         url: `${f.server.url}news/${id}`,
         outlet,
         category: "society",
+        ...(official ? { official } : {}),
       })),
     }),
   );
@@ -194,6 +195,19 @@ test("an outlet whose feed answers without an item of the last day is reported a
   f.state.news["b.xml"] = rss([{ title: "멈춘 기사", url: "https://b.example/1", at: ago(30) }]);
   const result = await collectFeeds(f.env, AbortSignal.timeout(10000));
   expect(result).toMatchObject({ ok: 2, failed: [], stale: ["나일보"] });
+});
+
+test("an official feed without an item of the last day is not reported as stale", async () => {
+  const f = await feeds([
+    { id: "a.xml", outlet: "가신문" },
+    { id: "b.xml", outlet: "보건복지부", official: true },
+  ]);
+  f.state.news["a.xml"] = rss([{ title: "새 기사", url: "https://a.example/1", at: ago(1) }]);
+  f.state.news["b.xml"] = rss([
+    { title: "지난 주 보도자료", url: "https://b.example/1", at: ago(60) },
+  ]);
+  const result = await collectFeeds(f.env, AbortSignal.timeout(10000));
+  expect(result).toMatchObject({ ok: 2, failed: [], stale: [] });
 });
 
 test("the feeds command runs while another worker holds the writer lease", async () => {

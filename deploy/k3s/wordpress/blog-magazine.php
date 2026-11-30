@@ -37,17 +37,16 @@ add_filter('generate_footer_entry_meta_items', function () {
 	return is_singular('post') ? ['post-navigation'] : [];
 });
 
-// Front page excludes digest (noindex roundups) and shows 1 lead + 15 cards = 5 neat 3-column rows.
+// Front page leaves out the unindexed categories (BLOG_UNINDEXED_CATEGORIES: the roundups and the
+// sections the worker no longer writes) and shows 1 lead + 15 cards = 5 neat 3-column rows.
 // Archives and search show 15 cards per page for shallow crawl depth.
 add_action('pre_get_posts', function (WP_Query $query) {
 	if (is_admin() || !$query->is_main_query()) {
 		return;
 	}
 	if ($query->is_home()) {
-		if (function_exists('blog_digest_exclusion')) {
-			foreach (blog_digest_exclusion() as $key => $value) {
-				$query->set($key, $value);
-			}
+		foreach (blog_unindexed_exclusion() as $key => $value) {
+			$query->set($key, $value);
 		}
 		$query->set('posts_per_page', $query->is_paged() ? 15 : 16);
 	} elseif ($query->is_archive() || $query->is_search()) {
@@ -60,24 +59,52 @@ add_action('generate_before_main_content', function () {
 	if (!is_home() || is_paged() || !defined('BLOG_HUB_MIN_POSTS')) {
 		return;
 	}
-	$tags = get_tags([
-		'orderby' => 'count',
-		'order' => 'DESC',
-		'hide_empty' => true,
-		'number' => 24,
-	]);
-	$hubs = is_array($tags)
-		? array_slice(array_values(array_filter($tags, fn ($tag) => $tag->count >= BLOG_HUB_MIN_POSTS)), 0, 12)
-		: [];
-	if (!$hubs) {
+	$counts = blog_hub_counts();
+	arsort($counts);
+	$ids = array_slice(array_keys($counts), 0, 12);
+	$hubs = $ids ? get_tags(['include' => $ids, 'orderby' => 'include', 'hide_empty' => true]) : [];
+	if (!is_array($hubs) || !$hubs) {
 		return;
 	}
 	echo '<nav class="bm-home-hubs" aria-label="주요 주제"><span class="bm-home-hubs__label">주요 주제</span><ul class="bm-home-hubs__list">';
 	foreach ($hubs as $tag) {
-		printf('<li><a href="%s">%s<span>%d</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $tag->count);
+		printf('<li><a href="%s">%s<span>%d</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $counts[$tag->term_id] ?? $tag->count);
 	}
 	echo '</ul></nav>';
 });
+
+// A topic hub opens with a dated run of the key facts of its latest posts, so the page shows how
+// the topic moved instead of only repeating the cards below it. Posts written before the summary
+// box existed have no key facts and are left out.
+add_action('generate_after_archive_title', function () {
+	$term = blog_hub_term();
+	if ($term === null || is_paged()) {
+		return;
+	}
+	$posts = get_posts(['numberposts' => 8, 'post_type' => 'post', 'tag_id' => $term->term_id] + blog_unindexed_exclusion());
+	$rows = '';
+	foreach ($posts as $post) {
+		if (!preg_match('/<div class="bm-keypoints".*?<ul>(.*?)<\/ul>/su', $post->post_content, $box)
+			|| !preg_match_all('/<li>(.*?)<\/li>/su', $box[1], $points)) {
+			continue;
+		}
+		$facts = '';
+		foreach ($points[1] as $point) {
+			$facts .= '<li>' . esc_html(blog_plain_text($point)) . '</li>';
+		}
+		$rows .= sprintf(
+			'<li><time datetime="%s">%s</time><a href="%s">%s</a><ul>%s</ul></li>',
+			esc_attr(get_the_date('c', $post)),
+			esc_html(get_the_date('n월 j일', $post)),
+			esc_url(get_permalink($post)),
+			esc_html(get_the_title($post)),
+			$facts
+		);
+	}
+	if ($rows !== '') {
+		echo '<section class="bm-timeline" aria-labelledby="bm-timeline-title"><h2 id="bm-timeline-title">', esc_html($term->name), ' 주요 흐름</h2><ol>', $rows, '</ol></section>'; // phpcs:ignore -- escaped above
+	}
+}, 20);
 add_filter('excerpt_more', function () {
 	return '…';
 });
@@ -475,7 +502,7 @@ add_action('generate_after_entry_content', function () {
 		return;
 	}
 	$tags = wp_get_post_tags((int) get_queried_object_id());
-	$hubs = is_array($tags) ? array_filter($tags, fn ($tag) => $tag->count >= BLOG_HUB_MIN_POSTS) : [];
+	$hubs = is_array($tags) ? array_filter($tags, 'blog_is_hub') : [];
 	if (!$hubs) {
 		return;
 	}
@@ -575,11 +602,12 @@ add_action('generate_after_entry_content', function () {
 
 // Categories left out of the header menu (wp-setup.sh) and the footer list: the default category,
 // the leftover "작업 자동화" from the blog's earlier technical posts, "트렌드", which the six
-// sections replaced, and the sections the worker no longer writes (TOPIC_EXCLUDE: 연예, 스포츠).
+// sections replaced, the sections the worker no longer writes (TOPIC_EXCLUDE: 연예, 스포츠) and
+// "하루 정리": two posts a day are below the three a digest needs, so none is published now.
 // Their posts and archive URLs stay published.
 function blog_nav_hidden_category_ids(): array {
 	$ids = [(int) get_option('default_category')];
-	foreach (['automation', 'trends', 'entertainment', 'sports'] as $slug) {
+	foreach (['automation', 'trends', 'entertainment', 'sports', 'digest'] as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {
 			$ids[] = (int) $category->term_id;
