@@ -107,6 +107,7 @@ test("the four blocks reach WordPress with what the calculators read and outside
   expect(result).toEqual({ published: BLOCKS, failed: [] });
   expect(Object.keys(f.wp.data)).toEqual(BLOCKS);
   const block = (name: string) => f.wp.data[name] ?? "";
+  expect(block("housing-schedule")).toContain('data-week-start="2026-11-30"');
   expect(block("housing-schedule")).toContain('href="https://www.applyhome.co.kr/notice/1"');
   expect(block("housing-schedule")).toContain("&lt;b&gt;지난주&lt;/b&gt; 단지");
   expect(block("housing-schedule")).not.toContain("<b>지난주");

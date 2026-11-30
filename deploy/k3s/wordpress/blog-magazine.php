@@ -370,11 +370,62 @@ add_filter('the_content', function ($content) {
 	}, $content);
 });
 
+// Link a story to one current tool using its own headline and summary. "청약" alone also describes
+// IPO subscriptions; require a housing signal before offering the apartment schedule.
+function bm_article_tool(WP_Post $post): ?array {
+	$subject = blog_plain_text($post->post_title . ' ' . $post->post_excerpt);
+	if (preg_match('/(?:청약|당첨)\s*가점/u', $subject)) {
+		return ['housing-subscription-score', 'article_tool_score_click', '내 청약 가점 계산하고 최근 당첨 가점과 비교하기'];
+	}
+	if (preg_match('/청약홈|아파트\s*분양|공공\s*분양/u', $subject)
+		|| (preg_match('/청약|분양/u', $subject) && preg_match('/아파트|입주자\s*모집|무주택|특별\s*공급|분양가\s*상한제/u', $subject))) {
+		return ['housing-subscription-schedule', 'article_tool_schedule_click', '이번 주 아파트 청약 일정과 모집공고 보기'];
+	}
+	if (preg_match('/주담대|주택\s*담보\s*대출|전세\s*(?:자금\s*)?대출|디딤돌\s*대출|대출\s*(?:금리|이자|상환)/u', $subject)) {
+		return ['loan-calculator', 'article_tool_loan_click', '대출 금리로 월 상환액 계산하기'];
+	}
+	return null;
+}
+
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query() || get_the_ID() !== get_queried_object_id()) {
+		return $content;
+	}
+	$post = get_post();
+	if (!$post instanceof WP_Post || post_password_required($post) || blog_is_unindexed_post($post)) {
+		return $content;
+	}
+	$tool = bm_article_tool($post);
+	if ($tool === null) {
+		return $content;
+	}
+	[$slug, $event, $label] = $tool;
+	$page = get_page_by_path($slug);
+	if (!$page instanceof WP_Post || $page->post_status !== 'publish' || $page->post_password !== '') {
+		return $content;
+	}
+	return $content . sprintf('<p><a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a></p>', esc_attr($slug), esc_attr($event), esc_url(get_permalink($page)), esc_html($label));
+}, 25);
+
 // Reading progress: a bar driven by the page scroll in CSS alone (browsers without scroll-driven
 // animations do not show it).
 add_action('wp_footer', function () {
 	if (is_singular('post')) {
 		echo '<div class="bm-progress" aria-hidden="true"></div>';
+		?>
+<script>
+(function () {
+	var link = document.querySelector('.entry-content a[data-blog-tool]');
+	if (link) {
+		link.addEventListener('click', function () {
+			if (typeof window.gtag === 'function') {
+				window.gtag('event', link.dataset.blogEvent, { tool_slug: link.dataset.blogTool, link_url: link.href });
+			}
+		});
+	}
+})();
+</script>
+		<?php
 	}
 });
 

@@ -32,7 +32,7 @@ add_filter('wp_is_application_passwords_available', '__return_true');
 add_filter('option_blogdescription', function ($value) {
 	$trimmed = is_string($value) ? trim($value) : '';
 	if ($trimmed === '' || $trimmed === 'Just another WordPress site' || $trimmed === '또 다른 워드프레스 사이트') {
-		return '지금 가장 뜨거운 이야기를 차분하게 정리합니다';
+		return '청약 일정과 대출 금리, 생활경제 소식을 정리합니다';
 	}
 	return $value;
 });
@@ -144,6 +144,14 @@ function blog_hub_term(): ?WP_Term {
 	return $term instanceof WP_Term && blog_is_hub($term) ? $term : null;
 }
 
+// Keep the menu label short while naming the calculator's rate sources in search and share titles.
+function blog_preview_title(string $title, WP_Post $post): string {
+	return $post->post_type === 'page' && $post->post_name === 'loan-calculator'
+		? $title . ' | 디딤돌·전세대출 금리로 월 상환액 계산'
+		: $title;
+}
+add_filter('single_post_title', 'blog_preview_title', 10, 2);
+
 function blog_meta_description(): string {
 	if (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
@@ -225,7 +233,7 @@ add_action('wp_head', function () {
 	$article = $post !== null && $post->post_type === 'post';
 	if ($post !== null) {
 		$url = (string) get_permalink($post);
-		$title = blog_plain_text(get_the_title($post));
+		$title = blog_plain_text(blog_preview_title(get_the_title($post), $post));
 	} elseif ($term !== null) {
 		$url = blog_category_url($term);
 		$title = sprintf('%s - %s', blog_plain_text($term->name), $site);
@@ -233,7 +241,7 @@ add_action('wp_head', function () {
 		// Page 2 and later of the front page list different posts, so each is its own canonical URL.
 		$paged = max(1, (int) get_query_var('paged'));
 		$url = $paged > 1 ? get_pagenum_link($paged) : $home;
-		$title = $site;
+		$title = blog_plain_text(wp_get_document_title());
 	}
 	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
 	if ($image === '' && $post === null) {

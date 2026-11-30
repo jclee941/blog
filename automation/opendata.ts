@@ -445,7 +445,13 @@ const complexLink = (complex: Complex) =>
 const complexCell = (complex: Complex, note: string) =>
   `${complexLink(complex)}<small>${html(note)}</small>`;
 const rateLabel = (rate: number) => `${rate.toFixed(rate < 10 ? 2 : 1)} 대 1`;
-const source = (text: string) => `<p class="bm-data__source">자료: ${text}(공공데이터포털)</p>`;
+const source = (text: string, dataset?: string) => {
+  const label = `${html(text)}(공공데이터포털)`;
+  const citation = dataset
+    ? `<a href="https://www.data.go.kr/data/${dataset}/openapi.do">${label}</a>`
+    : label;
+  return `<p class="bm-data__source">자료: ${citation}</p>`;
+};
 
 /** Cells are HTML already; `attributes` adds one attribute string per body row. */
 function renderTable(
@@ -549,7 +555,7 @@ async function scheduleBlock(
           .join("")}</div>`
       : `<p>${none}</p>`;
   return [
-    `<p>${html(scheduleLead(view, today))}</p>`,
+    `<p data-week-start="${view.thisWeek.week.from}">${html(scheduleLead(view, today))}</p>`,
     `<h2>이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
     cards(view.thisWeek.complexes, "이번 주에 접수하는 단지가 없습니다."),
     `<h2>다음 주 청약 접수 (${spanLabel(view.nextWeek.week, today, false)})</h2>`,
@@ -692,7 +698,7 @@ async function didimdolBlock(context: Context): Promise<string> {
       (years) => `<th scope="col">${years}년</th>`,
     ).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`,
     "<p>우대금리 같은 개인별 조건에 따라 실제 금리는 달라질 수 있습니다.</p>",
-    source("한국주택금융공사 디딤돌대출 금리 정보"),
+    source("한국주택금융공사 디딤돌대출 금리 정보", "15082028"),
   ].join("");
 }
 
@@ -713,7 +719,7 @@ async function jeonseBlock(context: Context): Promise<string> {
       { className: "bm-rates" },
     ),
     "<p>금리 값이 없는 은행은 빠져 있습니다. 신용도와 우대 조건에 따라 실제 금리는 달라집니다.</p>",
-    source("한국주택금융공사 전세자금대출 금리 정보"),
+    source("한국주택금융공사 전세자금대출 금리 정보", "15082033"),
   ].join("");
 }
 
