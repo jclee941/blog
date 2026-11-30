@@ -1656,8 +1656,18 @@ body .grid-container {
   font-size: var(--bm-fs-xs);
   color: var(--bm-ink-3);
 }
-.entry-content .bm-cutoffs tr.is-reached td {
+.entry-content .bm-cutoffs span[data-cutoff][data-plan] {
+  display: inline-block;
+}
+.entry-content .bm-cutoffs span.is-reached {
   background: color-mix(in srgb, var(--bm-accent) 12%, transparent);
+  color: var(--bm-accent-ink);
+  font-weight: 700;
+}
+.entry-content .bm-cutoffs .bm-calc__plans {
+  color: var(--bm-accent-ink);
+  font-weight: 700;
+  overflow-wrap: normal;
 }
 .entry-content .bm-calc__match {
   margin: 0 0 var(--bm-s3);

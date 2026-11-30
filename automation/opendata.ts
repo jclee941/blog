@@ -364,24 +364,26 @@ type Cutoffs = {
   readonly plans: readonly { readonly plan: string; readonly lowest: number }[];
 };
 
-/**
- * Winning scores of applicants who live in the supply area, per plan as the page names it (plans
- * that differ only in their decimals share a name); a plan without a score is left out.
- */
+/** Winning scores for supply-area applicants, keeping distinct housing types separate. */
 export function cutoffs(rows: readonly ScoreRow[]): Cutoffs | null {
   const plans = new Map<string, number>();
   let highest = 0;
   for (const row of rows) {
     if (row.residence !== "해당지역" || row.lowest === null || row.lowest <= 0) continue;
-    const plan = planLabel(row.type);
-    plans.set(plan, Math.min(plans.get(plan) ?? row.lowest, row.lowest));
+    plans.set(row.type, Math.min(plans.get(row.type) ?? row.lowest, row.lowest));
     highest = Math.max(highest, row.highest ?? row.lowest);
   }
   if (!plans.size) return null;
+  const labels = [...plans.keys()].map(planLabel);
   return {
     lowest: Math.min(...plans.values()),
     highest,
-    plans: [...plans].map(([plan, lowest]) => ({ plan, lowest })),
+    plans: [...plans].map(([type, lowest]) => {
+      const label = planLabel(type);
+      const plan =
+        labels.filter((value) => value === label).length > 1 ? `${label} (${type})` : label;
+      return { plan, lowest };
+    }),
   };
 }
 
@@ -475,17 +477,13 @@ const source = (text: string, dataset?: string) => {
   return `<p class="bm-data__source">자료: ${citation}</p>`;
 };
 
-/** Cells are HTML already; `attributes` adds one attribute string per body row. */
 function renderTable(
   head: readonly string[],
   rows: readonly (readonly string[])[],
-  options: { readonly className?: string; readonly attributes?: readonly string[] } = {},
+  options: { readonly className?: string } = {},
 ): string {
   const body = rows
-    .map(
-      (cells, index) =>
-        `<tr${options.attributes?.[index] ?? ""}>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`,
-    )
+    .map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
     .join("");
   return `<table${options.className ? ` class="${options.className}"` : ""}><thead><tr>${head
     .map((cell) => `<th scope="col">${cell}</th>`)
@@ -673,13 +671,16 @@ async function scoresBlock(
                 complex,
                 `${complex.region}${complex.winners ? ` · ${dayLabel(complex.winners, today, false)} 발표` : ""}`,
               ),
-              result.plans.map(({ plan, lowest }) => `${html(plan)} ${lowest}점`).join(", "),
+              result.plans
+                .map(
+                  ({ plan, lowest }) =>
+                    `<span data-cutoff="${lowest}" data-plan="${html(plan)}">${html(plan)} ${lowest}점</span>`,
+                )
+                .join(", "),
               `${result.highest}점`,
             ]),
             {
               className: "bm-cutoffs",
-              // The score calculator on the page compares the reader's score with this number.
-              attributes: scored.map(({ result }) => ` data-cutoff="${result.lowest}"`),
             },
           ),
         ]
