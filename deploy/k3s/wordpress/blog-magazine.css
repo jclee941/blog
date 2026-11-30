@@ -772,11 +772,14 @@ body .grid-container {
   color: var(--bm-ink-3);
   text-align: left;
 }
+/* The cells draw the grid. The theme also borders the table element, which on this block-level box
+   is a stray line across the full width above a narrower grid. */
 .entry-content table {
   display: block;
   overflow-x: auto;
   max-width: 100%;
   margin: 1.8em 0;
+  border: 0;
   border-collapse: collapse;
   font-size: var(--bm-fs-sm);
   line-height: 1.55;
@@ -1404,7 +1407,7 @@ body .grid-container {
 
 /* Topic hub timeline: dated key facts above the cards of a tag hub. */
 .bm-timeline {
-  margin: 0 0 var(--bm-s6);
+  margin: var(--bm-s4) 0 0;
   padding: var(--bm-s5);
   border: 1px solid var(--bm-line);
   border-left: 4px solid var(--bm-accent);
@@ -1505,6 +1508,10 @@ body .grid-container {
   gap: var(--bm-s4);
   margin: 0;
 }
+/* Four short scores: one row on a desktop, two by two on a phone. */
+.bm-calc[data-calc="score"] .bm-calc__result dl {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
 .bm-calc__result dt {
   font-size: var(--bm-fs-xs);
   font-weight: 700;
@@ -1519,9 +1526,7 @@ body .grid-container {
   overflow-wrap: anywhere;
 }
 .entry-content .bm-calc table {
-  display: block;
   margin: var(--bm-s5) 0 0;
-  overflow-x: auto;
   font-size: var(--bm-fs-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

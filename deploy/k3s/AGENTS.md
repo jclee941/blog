@@ -32,6 +32,12 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
   ServiceAccount, Role, NetworkPolicy named after the workload it selects); pod labels are
   `app.kubernetes.io/name: blog` + `app.kubernetes.io/component: <component>`. The only exception is
   the `wp-content` claim: renaming a PVC means moving its data. A manifest test asserts this.
+- Pod names follow from that: a pod is named after its workload (`blog-db-0`,
+  `blog-wordpress-<hash>-<id>`, `blog-daily-<run>-<id>`), and a Job made by hand is
+  `blog-verify-<topic>`. The component label is the pod's network role and differs from the name in
+  two places: `blog-db` is `mariadb` (a StatefulSet selector is immutable, so changing the label
+  means recreating the database pod) and the writer CronJobs `blog-daily`, `blog-digest` and
+  `blog-feeds` share `worker`, the label their one NetworkPolicy selects.
 - A new file under `wordpress/` must be listed in a `configMapGenerator` here, or it never mounts.
 - Every container: requests + limits, pinned image, non-root, read-only rootfs, no default SA
   token (runner pod is the one documented security exception). Namespace admission enforces

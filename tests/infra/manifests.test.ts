@@ -246,26 +246,31 @@ function podSpecs(docs: Doc[]) {
       .map((d) => ({
         kind: d.kind,
         name: d.metadata.name,
+        labels: d.metadata.labels,
         pod: Pod.parse(d["spec"]),
       })),
     ...select(docs, "Deployment", Deployment).map((d) => ({
       kind: d.kind,
       name: d.metadata.name,
+      labels: d.spec.template.metadata?.labels,
       pod: d.spec.template.spec,
     })),
     ...select(docs, "StatefulSet", StatefulSet).map((d) => ({
       kind: d.kind,
       name: d.metadata.name,
+      labels: d.spec.template.metadata?.labels,
       pod: d.spec.template.spec,
     })),
     ...select(docs, "CronJob", CronJob).map((d) => ({
       kind: d.kind,
       name: d.metadata.name,
+      labels: d.spec.jobTemplate.spec.template.metadata?.labels,
       pod: d.spec.jobTemplate.spec.template.spec,
     })),
     ...select(docs, "Job", Job).map((d) => ({
       kind: d.kind,
       name: d.metadata.name,
+      labels: d.spec.template.metadata?.labels,
       pod: d.spec.template.spec,
     })),
   ];
@@ -296,6 +301,15 @@ describe("every root", () => {
     for (const d of blog) {
       if (d.kind === "PersistentVolumeClaim" && d.metadata.name === "wp-content") continue;
       expect(d.metadata.name, `${d.kind}/${d.metadata.name}`).toMatch(/^blog(-|$)/);
+    }
+  });
+
+  test("every pod is named after a blog-<component> workload and carries the name and component labels", () => {
+    const word = "[a-z0-9]+(-[a-z0-9]+)*";
+    for (const { kind, name, labels } of podSpecs(blog)) {
+      expect(name, kind).toMatch(new RegExp(`^blog-${word}$`));
+      expect(labels?.["app.kubernetes.io/name"], name).toBe("blog");
+      expect(labels?.["app.kubernetes.io/component"] ?? "", name).toMatch(new RegExp(`^${word}$`));
     }
   });
 
