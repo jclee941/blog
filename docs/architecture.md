@@ -288,6 +288,12 @@ is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sit
 `lastmod` to index and taxonomy entries and excludes non-indexable categories), and every non-digest
 publish pings IndexNow (both the shared endpoint and Naver's own, omitting the root URL for Naver).
 
+WordPress adds a contextual link to an existing published tool when an indexable article's
+headline and excerpt identify apartment subscriptions, winning scores, or loan repayments.
+The link is rendered for existing articles as well as new ones. The home page links to the
+subscription calendar and displays its weekly summary while the stored block is fresh and
+belongs to the current Korean week.
+
 ## Exported storage interface
 
 ```typescript

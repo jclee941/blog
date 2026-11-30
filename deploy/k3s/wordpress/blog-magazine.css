@@ -408,9 +408,17 @@ body .grid-container {
   padding: var(--bm-s6) 0 var(--bm-s8);
 }
 .site-main > .page-header,
+.site-main > .bm-home-schedule,
 .site-main > nav,
 .site-main > .no-results {
   grid-column: 1 / -1;
+}
+.bm-home-schedule h2 {
+  margin: 0;
+  font-size: var(--bm-fs-md);
+}
+.bm-home-schedule p {
+  margin: var(--bm-s2) 0 0;
 }
 .archive .site-main > .page-header,
 .search .site-main > .page-header {

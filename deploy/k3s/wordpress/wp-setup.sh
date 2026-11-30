@@ -25,7 +25,7 @@ publisher=publisher
 app_name=blog-automation
 setup_version=2
 site_name="오늘의 온도"
-tagline="지금 가장 뜨거운 이야기를 차분하게 정리합니다"
+tagline="청약 일정과 대출 금리, 생활경제 소식을 정리합니다"
 old_site_name="오늘의 키워드"
 old_tagline="오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다"
 
@@ -110,7 +110,7 @@ fi
 
 current_tagline=$(wp option get blogdescription 2>/dev/null || true)
 case "$current_tagline" in
-"" | "Just another WordPress site" | "또 다른 워드프레스 사이트" | "$old_tagline")
+"" | "Just another WordPress site" | "또 다른 워드프레스 사이트" | "$old_tagline" | "지금 가장 뜨거운 이야기를 차분하게 정리합니다")
 	wp option update blogdescription "$tagline"
 	log "updated blogdescription"
 	;;

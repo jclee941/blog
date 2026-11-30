@@ -44,6 +44,26 @@ add_shortcode('blog_data', static function ($atts): string {
 	);
 });
 
+add_action('generate_before_main_content', static function () {
+	if (!is_home() || is_paged()) {
+		return;
+	}
+	$page = get_page_by_path('housing-subscription-schedule');
+	if (!$page instanceof WP_Post || $page->post_status !== 'publish') {
+		return;
+	}
+	$block = blog_data_block('housing-schedule');
+	$monday = (new DateTimeImmutable('monday this week', new DateTimeZone('Asia/Seoul')))->format('Y-m-d');
+	echo '<section class="bm-home-schedule"><h2><a href="', esc_url(get_permalink($page)), '">아파트 청약 일정 보기</a></h2>';
+	// The lead and its week both come from the stored schedule. Old blocks still link without figures.
+	if ($block !== null && (int) $block['checked'] >= time() - DAY_IN_SECONDS
+		&& preg_match('/^<p data-week-start="([0-9-]+)">(.*?)<\/p>/su', $block['html'], $lead)
+		&& $lead[1] === $monday) {
+		echo '<p>', esc_html(blog_plain_text($lead[2])), '</p>';
+	}
+	echo '</section>';
+}, 9);
+
 // A page's sitemap entry tells when its data last changed, not only when its text was edited.
 add_filter('wp_sitemaps_posts_entry', function ($entry, $post) {
 	if (!$post instanceof WP_Post || $post->post_type !== 'page' || !preg_match_all('/\[blog_data name="([a-z-]+)"\]/', $post->post_content, $found)) {
