@@ -473,16 +473,26 @@ function blog_latest_modified_w3c(array $queryArgs): ?string {
 	return $time ? wp_date(DATE_W3C, $time) : null;
 }
 
-add_filter('wp_sitemaps_index_entry', function ($entry, $object_type, $object_subtype) {
-	$args = $object_type === 'post' && $object_subtype === 'page'
-		? ['post_type' => 'page']
-		: ['post_type' => 'post'] + blog_unindexed_exclusion();
-	$lastmod = blog_latest_modified_w3c($args);
+add_filter('wp_sitemaps_index_entry', function ($entry, $object_type, $object_subtype, $page) {
+	if ($object_type === 'post' && $object_subtype === 'page') {
+		// The pages sitemap includes the homepage and data blocks whose content changes between edits.
+		$provider = wp_get_sitemap_providers()['posts'];
+		$newest = 0;
+		foreach ($provider->get_url_list($page, 'page') as $url) {
+			$time = strtotime($url['lastmod'] ?? '');
+			if ($time !== false && $time > $newest) {
+				$newest = $time;
+				$entry['lastmod'] = $url['lastmod'];
+			}
+		}
+		return $entry;
+	}
+	$lastmod = blog_latest_modified_w3c(['post_type' => 'post'] + blog_unindexed_exclusion());
 	if ($lastmod !== null) {
 		$entry['lastmod'] = $lastmod;
 	}
 	return $entry;
-}, 10, 3);
+}, 10, 4);
 
 add_filter('wp_sitemaps_taxonomies_entry', function ($entry, $term_id, $taxonomy) {
 	$lastmod = blog_latest_modified_w3c([
