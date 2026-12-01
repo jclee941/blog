@@ -645,6 +645,19 @@ body .grid-container {
   font-size: var(--bm-fs-sm);
   color: var(--bm-ink-3);
 }
+.entry-content .bm-followup {
+  margin: 0 0 var(--bm-s5);
+  padding-inline-start: var(--bm-s4);
+  border-inline-start: 2px solid var(--bm-accent);
+  font-size: var(--bm-fs-sm);
+  line-height: 1.7;
+}
+.entry-content .bm-followup p {
+  margin: 0;
+}
+.entry-content .bm-followup p + p {
+  margin-top: var(--bm-s2);
+}
 /* Key points at the top of a post and the contents list: warm boxes, static markup, no reflow. */
 .entry-content .bm-keypoints,
 .entry-content .bm-toc {

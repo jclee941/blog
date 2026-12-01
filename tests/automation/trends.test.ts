@@ -485,3 +485,43 @@ test("compound Korean noun variants of the same recent story are caught as dupli
   };
   expect(retellsStory(candidate, existing)).toBe(true);
 });
+
+test("a retirement talks recap matches the failed talks, but the phase-in explainer stays eligible", () => {
+  const failedTalks = posted(
+    "민주당 정년연장특위 노사 합의 불발, 12월 2일 마지막 회의",
+    ["정년", "정년 연장", "국민연금", "더불어민주당", "고용노동부"],
+    "https://www.hani.co.kr/arti/society/labor/1289475.html",
+  );
+  // The archived recap cluster and the later cluster picked for post 1145, against post 1135.
+  const feed = (lead: [string, string], ...others: [string, string][]) => ({
+    kind: "feeds" as const,
+    keyword: lead[0],
+    news: news(lead, ...others),
+  });
+  const recap = feed(
+    [
+      '정년연장 합의 불발에…노동계 "연령 소득공백 해소해야"(종합)',
+      "https://www.newsis.com/view/NISX20261127_0003886463",
+    ],
+    [
+      "與 정년연장 특위, ’65세 정년연장' 노사 합의 불발",
+      "https://www.chosun.com/economy/economy_general/2026/11/27/GA4TCZJUGE3TKYJSG5QTMMRYGU/",
+    ],
+  );
+  const phaseIn = feed(
+    [
+      '"2037년까지 정년 65세로"…여당, 연내 입법 결단 내리나',
+      "https://www.hankyung.com/article/2026112964397",
+    ],
+    [
+      "'65세 정년' 중재안에 노사 모두 난색…민주당, 연내 입법 결단 내리나",
+      "https://www.newsis.com/view/NISX20261128_0003887289",
+    ],
+    [
+      "'2037년 65세 정년' 입법 초읽기…청년고용·양극화 해소 과제",
+      "https://www.yna.co.kr/view/AKR20261128041600530",
+    ],
+  );
+  expect(retellsStory(recap, failedTalks)).toBe(true);
+  expect(retellsStory(phaseIn, failedTalks)).toBe(false);
+});
