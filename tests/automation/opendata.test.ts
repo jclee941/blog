@@ -347,6 +347,40 @@ test("housing cards put today's actual phases first and keep incomplete dates un
   expect(cards.find((card) => card.includes("사이 날짜 단지"))).toContain("bm-apt__status--gap");
 });
 
+test("winner table exports each published result date even after the reception card disappears", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("1", "접수 종료 단지", "2026-11-23", "2026-11-24", {
+      PBLANC_NO: "42",
+      PRZWNER_PRESNATN_DE: "2026-12-01",
+      CNTRCT_CNCLS_BGNDE: "2026-12-31",
+      CNTRCT_CNCLS_ENDDE: "2027-01-02",
+    }),
+    announcement("2", "계약일 미정 단지", "2026-11-23", "2026-11-24", {
+      PRZWNER_PRESNATN_DE: "2026-12-02",
+      CNTRCT_CNCLS_BGNDE: "2026-12-31",
+    }),
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  const events: (string | null)[][] = [];
+  new HTMLRewriter()
+    .on('tr[data-as-of="2026-12-02"] [data-event-key]', {
+      element(el) {
+        events.push(
+          ["data-event-key", "data-start", "data-end"].map((name) => el.getAttribute(name)),
+        );
+      },
+    })
+    .transform(f.wp.data["housing-schedule"] ?? "");
+  expect(events).toEqual([
+    ["winner", "2026-12-01", "2026-12-01"],
+    ["contract", "2026-12-31", "2027-01-02"],
+    ["winner", "2026-12-02", "2026-12-02"],
+  ]);
+});
+
 test("calendar rows combine only equal regional ranges within a rank, across both weekly copies", async () => {
   const f = await stocked();
   f.opendata.tables["getAPTLttotPblancDetail"] = [

@@ -875,12 +875,18 @@ body .grid-container {
   }
 }
 
-/* Reading progress: scroll-driven, no script. Hidden where the browser lacks the feature. */
+/* The article body and the progress bar rendered by wp_footer share this timeline. */
 .bm-progress {
   display: none;
 }
-@supports (animation-timeline: scroll()) {
-  @media (prefers-reduced-motion: no-preference) {
+@supports (timeline-scope: --bm-reading) and (animation-range: entry 100% entry-crossing 100%) {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .single-post {
+      timeline-scope: --bm-reading;
+    }
+    .single-post .entry-content {
+      view-timeline: --bm-reading block;
+    }
     .bm-progress {
       display: block;
       position: fixed;
@@ -893,7 +899,9 @@ body .grid-container {
       transform: scaleX(0);
       transform-origin: left;
       animation: bm-progress linear both;
-      animation-timeline: scroll(root block);
+      animation-timeline: --bm-reading;
+      /* For a body shorter than the viewport both boundaries coincide when it is fully visible. */
+      animation-range: entry 100% entry-crossing 100%;
     }
   }
 }

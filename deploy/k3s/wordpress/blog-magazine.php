@@ -495,8 +495,7 @@ add_filter('the_content', function ($content) {
 	return $content . sprintf('<p><a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a></p>', esc_attr($slug), esc_attr($event), esc_url(get_permalink($page)), esc_html($label));
 }, 25);
 
-// Reading progress: a bar driven by the page scroll in CSS alone (browsers without scroll-driven
-// animations do not show it).
+// CSS tracks the article body for the reading progress bar.
 add_action('wp_footer', function () {
 	if (is_singular('post')) {
 		echo '<div class="bm-progress" aria-hidden="true"></div>';
@@ -539,7 +538,7 @@ add_action('generate_after_entry_content', function () {
 		'X' => 'https://x.com/intent/post?' . http_build_query(['url' => $url, 'text' => $title]),
 		'페이스북' => 'https://www.facebook.com/sharer/sharer.php?' . http_build_query(['u' => $url]),
 		'네이버' => 'https://share.naver.com/web/shareView?' . http_build_query(['url' => $url, 'title' => $title]),
-		'밴드' => 'https://band.us/plugin/share?' . http_build_query(['body' => $title . "\n" . $url, 'route' => $url]),
+		'밴드' => 'https://band.us/plugin/share?' . http_build_query(['body' => $title . ' ' . $url, 'route' => $url]),
 	];
 	echo '<div class="bm-share" data-url="', esc_attr($url), '" data-title="', esc_attr($title), '"><p class="bm-share__label">이 글 공유하기</p><div class="bm-share__buttons">',
 		'<button type="button" class="bm-share__btn bm-share__native" hidden>공유</button>';

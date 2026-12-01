@@ -201,9 +201,9 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		}
 		return folded;
 	}
-	function download(card, events) {
-		const {complexName, complexKey, asOf} = card.dataset;
-		const notice = card.querySelector('h3 a[href]');
+	function download(complex, events) {
+		const {complexName, complexKey, asOf} = complex.dataset;
+		const notice = complex.querySelector('h3 a[href], td:first-child > a[href]');
 		const source = notice && /^https?:$/.test(notice.protocol) ? notice.href : '';
 		const description = '자료: 한국부동산원 청약홈 · ' + asOf + ' (KST) 기준'
 			+ (source ? '\n모집공고: ' + source : '\n청약홈에서 모집공고를 확인하세요.');
@@ -230,27 +230,30 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 	}
 
-	for (const card of script.parentElement.querySelectorAll('.bm-apt[data-complex-key][data-complex-name][data-as-of]')) {
-		const rows = card.querySelectorAll('dl > div[data-event-key][data-start][data-end]');
+	for (const complex of script.parentElement.querySelectorAll('[data-complex-key][data-complex-name][data-as-of]')) {
+		const rows = complex.querySelectorAll('[data-event-key][data-start][data-end]');
 		if (!rows.length) continue;
 		const details = template.content.firstElementChild.cloneNode(true);
+		const summary = details.querySelector('summary');
+		summary.setAttribute('aria-label', complex.dataset.complexName + ' · ' + summary.textContent);
 		const fieldset = details.querySelector('fieldset');
 		const button = details.querySelector('button');
 		const events = Array.from(rows, row => {
-			const title = row.querySelector('dt').textContent;
+			const title = row.dataset.eventLabel ?? row.querySelector('dt').textContent;
+			const dates = (row.querySelector('dd') ?? row).textContent;
 			const label = document.createElement('label');
 			const checkbox = document.createElement('input');
 			checkbox.type = 'checkbox';
 			const ended = row.dataset.end < today ? ' (종료)' : '';
-			label.append(checkbox, ' ' + title + ' · ' + row.querySelector('dd').textContent + ended);
+			label.append(checkbox, ' ' + title + ' · ' + dates + ended);
 			fieldset.append(label);
 			return {row, title, checkbox};
 		});
 		fieldset.addEventListener('change', () => {
 			button.disabled = !events.some(event => event.checkbox.checked);
 		});
-		button.addEventListener('click', () => download(card, events.filter(event => event.checkbox.checked)));
-		card.append(details);
+		button.addEventListener('click', () => download(complex, events.filter(event => event.checkbox.checked)));
+		(complex.querySelector('td:first-child') ?? complex).append(details);
 	}
 })();
 </script>
