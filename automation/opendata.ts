@@ -629,6 +629,16 @@ function receptionStatus({ reception, phases }: Complex, today: Day) {
   return { state: "unknown", label: "세부 접수일 확인 필요" };
 }
 
+function resultEvents({ winners, contract }: Complex): readonly (ScheduleEvent | null)[] {
+  return [
+    winners ? { key: "winner", label: "당첨자 발표", from: winners, to: winners } : null,
+    contract ? { key: "contract", label: "계약", ...contract } : null,
+  ];
+}
+
+const eventAttributes = (event: ScheduleEvent) =>
+  `data-event-key="${event.key}" data-start="${event.from}" data-end="${event.to}"`;
+
 function complexCard(
   complex: Complex,
   models: readonly z.output<typeof ModelSchema>[],
@@ -638,18 +648,10 @@ function complexCard(
   const events: ScheduleEvent[] = complex.phases.length
     ? [...complex.phases]
     : [{ key: "reception", label: "접수", ...complex.reception }];
-  if (complex.winners) {
-    events.push({
-      key: "winner",
-      label: "당첨자 발표",
-      from: complex.winners,
-      to: complex.winners,
-    });
-  }
-  if (complex.contract) events.push({ key: "contract", label: "계약", ...complex.contract });
+  events.push(...resultEvents(complex).filter((event) => event !== null));
   const facts = events.map(
     (event) =>
-      `<div data-event-key="${event.key}" data-start="${event.from}" data-end="${event.to}"><dt>${event.label}</dt><dd>${spanLabel(event, today)}</dd></div>`,
+      `<div ${eventAttributes(event)}><dt>${event.label}</dt><dd>${spanLabel(event, today)}</dd></div>`,
   );
   const price = priceLabel(models);
   if (price) facts.push(`<div><dt>분양가</dt><dd>${html(price)}</dd></div>`);
@@ -765,10 +767,13 @@ async function scheduleBlock(
               tableRow(
                 [
                   complexCell(complex, complex.region),
-                  complex.winners ? dayLabel(complex.winners, today) : "",
-                  complex.contract ? spanLabel(complex.contract, today) : "",
+                  ...resultEvents(complex).map((event) =>
+                    event
+                      ? `<span ${eventAttributes(event)} data-event-label="${event.label}">${spanLabel(event, today)}</span>`
+                      : "",
+                  ),
                 ],
-                complexAttributes(complex, "winners"),
+                `${complexAttributes(complex, "winners")} data-as-of="${today}"`,
               ),
             ),
           ),
