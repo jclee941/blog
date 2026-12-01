@@ -77,7 +77,7 @@ A successful idempotent replay returns the original job result without creating 
 | `TOPIC_EXCLUDE`          | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                  |
 | `NEWS_MAX_BYTES`         | `3000000`; bounded news page body (only extracted text is stored)                                                              |
 | `NEWS_MAX_AGE_HOURS`     | `72`; maximum known news age during trend selection; undated pages remain eligible                                             |
-| `TELEGRAM_DIR`           | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id |
+| `TELEGRAM_DIR`           | `/run/secrets/blog-telegram`; mounted `blog-telegram` Secret for daily, digest, and opendata alerts; needs a token and chat ID |
 | `TELEGRAM_API_URL`       | `https://api.telegram.org`                                                                                                     |
 | `GOOGLE_NEWS_FALLBACK`   | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted                                              |
 | `FEED_CONFIG_PATH`       | `config/feeds.json`; feed list for the feed database                                                                           |
@@ -383,8 +383,9 @@ Regular articles carry the same AI disclosure and editorial links on the website
 CronJob `opendata` runs `bun automation/cli.ts opendata` at 06:40 and 20:40 (`40 6,20 * * *`,
 `Asia/Seoul`, active deadline 900 seconds). It reads 청약홈 and 한국주택금융공사 data from data.go.kr
 with the key of Secret `blog-opendata` and stores four HTML blocks in WordPress through
-`POST /wp-json/blog/v1/data/<name>` (mu-plugin `blog-opendata.php`, publisher credential): no model
-call, no `/data`. A page shows a block where its body says `[blog_data name="..."]`:
+`POST /wp-json/blog/v1/data/<name>` (mu-plugin `blog-opendata.php`, publisher credential).
+Each block's last successful update and pending outage or recovery alerts live in
+`/data/opendata-alerts.sqlite`. A page shows a block where its body says `[blog_data name="..."]`:
 `/housing-subscription-schedule/`, `/housing-subscription-score/` and `/loan-calculator/`.
 The image contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production

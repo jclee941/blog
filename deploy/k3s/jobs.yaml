@@ -557,7 +557,7 @@ spec:
 ---
 # Public data blocks: reads 청약홈 and 한국주택금융공사 data from data.go.kr and stores the rendered
 # blocks in WordPress (POST /wp-json/blog/v1/data/<name>, blog-opendata.php), before the morning and
-# after the day's reception results are published. No model, no store, no writer lease.
+# after the day's reception results are published. The data volume holds block alert state.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -672,9 +672,21 @@ spec:
                 capabilities:
                   drop: [ALL]
               volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: telegram
+                  mountPath: /run/secrets/blog-telegram
+                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: blog-data
+            - name: telegram
+              secret:
+                secretName: blog-telegram
+                optional: true
             - name: tmp
               emptyDir:
                 sizeLimit: 128Mi

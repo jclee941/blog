@@ -39,7 +39,7 @@ bun test --timeout 30000 ./tests/automation
 | `TOPIC_EXCLUDE`                                                                                                        | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                     |
 | `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (1500); news page size bound (3000000)                                                                |
 | `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                       |
-| `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily/digest outage alerts; none sent without token and chat id    |
+| `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily, digest and public-data alerts                               |
 | `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                        |
 | `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                     |
 | `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category, `official`) for the feed database                                          |
@@ -233,7 +233,14 @@ plan prices, competition, winning scores, regional score statistics) and 한국�
 jeonse loan rates) from data.go.kr and stores four HTML blocks in WordPress with
 `POST /wp-json/blog/v1/data/<name>`: `housing-schedule`, `housing-scores`, `loan-didimdol` and
 `loan-jeonse`. It needs `DATA_GO_KR_SERVICE_KEY` and the publisher credential; it uses no model, no
-store and no writer lease. Each block is built on its own: a failed one is listed in `failed` and
+article store and no writer lease. Each block is built on its own: a failed one is listed in `failed` and
 WordPress keeps its last version; when none is stored the run fails as `opendata-unavailable`
 (retryable). A gateway refusal with reason 04 (the provider behind it did not answer) is asked
 three times in all before the block counts as failed. Text from the API is escaped, and WordPress keeps only the markup a post may hold.
+
+The worker records the latest successful publication and outstanding notifications for each
+block in `BLOG_DATA_DIR/opendata-alerts.sqlite`. The first failure alerts the operator with the
+block name and last known success. Further failures in that outage stay quiet. A successful
+publication closes that block's outage and queues a recovery. Undelivered notifications are
+retried on later runs in order. If Telegram accepts a message but its acknowledgement is lost,
+a retry can deliver a duplicate.
