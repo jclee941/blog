@@ -8,12 +8,21 @@ import { DIDIMDOL, JEONSE, announcement, jeonse, refusal, stocked } from "./open
 
 const BLOCKS = ["housing-schedule", "housing-scores", "loan-didimdol", "loan-jeonse"];
 
+const datasets = (markup: string) =>
+  [...markup.matchAll(/href="https:\/\/www\.data\.go\.kr\/data\/(\d+)\/openapi\.do"/g)].map(
+    ([, dataset]) => dataset,
+  );
+
 test("the four blocks reach WordPress with what the calculators read and outside text escaped", async () => {
   const f = await stocked();
   const result: unknown = JSON.parse(await run({ command: "opendata" }, f.env));
   expect(result).toEqual({ published: BLOCKS, failed: [] });
   expect(Object.keys(f.wp.data)).toEqual(BLOCKS);
   const block = (name: string) => f.wp.data[name] ?? "";
+  expect(datasets(block("housing-schedule"))).toEqual(["15098547", "15098905"]);
+  expect(datasets(block("housing-scores"))).toEqual(["15098905", "15110812"]);
+  expect(datasets(block("loan-didimdol"))).toEqual(["15082028"]);
+  expect(datasets(block("loan-jeonse"))).toEqual(["15082033"]);
   expect(block("housing-schedule")).toContain('data-week-start="2026-11-30"');
   expect(block("housing-schedule")).toContain('href="https://www.applyhome.co.kr/notice/1"');
   expect(block("housing-schedule")).toContain("&lt;b&gt;지난주&lt;/b&gt; 단지");
@@ -39,6 +48,18 @@ test("the four blocks reach WordPress with what the calculators read and outside
   ]);
   expect(block("loan-jeonse")).toContain('data-rate="4.44" data-years="2" data-method="bullet"');
   expect(block("loan-jeonse")).not.toContain("산업은행");
+});
+
+test.each([
+  ["getAptLttotPblancScore", "15110812"],
+  ["getAPTApsPrzwnerStat", "15098905"],
+])("when %s is empty the scores block cites only its displayed table", async (empty, dataset) => {
+  const f = await stocked();
+  f.opendata.tables[empty] = [];
+
+  await run({ command: "opendata" }, f.env);
+
+  expect(datasets(f.wp.data["housing-scores"] ?? "")).toEqual([dataset]);
 });
 
 test("winning score markup exposes each plan's cutoff without marking the whole complex", async () => {
