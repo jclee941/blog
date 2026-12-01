@@ -12,6 +12,19 @@ function blog_data_block(string $name): ?array {
 	return is_array($block) && isset($block['html'], $block['checked'], $block['changed']) ? $block : null;
 }
 
+function blog_current_schedule_lead(): ?string {
+	$block = blog_data_block('housing-schedule');
+	$now = new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul'));
+	if ($block === null || (int) $block['checked'] < $now->getTimestamp() - DAY_IN_SECONDS
+		|| (int) $block['checked'] > $now->getTimestamp()
+		|| !preg_match('/^<p data-week-start="([0-9-]+)">(.*?)<\/p>/su', $block['html'], $lead)
+		|| $lead[1] !== $now->modify('monday this week')->format('Y-m-d')) {
+		return null;
+	}
+	$text = trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($lead[2])));
+	return $text === '' ? null : $text;
+}
+
 function blog_data_search_key(string $text): string {
 	return strtolower((string) preg_replace('/\s+/u', '', $text));
 }
@@ -147,14 +160,10 @@ add_action('generate_before_main_content', static function () {
 	if (!$page instanceof WP_Post || $page->post_status !== 'publish') {
 		return;
 	}
-	$block = blog_data_block('housing-schedule');
-	$monday = (new DateTimeImmutable('monday this week', new DateTimeZone('Asia/Seoul')))->format('Y-m-d');
+	$lead = blog_current_schedule_lead();
 	echo '<section class="bm-home-schedule"><h2><a href="', esc_url(get_permalink($page)), '">아파트 청약 일정 보기</a></h2>';
-	// The lead and its week both come from the stored schedule. Old blocks still link without figures.
-	if ($block !== null && (int) $block['checked'] >= time() - DAY_IN_SECONDS
-		&& preg_match('/^<p data-week-start="([0-9-]+)">(.*?)<\/p>/su', $block['html'], $lead)
-		&& $lead[1] === $monday) {
-		echo '<p>', esc_html(blog_plain_text($lead[2])), '</p>';
+	if ($lead !== null) {
+		echo '<p>', esc_html($lead), '</p>';
 	}
 	echo '</section>';
 }, 9);
