@@ -82,7 +82,10 @@ function blog_calculator(string $kind, string $content = ''): string {
 			. '<div><dt>청약통장(17점)</dt><dd data-out="account">-</dd></div>'
 			. '</dl></div></form>';
 	}
-	return $bridge . $form . '<noscript><p>계산기는 자바스크립트를 켜야 동작합니다. 아래 표로 직접 계산할 수 있습니다.</p></noscript><script>' . BLOG_CALCULATOR_JS . '</script>';
+	$fallback = $kind === 'loan'
+		? '<style>.bm-calc[data-calc="loan"] { display: none; }</style><p>자바스크립트가 꺼져 있습니다. 아래 금리표에서 연 이자율을 확인한 뒤 <a href="#loan-manual">월 상환액을 직접 계산하는 방법</a>을 따라 해 보세요.</p>'
+		: '<p>계산기는 자바스크립트를 켜야 동작합니다. 아래 표로 직접 계산할 수 있습니다.</p>';
+	return $bridge . $form . '<noscript>' . $fallback . '</noscript><script>' . BLOG_CALCULATOR_JS . '</script>';
 }
 
 const BLOG_CALCULATOR_JS = <<<'JS'
