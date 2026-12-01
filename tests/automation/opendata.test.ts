@@ -139,6 +139,10 @@ test("housing search destinations distinguish weeks, results and notices and esc
     announcement("1", name, "2026-12-01", "2026-12-02", { PBLANC_NO: "102" }),
     announcement("2", name, "2026-11-23", "2026-11-25", { PRZWNER_PRESNATN_DE: "2026-12-01" }),
   ];
+  f.opendata.tables["getAPTLttotPblancMdl"] = [
+    { HOUSE_MANAGE_NO: "1", PBLANC_NO: "101", HOUSE_TY: "084A", LTTOT_TOP_AMOUNT: "59800" },
+    { HOUSE_MANAGE_NO: "1", PBLANC_NO: "102", HOUSE_TY: "059B", LTTOT_TOP_AMOUNT: null },
+  ];
 
   await run({ command: "opendata" }, f.env);
 
@@ -161,6 +165,7 @@ test("housing search destinations distinguish weeks, results and notices and esc
   const escaped = "용인 &quot;봄&quot; &amp; &lt;숲&gt;";
   expect(targets("housing-schedule")).toEqual([
     ["article", "housing-week-2026-11-30-1-101", "1-101", escaped],
+    ["details", "housing-price-1-101", "1-101", escaped],
     ["article", "housing-week-2026-11-30-1-102", "1-102", escaped],
     ["article", "housing-week-2026-12-07-1-101", "1-101", escaped],
     ["tr", "housing-winners-2", "2", escaped],
@@ -529,6 +534,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     winners: string | null = null,
   ): Complex => ({
     id: name,
+    notice: "",
     key: name,
     name,
     supplyRegion: "경기",

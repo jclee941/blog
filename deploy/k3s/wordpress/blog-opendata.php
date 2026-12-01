@@ -283,12 +283,17 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	// History navigation can point back to a notice hidden by a later selection.
 	function revealTarget() {
 		const target = document.getElementById(location.hash.slice(1));
-		if (target && target.hidden && items.includes(target)) {
+		if (!target || !block.contains(target)) return;
+		const price = target.matches('details[id^="housing-price-"]');
+		const item = price ? target.closest('.bm-apt') : target;
+		const hidden = items.includes(item) && item.hidden;
+		if (hidden) {
 			select.value = '';
 			writeRegion();
 			update();
-			target.scrollIntoView();
 		}
+		if (price) target.open = true;
+		if (price || hidden) target.scrollIntoView();
 	}
 	nav.after(filter);
 	function writeRegion() {
@@ -303,6 +308,11 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		revealTarget();
 	}
 	select.addEventListener('change', () => { update(); writeRegion(); });
+	// Following the current fragment again does not emit hashchange.
+	document.addEventListener('click', event => {
+		const link = event.target.closest?.('a[href]');
+		if (link?.href === location.href && link.hash.startsWith('#housing-price-')) revealTarget();
+	});
 	window.addEventListener('hashchange', revealTarget);
 	window.addEventListener('pageshow', restore);
 	window.addEventListener('popstate', restore);
@@ -430,7 +440,7 @@ function blog_data_complex_results(string $query): array {
 		'housing-scores' => ['housing-subscription-score', '당첨 가점'],
 	];
 	$prefix = '';
-	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점|(?:1\s*순위\s*)?경쟁률)$/u', $query, $parts)) {
+	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점|(?:1\s*순위\s*)?경쟁률|분양가)$/u', $query, $parts)) {
 		$query = trim($parts[1]);
 		$intent = blog_data_search_key($parts[2]);
 		if (str_ends_with($intent, '가점')) {
@@ -443,6 +453,9 @@ function blog_data_complex_results(string $query): array {
 			} elseif (str_ends_with($intent, '경쟁률')) {
 				$prefix = 'housing-closed-';
 				$sections['housing-schedule'][1] = '1순위 경쟁률';
+			} elseif ($intent === '분양가') {
+				$prefix = 'housing-price-';
+				$sections['housing-schedule'][1] = '주택형별 최고 분양가';
 			} else {
 				$prefix = 'housing-week-';
 			}
@@ -460,6 +473,7 @@ function blog_data_complex_results(string $query): array {
 		// A notice can occur in several sections. Older stored indexes retain only the first row.
 		$entries = $prefix !== '' ? blog_data_complex_index($data['html'], $prefix)
 			: ($data['complexes'] ?? blog_data_complex_index($data['html']));
+		$nameCounts = $prefix === 'housing-price-' ? array_count_values(array_column($entries, 'name')) : [];
 		foreach ($entries as $entry) {
 			$name = blog_data_search_key($entry['name']);
 			if (ctype_digit($key)) {
@@ -469,7 +483,8 @@ function blog_data_complex_results(string $query): array {
 			} elseif (!$tokens || array_filter($tokens, static fn ($token) => !str_contains($name, $token))) {
 				continue;
 			}
-			$link = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . ' · ' . $label];
+			$notice = ($nameCounts[$entry['name']] ?? 0) > 1 ? ' · 공고 ' . $entry['key'] : '';
+			$link = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . $notice . ' · ' . $label];
 			if ($name === $key) {
 				$exact[] = $link;
 			} else {

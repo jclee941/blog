@@ -152,6 +152,7 @@ const AnnouncementSchema = z
     const special = phaseSpan(row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE);
     return {
       id: row.HOUSE_MANAGE_NO,
+      notice: String(row.PBLANC_NO ?? ""),
       key: [row.HOUSE_MANAGE_NO, String(row.PBLANC_NO ?? "")]
         .filter(Boolean)
         .map(fragmentPart)
@@ -646,6 +647,7 @@ function complexCard(
   models: readonly z.output<typeof ModelSchema>[],
   today: Day,
   weekStart: Day,
+  firstCopy: boolean,
 ): string {
   const events: ScheduleEvent[] = complex.phases.length
     ? [...complex.phases]
@@ -663,8 +665,9 @@ function complexCard(
     );
   }
   const typesByLabel = Map.groupBy(new Set(models.map(({ type }) => type)), planLabel);
+  const priceTarget = firstCopy && price ? ` ${complexAttributes(complex, "price")}` : "";
   const details = models.length
-    ? `<details><summary>주택형별 최고 분양가</summary><ul>${models
+    ? `<details${priceTarget}><summary>주택형별 최고 분양가</summary><ul>${models
         .map(({ type, amount }) => {
           const shortPlan = planLabel(type);
           const label = html(shortPlan);
@@ -724,9 +727,17 @@ async function scheduleBlock(
   const view = schedule(complexes, today);
   const prices = new Map<string, z.output<typeof ModelSchema>[]>();
   for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
-    if (prices.has(complex.id)) continue;
-    const models = await fetchRows(APPLYHOME.models, byComplex(complex), ModelSchema, context);
-    prices.set(complex.id, models);
+    if (prices.has(complex.key)) continue;
+    const models = await fetchRows(
+      APPLYHOME.models,
+      {
+        ...byComplex(complex),
+        ...(complex.notice ? { "cond[PBLANC_NO::EQ]": complex.notice } : {}),
+      },
+      ModelSchema,
+      context,
+    );
+    prices.set(complex.key, models);
   }
   const rated: { complex: Complex; result: Competition | null }[] = [];
   for (const complex of view.closed) {
@@ -735,6 +746,7 @@ async function scheduleBlock(
     );
     rated.push({ complex, result });
   }
+  const rendered = new Set<string>();
   const cards = (
     period: "this" | "next",
     { complexes: listed, week }: Schedule["thisWeek"],
@@ -743,7 +755,17 @@ async function scheduleBlock(
     `<div class="bm-apt-list" data-schedule-week="${period}">${
       listed.length
         ? listed
-            .map((complex) => complexCard(complex, prices.get(complex.id) ?? [], today, week.from))
+            .map((complex) => {
+              const firstCopy = !rendered.has(complex.key);
+              rendered.add(complex.key);
+              return complexCard(
+                complex,
+                prices.get(complex.key) ?? [],
+                today,
+                week.from,
+                firstCopy,
+              );
+            })
             .join("")
         : `<p>${none}</p>`
     }</div>`;
