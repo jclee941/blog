@@ -698,7 +698,7 @@ body .grid-container {
   color: var(--bm-ink);
 }
 .entry-content h2[id] {
-  scroll-margin-top: var(--bm-s5);
+  scroll-margin-top: var(--bm-s8);
 }
 .entry-content p,
 .entry-content li {

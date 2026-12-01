@@ -491,13 +491,8 @@ const complexAttributes = (complex: Complex, section: string) =>
 const complexCell = (complex: Complex, note: string) =>
   `${complexLink(complex)}<small>${html(note)}</small>`;
 const rateLabel = (rate: number) => `${rate.toFixed(rate < 10 ? 2 : 1)} 대 1`;
-const source = (text: string, dataset?: string) => {
-  const label = `${html(text)}(공공데이터포털)`;
-  const citation = dataset
-    ? `<a href="https://www.data.go.kr/data/${dataset}/openapi.do">${label}</a>`
-    : label;
-  return `<p class="bm-data__source">자료: ${citation}</p>`;
-};
+const source = (text: string, dataset: string) =>
+  `<p class="bm-data__source">자료: <a href="https://www.data.go.kr/data/${dataset}/openapi.do">${html(text)}(공공데이터포털)</a></p>`;
 
 const tableRow = (cells: readonly string[], attributes = "") =>
   `<tr${attributes ? ` ${attributes}` : ""}>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
@@ -629,6 +624,7 @@ async function scheduleBlock(
           ),
         ]
       : []),
+    source("한국부동산원 청약홈 아파트 분양 일정·주택형별 분양정보", "15098547"),
     ...(rated.length
       ? [
           "<h2>최근 마감한 단지의 1순위 경쟁률</h2>",
@@ -654,9 +650,9 @@ async function scheduleBlock(
               ),
             ),
           ),
+          source("한국부동산원 청약홈 아파트 청약 접수 경쟁률", "15098905"),
         ]
       : []),
-    source("한국부동산원 청약홈 분양정보, 청약 접수 경쟁률"),
   ].join("");
 }
 
@@ -724,6 +720,7 @@ async function scoresBlock(
               className: "bm-cutoffs",
             },
           ),
+          source("한국부동산원 청약홈 단지·주택형별 당첨 가점", "15098905"),
         ]
       : []),
     ...(regional.length
@@ -742,9 +739,9 @@ async function scoresBlock(
               ]),
             ),
           ),
+          source("한국부동산원 청약홈 지역별 가점제 당첨자 통계", "15110812"),
         ]
       : []),
-    source("한국부동산원 청약홈 청약 접수 경쟁률, 청약 신청·당첨자 정보"),
   ].join("");
 }
 
