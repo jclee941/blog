@@ -595,6 +595,8 @@ const complexLink = (complex: Complex) =>
     : html(complex.name);
 const complexAttributes = (complex: Complex, section: string) =>
   `id="housing-${section}-${complex.key}" data-complex-key="${complex.key}" data-complex-name="${html(complex.name)}"`;
+const scheduleAttributes = (complex: Complex, section: string) =>
+  `${complexAttributes(complex, section)} data-supply-region="${html(complex.supplyRegion)}"`;
 /** A table's name cell: the complex and, in small print, where it is and the day that matters. */
 const complexCell = (complex: Complex, note: string) =>
   `${complexLink(complex)}<small>${html(note)}</small>`;
@@ -683,7 +685,7 @@ function complexCard(
     complex.priceCap ? "분양가상한제" : "",
   ].filter(Boolean);
   const status = receptionStatus(complex, today);
-  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)} data-supply-region="${html(complex.supplyRegion)}" data-as-of="${today}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
+  return `<article class="bm-apt" ${scheduleAttributes(complex, `week-${weekStart}`)} data-as-of="${today}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
   )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl>${details}</article>`;
 }
@@ -761,6 +763,7 @@ async function scheduleBlock(
     ...(view.winners.length
       ? [
           '<h2 id="housing-winners">이번 주 당첨자 발표</h2>',
+          '<div data-schedule-results="winners">',
           renderTable(
             ["단지", "발표", "계약"],
             view.winners.map((complex) =>
@@ -773,16 +776,18 @@ async function scheduleBlock(
                       : "",
                   ),
                 ],
-                `${complexAttributes(complex, "winners")} data-as-of="${today}"`,
+                `${scheduleAttributes(complex, "winners")} data-as-of="${today}"`,
               ),
             ),
           ),
+          "</div>",
         ]
       : []),
     source("한국부동산원 청약홈 아파트 분양 일정·주택형별 분양정보", "15098547"),
     ...(rated.length
       ? [
           '<h2 id="housing-competition">최근 마감한 단지의 1순위 경쟁률</h2>',
+          '<div data-schedule-results="closed">',
           renderTable(
             ["단지", "일반공급", "1순위 접수", "평균 경쟁률", "최고 경쟁률"],
             rated.map(({ complex, result }) =>
@@ -801,10 +806,11 @@ async function scheduleBlock(
                     ? `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`
                     : "미집계",
                 ],
-                complexAttributes(complex, "closed"),
+                scheduleAttributes(complex, "closed"),
               ),
             ),
           ),
+          "</div>",
           source("한국부동산원 청약홈 아파트 청약 접수 경쟁률", "15098905"),
         ]
       : []),

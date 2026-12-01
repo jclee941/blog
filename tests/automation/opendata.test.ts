@@ -138,7 +138,7 @@ test("housing search destinations distinguish weeks, results and notices and esc
 });
 
 test.each(["winners", "competition", "both", "neither"])(
-  "weekly supply areas and jump destinations match the displayed schedule (results: %s)",
+  "supply areas and jump destinations match all displayed schedule sections (results: %s)",
   async (results) => {
     const winners = results === "winners" || results === "both";
     const closed = results === "competition" || results === "both";
@@ -154,6 +154,8 @@ test.each(["winners", "competition", "both", "neither"])(
           ]
         : []),
       announcement("3", "지난 분양 단지", "2026-11-10", closed ? "2026-11-25" : "2026-11-11", {
+        SUBSCRPT_AREA_CODE_NM: "제주",
+        HSSPLY_ADRES: "제주특별자치도 제주시",
         PRZWNER_PRESNATN_DE: winners ? "2026-12-03" : null,
       }),
     ];
@@ -177,6 +179,12 @@ test.each(["winners", "competition", "both", "neither"])(
     ]);
     expect(attributes('[data-schedule-week="next"] article', "data-supply-region")).toEqual(
       results === "neither" ? [] : ["부산"],
+    );
+    expect(attributes('[data-schedule-results="winners"] tbody tr', "data-supply-region")).toEqual(
+      winners ? ["제주"] : [],
+    );
+    expect(attributes('[data-schedule-results="closed"] tbody tr', "data-supply-region")).toEqual(
+      closed ? ["제주"] : [],
     );
     const sections = [
       "housing-this-week",
