@@ -1090,6 +1090,9 @@ body .grid-container {
   border-radius: var(--bm-r);
   background: var(--bm-surface-2);
 }
+.page #respond {
+  scroll-margin-top: var(--bm-s8);
+}
 .comment-respond .comment-reply-title {
   font-family: var(--bm-serif);
   font-size: var(--bm-fs-lg);

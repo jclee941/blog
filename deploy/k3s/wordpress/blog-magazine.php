@@ -669,7 +669,7 @@ add_action('generate_after_entry_content', function () {
 function bm_article_disclosure(): string {
 	return sprintf(
 		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
-		esc_url(home_url('/about/')), esc_url(home_url('/contact/'))
+		esc_url(home_url('/about/')), esc_url(add_query_arg('article', get_the_ID(), home_url('/contact/')) . '#respond')
 	);
 }
 

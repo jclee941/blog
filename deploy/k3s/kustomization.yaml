@@ -101,6 +101,7 @@ configMapGenerator:
     files:
       - wordpress/blog-analytics.php
       - wordpress/blog-calculator.php
+      - wordpress/blog-contact.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
       - wordpress/blog-followup.php
