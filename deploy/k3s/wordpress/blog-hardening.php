@@ -155,6 +155,9 @@ add_filter('single_post_title', 'blog_preview_title', 10, 2);
 function blog_meta_description(): string {
 	if (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
+	} elseif (is_page('housing-subscription-schedule')) {
+		return blog_current_schedule_lead()
+			?? '한국부동산원 청약홈의 아파트 청약 접수 일정과 당첨자 발표일, 최근 마감 단지의 1순위 경쟁률을 확인하세요.';
 	} elseif (is_category()) {
 		$term = get_queried_object();
 		if (!$term instanceof WP_Term) {
@@ -236,20 +239,26 @@ add_action('wp_head', function () {
 		$title = blog_plain_text(blog_preview_title(get_the_title($post), $post));
 	} elseif ($term !== null) {
 		$url = blog_category_url($term);
-		$title = sprintf('%s - %s', blog_plain_text($term->name), $site);
+		$title = blog_plain_text(wp_get_document_title());
 	} else {
 		// Page 2 and later of the front page list different posts, so each is its own canonical URL.
 		$paged = max(1, (int) get_query_var('paged'));
 		$url = $paged > 1 ? get_pagenum_link($paged) : $home;
 		$title = blog_plain_text(wp_get_document_title());
 	}
-	$image = $post !== null && has_post_thumbnail($post) ? (string) get_the_post_thumbnail_url($post, 'full') : '';
-	if ($image === '' && $post === null) {
-		// Home, category and tag archives: preview with the latest featured image they list.
-		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'meta_key' => '_thumbnail_id', 'fields' => 'ids']
-			+ ($category !== null ? ['cat' => $category->term_id] : ($tag !== null ? ['tag_id' => $tag->term_id] : [])));
-		$image = $latest ? (string) get_the_post_thumbnail_url((int) $latest[0], 'full') : '';
+	// Use the same posts, in the same order, as this page's main loop.
+	global $wp_query;
+	$thumbnail = false;
+	$imageAlt = '';
+	foreach ($post !== null ? [$post] : $wp_query->posts as $listed) {
+		$attachment = get_post_thumbnail_id($listed);
+		if ($attachment && ($thumbnail = wp_get_attachment_image_src($attachment, 'full'))) {
+			$imageAlt = trim((string) get_post_meta($attachment, '_wp_attachment_image_alt', true));
+			$imageAlt = $imageAlt !== '' ? $imageAlt : blog_plain_text(get_the_title($listed));
+			break;
+		}
 	}
+	$image = $thumbnail ? $thumbnail[0] : '';
 	$published = $article ? (string) get_post_time('c', true, $post) : '';
 	$modified = $article ? (string) get_post_modified_time('c', true, $post) : '';
 
@@ -262,12 +271,6 @@ add_action('wp_head', function () {
 		printf("<link rel=\"canonical\" href=\"%s\">\n", esc_url($url));
 	}
 	// Size and alt text let crawlers and link previews lay out the image without fetching it first.
-	$thumbnail = $post !== null && has_post_thumbnail($post) ? wp_get_attachment_image_src((int) get_post_thumbnail_id($post), 'full') : false;
-	$imageAlt = '';
-	if ($thumbnail) {
-		$imageAlt = trim((string) get_post_meta((int) get_post_thumbnail_id($post), '_wp_attachment_image_alt', true));
-		$imageAlt = $imageAlt !== '' ? $imageAlt : $title;
-	}
 	$properties = [
 		'og:locale' => 'ko_KR',
 		'og:site_name' => $site,
@@ -310,15 +313,13 @@ add_action('wp_head', function () {
 		$imageSchema = [];
 		if ($image !== '') {
 			$imageSchema = [
-				'image' => $thumbnail
-					? [
-						'@type' => 'ImageObject',
-						'url' => $image,
-						'width' => (int) $thumbnail[1],
-						'height' => (int) $thumbnail[2],
-						'caption' => $imageAlt,
-					]
-					: [$image],
+				'image' => [
+					'@type' => 'ImageObject',
+					'url' => $image,
+					'width' => (int) $thumbnail[1],
+					'height' => (int) $thumbnail[2],
+					'caption' => $imageAlt,
+				],
 			];
 		}
 		$postTags = get_the_tags($post->ID);
