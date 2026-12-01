@@ -1620,6 +1620,32 @@ body .grid-container {
     grid-column: 1;
   }
 }
+@media (max-width: 480px) {
+  .bm-calc__tables > table :is(thead, tbody) {
+    display: block;
+  }
+  .bm-calc__tables > table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .bm-calc__tables > table thead th:first-child {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .bm-calc__tables > table th[scope="row"] {
+    grid-column: 1 / -1;
+  }
+  .bm-calc__tables > table td {
+    white-space: normal;
+    text-align: right;
+  }
+  .bm-calc__tables > table caption {
+    display: block;
+  }
+}
 
 /* Public data blocks (blog-opendata.php): schedule cards, rate buttons, compared scores. */
 .entry-content .bm-data {
