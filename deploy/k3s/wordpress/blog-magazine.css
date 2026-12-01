@@ -939,6 +939,15 @@ body .grid-container {
 .bm-share__native[hidden] {
   display: none;
 }
+.bm-share__manual:not([hidden]) {
+  margin-block-start: var(--bm-s3);
+}
+.bm-share__manual input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-block-start: var(--bm-s1);
+}
 .bm-subscribe {
   margin: var(--bm-s6) 0 0;
   padding: var(--bm-s5);
