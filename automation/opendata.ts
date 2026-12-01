@@ -340,30 +340,42 @@ export function schedule(complexes: readonly Complex[], today: Day) {
 type Schedule = ReturnType<typeof schedule>;
 
 type Competition = {
-  readonly supply: number;
-  readonly applications: number;
-  readonly rate: number;
-  readonly top: { readonly type: string; readonly rate: number };
+  readonly supply: number | null;
+  readonly applications: number | null;
+  readonly rate: number | null;
+  readonly top: { readonly type: string; readonly rate: number } | null;
 };
+
+function completeSum(values: readonly (number | null)[]): number | null {
+  let sum = 0;
+  for (const value of values) {
+    if (value === null) return null;
+    sum += value;
+  }
+  return sum;
+}
 
 /** First-priority applications per home of the general supply, overall and for the busiest plan. */
 export function competition(rows: readonly CompetitionRow[]): Competition | null {
-  const plans = new Map<string, { supply: number; applications: number }>();
-  for (const row of rows) {
-    if (row.rank !== 1 || row.supply === null || row.supply <= 0) continue;
-    const plan = plans.get(row.type) ?? { supply: row.supply, applications: 0 };
-    plan.applications += row.applications ?? 0;
-    plans.set(row.type, plan);
+  const eligible = rows.filter(({ rank, supply }) => rank === 1 && (supply === null || supply > 0));
+  if (!eligible.length) return null;
+  const supplies = [];
+  let top: Competition["top"] = null;
+  for (const [type, regional] of Map.groupBy(eligible, (row) => row.type)) {
+    // Regions share the plan's quota but report separate application counts.
+    const quotas = new Set(regional.map((row) => row.supply).filter((supply) => supply !== null));
+    const supply = quotas.size === 1 ? (quotas.values().next().value ?? null) : null;
+    supplies.push(supply);
+    const applications = completeSum(regional.map((row) => row.applications));
+    if (supply !== null && applications !== null) {
+      const rate = applications / supply;
+      if (top === null || rate > top.rate) top = { type, rate };
+    }
   }
-  const rate = (plan: { supply: number; applications: number }) => plan.applications / plan.supply;
-  const [top] = [...plans].toSorted(([, a], [, b]) => rate(b) - rate(a));
-  if (!top) return null;
-  const total = { supply: 0, applications: 0 };
-  for (const plan of plans.values()) {
-    total.supply += plan.supply;
-    total.applications += plan.applications;
-  }
-  return { ...total, rate: rate(total), top: { type: top[0], rate: rate(top[1]) } };
+  const supply = completeSum(supplies);
+  const applications = completeSum(eligible.map((row) => row.applications));
+  const rate = supply !== null && applications !== null ? applications / supply : null;
+  return { supply, applications, rate, top: rate === null ? null : top };
 }
 
 type Cutoffs = {
@@ -580,12 +592,12 @@ async function scheduleBlock(
     const models = await fetchRows(APPLYHOME.models, byComplex(complex), ModelSchema, context);
     prices.set(complex.id, priceLabel(models));
   }
-  const rated: { complex: Complex; result: Competition }[] = [];
+  const rated: { complex: Complex; result: Competition | null }[] = [];
   for (const complex of view.closed) {
     const result = competition(
       await fetchRows(APPLYHOME.competition, byComplex(complex), CompetitionSchema, context),
     );
-    if (result) rated.push({ complex, result });
+    rated.push({ complex, result });
   }
   const cards = ({ complexes: listed, week }: Schedule["thisWeek"], none: string) =>
     listed.length
@@ -629,10 +641,14 @@ async function scheduleBlock(
                     complex,
                     `${complex.region} · ${dayLabel(complex.reception.to, today, false)} 마감`,
                   ),
-                  `${count(result.supply)}세대`,
-                  `${count(result.applications)}건`,
-                  rateLabel(result.rate),
-                  `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`,
+                  result && result.supply !== null ? `${count(result.supply)}세대` : "미집계",
+                  result && result.applications !== null
+                    ? `${count(result.applications)}건`
+                    : "미집계",
+                  result && result.rate !== null ? rateLabel(result.rate) : "미집계",
+                  result?.top
+                    ? `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`
+                    : "미집계",
                 ],
                 complexAttributes(complex, "closed"),
               ),
@@ -743,13 +759,15 @@ async function didimdolBlock(context: Context): Promise<string> {
     .response.body;
   const [newest] = item.toSorted((a, b) => b.applyDy.localeCompare(a.applyDy));
   if (!newest) throw new WorkerError("opendata-empty");
-  const rows = LOAN_INCOMES.map(
-    (income) =>
-      `<tr><th scope="row">${count(income)}만 원 이하</th>${LOAN_TERMS.map(
-        (years) =>
-          `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
-      ).join("")}</tr>`,
-  );
+  const rows = LOAN_INCOMES.map((income, index) => {
+    const lower = LOAN_INCOMES[index - 1];
+    const interval = `${lower === undefined ? "" : `${count(lower)}만 원 초과<br> `}${count(income)}만 원 이하`;
+    const cells = LOAN_TERMS.map(
+      (years) =>
+        `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
+    );
+    return `<tr><th scope="row">${interval}</th>${cells.join("")}</tr>`;
+  });
   return [
     "<h2>디딤돌대출 금리</h2>",
     `<p>금리 적용일 ${dayLabel(newest.applyDy, "", false)} 기준입니다. 금리를 누르면 위 계산기에 그 금리와 기간이 들어갑니다.</p>`,
