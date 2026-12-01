@@ -116,6 +116,7 @@ const AnnouncementSchema = z
         .map(fragmentPart)
         .join("-"),
       name: row.HOUSE_NM,
+      supplyRegion: row.SUBSCRPT_AREA_CODE_NM,
       region: city ? `${row.SUBSCRPT_AREA_CODE_NM} ${city}` : row.SUBSCRPT_AREA_CODE_NM,
       // 민영 or 국민.
       kind: row.HOUSE_DTL_SECD_NM?.trim() ?? "",
@@ -543,7 +544,7 @@ function complexCard(complex: Complex, price: string | null, today: Day, weekSta
     complex.priceCap ? "분양가상한제" : "",
   ].filter(Boolean);
   const status = receptionStatus(complex, today);
-  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)}><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
+  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)} data-supply-region="${html(complex.supplyRegion)}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
   )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts
     .map(([term, value]) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`)
@@ -561,7 +562,7 @@ function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
   const areas = new Map<string, number>();
   let households = 0;
   for (const complex of thisWeek.complexes) {
-    const area = complex.region.split(" ")[0] ?? complex.region;
+    const area = complex.supplyRegion;
     areas.set(area, (areas.get(area) ?? 0) + 1);
     households += complex.households ?? 0;
   }
@@ -594,21 +595,36 @@ async function scheduleBlock(
     );
     rated.push({ complex, result });
   }
-  const cards = ({ complexes: listed, week }: Schedule["thisWeek"], none: string) =>
-    listed.length
-      ? `<div class="bm-apt-list">${listed
-          .map((complex) => complexCard(complex, prices.get(complex.id) ?? null, today, week.from))
-          .join("")}</div>`
-      : `<p>${none}</p>`;
+  const cards = (
+    period: "this" | "next",
+    { complexes: listed, week }: Schedule["thisWeek"],
+    none: string,
+  ) =>
+    `<div class="bm-apt-list" data-schedule-week="${period}">${
+      listed.length
+        ? listed
+            .map((complex) =>
+              complexCard(complex, prices.get(complex.id) ?? null, today, week.from),
+            )
+            .join("")
+        : `<p>${none}</p>`
+    }</div>`;
+  const links = [
+    '<a href="#housing-this-week">이번 주 접수</a>',
+    '<a href="#housing-next-week">다음 주 접수</a>',
+    ...(view.winners.length ? ['<a href="#housing-winners">당첨자 발표</a>'] : []),
+    ...(rated.length ? ['<a href="#housing-competition">마감 단지 경쟁률</a>'] : []),
+  ];
   return [
     `<p data-week-start="${view.thisWeek.week.from}">${html(scheduleLead(view, today))}</p>`,
-    `<h2>이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
-    cards(view.thisWeek, "이번 주에 접수하는 단지가 없습니다."),
-    `<h2>다음 주 청약 접수 (${spanLabel(view.nextWeek.week, today, false)})</h2>`,
-    cards(view.nextWeek, "다음 주에 접수하는 단지는 아직 공고되지 않았습니다."),
+    `<nav class="bm-schedule-nav" aria-label="청약 일정 바로가기">${links.join(" ")}</nav>`,
+    `<h2 id="housing-this-week">이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
+    cards("this", view.thisWeek, "이번 주에 접수하는 단지가 없습니다."),
+    `<h2 id="housing-next-week">다음 주 청약 접수 (${spanLabel(view.nextWeek.week, today, false)})</h2>`,
+    cards("next", view.nextWeek, "다음 주에 접수하는 단지는 아직 공고되지 않았습니다."),
     ...(view.winners.length
       ? [
-          "<h2>이번 주 당첨자 발표</h2>",
+          '<h2 id="housing-winners">이번 주 당첨자 발표</h2>',
           renderTable(
             ["단지", "발표", "계약"],
             view.winners.map((complex) =>
@@ -627,7 +643,7 @@ async function scheduleBlock(
     source("한국부동산원 청약홈 아파트 분양 일정·주택형별 분양정보", "15098547"),
     ...(rated.length
       ? [
-          "<h2>최근 마감한 단지의 1순위 경쟁률</h2>",
+          '<h2 id="housing-competition">최근 마감한 단지의 1순위 경쟁률</h2>',
           renderTable(
             ["단지", "일반공급", "1순위 접수", "평균 경쟁률", "최고 경쟁률"],
             rated.map(({ complex, result }) =>
