@@ -36,16 +36,28 @@ test("the four blocks reach WordPress with what the calculators read and outside
   const incomeRows = [
     ...block("loan-didimdol").matchAll(/<th scope="row">(.*?)<\/th>(.*?)<\/tr>/gs),
   ];
-  expect(
-    incomeRows.map(([, label, cells]) => [
-      label?.replace(/<br\s*\/?>\s*/g, " "),
-      cells?.match(/data-rate="([^"]+)" data-years="30"/)?.[1],
-    ]),
-  ).toEqual([
-    ["2,000만 원 이하", "2.5"],
-    ["2,000만 원 초과 4,000만 원 이하", "2.7"],
-    ["4,000만 원 초과 6,000만 원 이하", "2.9"],
-  ]);
+  const bands = [
+    "2,000만 원 이하",
+    "2,000만 원 초과 4,000만 원 이하",
+    "4,000만 원 초과 6,000만 원 이하",
+  ];
+  expect(incomeRows.map(([, label]) => label?.replace(/<br\s*\/?>\s*/g, " "))).toEqual(bands);
+  for (const [index, band] of bands.entries()) {
+    for (const years of [10, 15, 20, 30]) {
+      const rate = (2 + years / 100 + (index + 1) / 5).toFixed(2);
+      const button =
+        incomeRows[index]?.[2]?.match(
+          new RegExp(`<button\\b[^>]*data-years="${years}"[^>]*>[^<]*</button>`),
+        )?.[0] ?? "";
+      expect(button).toContain(`data-rate="${Number(rate)}"`);
+      expect(button).toContain(`>${rate}%</button>`);
+      const name = button.match(/aria-label="([^"]+)"/)?.[1];
+      expect(name).toContain(`${rate}%`);
+      expect(name).toContain(`${years}년`);
+      expect(name).toContain(`연 소득 ${band}`);
+      expect(button.match(/data-rate-source="([^"]+)"/)?.[1]).toContain(`연 소득 ${band}`);
+    }
+  }
   expect(block("loan-jeonse")).toContain('data-rate="4.44" data-years="2" data-method="bullet"');
   expect(block("loan-jeonse")).not.toContain("산업은행");
 });

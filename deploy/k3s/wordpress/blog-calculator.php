@@ -204,7 +204,21 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 			else if (filtered) status.textContent = `지난 최저 당첨 가점이 내 가점 ${total}점 이하인 ${counts}만 표시합니다.`;
 			else status.textContent = `비교 가능한 ${comparablePlans}개 주택형 중 지난 최저 당첨 가점이 내 가점 ${total}점 이하인 곳은 ${counts}입니다.`;
 		}
+		function revealTarget() {
+			if (!checkbox.checked) return;
+			// During history navigation, :target can still be the row we just left.
+			requestAnimationFrame(() => {
+				const target = table.querySelector("tbody tr:target");
+				if (!checkbox.checked || !target || !(target.hidden || table.hidden)) return;
+				checkbox.checked = false;
+				render(score);
+				target.scrollIntoView();
+			});
+		}
 		checkbox.addEventListener("change", () => render(score));
+		window.addEventListener("hashchange", revealTarget);
+		window.addEventListener("popstate", revealTarget);
+		window.addEventListener("pageshow", revealTarget);
 		return render;
 	}
 	function bindPlanPrice(form, run) {
