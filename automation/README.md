@@ -25,7 +25,7 @@ bun test --timeout 30000 ./tests/automation
 | `LLM_BASE_URL`                                                                                                         | `http://192.168.50.220:8317/v1`                                                                                                   |
 | `LLM_MODEL`                                                                                                            | `gemini-4-neon`                                                                                                                   |
 | `LLM_FALLBACK_MODEL`                                                                                                   | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                     |
-| `IMAGE_MODEL`                                                                                                          | `gpt-image-2.6`                                                                                                                   |
+| `IMAGE_MODEL`                                                                                                          | `gemini-nano-banana-2.1`                                                                                                          |
 | `IMAGE_FALLBACK_MODEL`                                                                                                 | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                   |
 | `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                       |
 | `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                    |
@@ -82,10 +82,11 @@ permission, e.g. creating a category); both are permanent for that job key, so f
 WordPress and run again with a new operator key. 429/5xx/timeouts are retryable with the
 same job key.
 
-Each publication requests photo-style images from `IMAGE_MODEL` (default `gpt-image-2.6`,
-falling back across `IMAGE_FALLBACK_MODEL` on HTTP errors with one retry per transient failure)
-through `LLM_BASE_URL`, using `LLM_API_KEY` and `LLM_TIMEOUT_MS`. No separate image credential
-or environment variable is needed; the `daily` Job already receives these settings.
+Each publication requests photo-style cover and body illustrations from Nano Banana 2.1
+(`gemini-nano-banana-2.1`). The deployed fallback is `gemini-2.5-flash-image`.
+The worker calls the shared gateway's Gemini `/v1beta/models/{model}:generateContent`
+endpoint and reads the returned inline image. It uses `LLM_BASE_URL`, `LLM_API_KEY` and
+`LLM_TIMEOUT_MS`. Explicit OpenAI-compatible image models use `/v1/images/generations`.
 The image prompt lives in `prompts/article-image.md`: topics are untrusted data,
 and only ordinary places and objects of the subject are shown as a real camera
 would (no illustration or designed layout), with no people, likenesses, logos,

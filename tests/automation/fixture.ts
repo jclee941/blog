@@ -19,6 +19,7 @@ export async function fixture() {
     // existingTags of the latest generation request.
     existingTags: [] as string[],
     imageCount: 0,
+    geminiImageParts: null as unknown[] | null,
     image: "valid",
     // Image requests after this many answer 429.
     imagesBeforeFailure: Number.POSITIVE_INFINITY,
@@ -130,16 +131,27 @@ export async function fixture() {
           `Official source ${state.revision}: scheduled jobs require concurrency control.`,
         );
       }
-      if (path === "/images/generations") {
-        const input = z
-          .object({
-            model: z.string().min(1),
-            size: z.literal("1536x1024"),
-            n: z.literal(1),
-            prompt: z.string().min(1),
-          })
-          .parse(await req.json());
-        state.imageCount += input.n;
+      const native = /^\/gateway\/v1beta\/models\/([^/]+):generateContent$/.exec(path)?.[1];
+      if (native || path === "/gateway/v1/images/generations") {
+        if (req.method !== "POST" || req.headers.get("authorization") !== "Bearer fixture-only-key")
+          return new Response(null, { status: 401 });
+        const payload: unknown = await req.json();
+        const input = native
+          ? {
+              model: decodeURIComponent(native),
+              prompt: GeminiImageRequest.parse(payload).contents[0].parts[0].text,
+            }
+          : z
+              .object({
+                model: z.string().min(1),
+                size: z.literal("1536x1024"),
+                n: z.literal(1),
+                prompt: z.string().min(1),
+              })
+              .parse(payload);
+        if (!native && input.model.startsWith("gemini-"))
+          return new Response(null, { status: 400 });
+        state.imageCount++;
         state.imageModels.push(input.model);
         state.imagePrompts.push(input.prompt);
         if (state.unknownImageModels.includes(input.model)) {
@@ -152,18 +164,20 @@ export async function fixture() {
         }
         if (state.image === "rate" || state.imageCount > state.imagesBeforeFailure)
           return new Response("limited", { status: 429 });
-        return Response.json({
-          data: [
-            {
-              b64_json: state.imageBase64,
-            },
-          ],
-        });
+        if (native) {
+          const parts = state.geminiImageParts ?? [
+            { thought: true, inlineData: { mimeType: "image/png", data: "aW52YWxpZA==" } },
+            { text: "Generated illustration" },
+            { inlineData: { mimeType: "image/png", data: state.imageBase64 } },
+          ];
+          return Response.json({ candidates: [{ content: { parts } }] });
+        }
+        return Response.json({ data: [{ b64_json: state.imageBase64 }] });
       }
-      if (path === "/models") {
+      if (path === "/gateway/v1/models") {
         return Response.json({ data: state.servedModels.map((id) => ({ id })) });
       }
-      if (path === "/chat/completions") {
+      if (path === "/gateway/v1/chat/completions" || path === "/chat/completions") {
         // A model call asks for JSON: strict structured output with the schema of its own reply,
         // or plain JSON mode when LLM_STRICT_JSON is off.
         const input = z
@@ -349,7 +363,8 @@ export async function fixture() {
     TELEGRAM_DIR: join(root, "no-telegram"),
     TELEGRAM_API_URL: server.url.toString(),
     SOURCE_CONFIG_PATH: config,
-    LLM_BASE_URL: server.url.toString().replace(/\/$/, ""),
+    LLM_BASE_URL: `${server.url}gateway/v1`,
+    IMAGE_MODEL: "gemini-nano-banana-2.1",
     LLM_API_KEY: "fixture-only-key",
     WP_BASE_URL: server.url.toString(),
     WP_USER: "fixture-writer",
@@ -378,6 +393,14 @@ export async function fixture() {
     opendata: openData.state,
   };
 }
+
+const GeminiImageRequest = z.object({
+  contents: z.tuple([z.object({ parts: z.tuple([z.object({ text: z.string().min(1) })]) })]),
+  generationConfig: z.object({
+    responseModalities: z.tuple([z.literal("TEXT"), z.literal("IMAGE")]),
+    imageConfig: z.object({ aspectRatio: z.literal("3:2") }),
+  }),
+});
 
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
 const SERVICE_KEY = "fixture-service-key";
