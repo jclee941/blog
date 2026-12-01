@@ -1582,6 +1582,19 @@ body .grid-container {
   text-align: left;
   color: var(--bm-ink-3);
 }
+.bm-calc[data-calc="loan"],
+.bm-data:is(#loan-didimdol, #loan-jeonse) {
+  scroll-margin-top: var(--bm-s8);
+}
+.bm-calc details {
+  margin-top: var(--bm-s4);
+}
+.bm-calc summary {
+  padding-block: var(--bm-s3);
+  font-size: var(--bm-fs-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
 @media (max-width: 640px) {
   .entry-content .bm-calc {
     padding: var(--bm-s4);
@@ -1592,6 +1605,13 @@ body .grid-container {
   .entry-content .bm-calc th,
   .entry-content .bm-calc td {
     padding: var(--bm-s2);
+  }
+  .entry-content .bm-calc__tables > table th,
+  .entry-content .bm-calc__tables > table td {
+    padding-inline: var(--bm-s1);
+  }
+  .entry-content .bm-calc__tables > table th {
+    white-space: normal;
   }
   .bm-timeline ol > li {
     grid-template-columns: minmax(0, 1fr);
@@ -1611,6 +1631,7 @@ body .grid-container {
   font-size: var(--bm-fs-xs);
   color: var(--bm-ink-3);
 }
+.bm-loan-rates,
 .bm-schedule-nav,
 .bm-schedule-filter,
 .bm-schedule-filter label {
@@ -1618,10 +1639,12 @@ body .grid-container {
   flex-wrap: wrap;
   align-items: center;
 }
+.bm-loan-rates,
 .bm-schedule-nav {
   column-gap: var(--bm-s4);
   margin-bottom: var(--bm-s4);
 }
+.bm-loan-rates a,
 .bm-schedule-nav a {
   display: inline-flex;
   align-items: center;

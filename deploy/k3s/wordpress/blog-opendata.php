@@ -77,8 +77,11 @@ add_action('rest_api_init', function () {
 add_shortcode('blog_data', static function ($atts): string {
 	$name = is_array($atts) ? (string) ($atts['name'] ?? '') : '';
 	$block = blog_data_block($name);
+	$rateTarget = is_page('loan-calculator') && in_array($name, ['loan-didimdol', 'loan-jeonse'], true)
+		? ' id="' . esc_attr($name) . '"' : '';
 	return $block === null ? '' : sprintf(
-		'<div class="bm-data">%s<p class="bm-data__checked">%s 확인</p>%s</div>',
+		'<div class="bm-data"%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
+		$rateTarget,
 		$block['html'],
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
 		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
