@@ -599,8 +599,9 @@ describe("blog runtime", () => {
     });
     expect(ref("WP_USER")).toEqual({ name: "blog-wp-publisher", key: "WP_USER" });
     expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
-    // The blocks live in WordPress: the job has no store.
-    expect(pod.volumes.map((v) => v.name)).toEqual(["tmp"]);
+    expect(volumeNamed(pod.volumes, "data").persistentVolumeClaim?.claimName).toBe("blog-data");
+    expect(c.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
+    expect(volumeNamed(pod.volumes, "telegram").secret?.optional).toBe(true);
     const blogEnv = configMap("blog-env").data;
     expect([blogEnv["DATA_GO_KR_BASE_URL"], blogEnv["ODCLOUD_BASE_URL"]]).toEqual([
       "https://apis.data.go.kr",
@@ -627,8 +628,8 @@ describe("blog runtime", () => {
     );
   });
 
-  test("daily and digest read the Telegram Secret as files where the worker alerts from", () => {
-    for (const name of ["daily", "digest"]) {
+  test("scheduled workers read the Telegram Secret as files where they send alerts", () => {
+    for (const name of ["daily", "digest", "opendata"]) {
       const pod = cronPod(`blog-${name}`);
       const c = only(pod.containers, `${name} container`);
       expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
