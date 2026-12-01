@@ -78,7 +78,7 @@ test("malformed model rows produce safe structured counts while available and mi
     ];
     await refresh(f);
     const block = f.wp.data["housing-schedule"] ?? "";
-    const detail = block.match(/<details>.*?<\/details>/s)?.[0] ?? "";
+    const detail = block.match(/<details\b[^>]*>.*?<\/details>/s)?.[0] ?? "";
     expect(detail).toContain('href="/loan-calculator/#plan-price=59800" data-plan-price="59800"');
     expect(detail).toContain("59㎡");
     expect(detail).toContain("미공개");

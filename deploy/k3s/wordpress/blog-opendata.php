@@ -138,6 +138,68 @@ add_action('rest_api_init', function () {
 	]);
 });
 
+function blog_data_notice_rows(\Dom\HTMLDocument $doc, string $prefix): array {
+	$rows = [];
+	// fragmentPart() encodes each management and notice ID as digits or hex-encoded bytes.
+	$part = '(?:[0-9]+|x(?:[0-9a-f]{2})+)';
+	foreach ($doc->querySelectorAll('[id^="' . $prefix . '"]') as $node) {
+		$key = substr($node->id, strlen($prefix));
+		if (array_key_exists($key, $rows)) {
+			$rows[$key] = null;
+			continue;
+		}
+		$cell = $node->firstElementChild;
+		$rows[$key] = $node->localName === 'tr' && $cell?->localName === 'td'
+			&& $node->getAttribute('data-complex-key') === $key && preg_match("/^$part-$part$/D", $key)
+			? $cell : null;
+	}
+	return $rows;
+}
+
+function blog_data_notice_links(string $name, string $html): string {
+	$pages = [
+		'housing-schedule' => ['housing-subscription-schedule', 'housing-closed-', '1순위 경쟁률 보기'],
+		'housing-scores' => ['housing-subscription-score', 'housing-scores-', '당첨 가점 보기'],
+	];
+	if (!isset($pages[$name]) || !is_page($pages[$name][0])) {
+		return $html;
+	}
+	$source = get_queried_object();
+	$other = $name === 'housing-schedule' ? 'housing-scores' : 'housing-schedule';
+	[$slug, $prefix, $label] = $pages[$other];
+	$page = blog_data_search_page($slug);
+	$block = blog_data_block($other);
+	if (!$source instanceof WP_Post || $source->post_status !== 'publish' || $source->post_password !== ''
+		|| $page === null || $block === null) {
+		return $html;
+	}
+	preg_match_all('/' . get_shortcode_regex(['blog_data']) . '/s', $page->post_content, $shortcodes, PREG_SET_ORDER);
+	if (count(array_filter($shortcodes, static fn ($code) => ($code[1] !== '[' || $code[6] !== ']')
+		&& (shortcode_parse_atts($code[3])['name'] ?? '') === $other)) !== 1) {
+		return $html;
+	}
+	$document = static fn (string $body) => \Dom\HTMLDocument::createFromString(
+		'<!doctype html><html><body>' . $body . '</body></html>', LIBXML_NOERROR, 'UTF-8'
+	);
+	$doc = $document($html);
+	$targets = blog_data_notice_rows($document($block['html']), $prefix);
+	$url = get_permalink($page);
+	$changed = false;
+	foreach (blog_data_notice_rows($doc, $pages[$name][1]) as $key => $cell) {
+		if ($cell === null || !isset($targets[$key])) {
+			continue;
+		}
+		$link = $doc->createElement('a');
+		$link->setAttribute('href', $url . '#' . $prefix . $key);
+		$link->textContent = $label;
+		$note = $doc->createElement('small');
+		$note->appendChild($link);
+		$cell->appendChild($note);
+		$changed = true;
+	}
+	return $changed ? $doc->body->innerHTML : $html;
+}
+
 // Nothing is shown until the worker has stored the block, so a block carries its own headings.
 add_shortcode('blog_data', static function ($atts): string {
 	$name = is_array($atts) ? (string) ($atts['name'] ?? '') : '';
@@ -148,7 +210,7 @@ add_shortcode('blog_data', static function ($atts): string {
 		'<div class="bm-data"%s%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
 		$rateTarget,
 		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', array_keys(BLOG_SUPPLY_REGIONS))) . '"' : '',
-		$block['html'],
+		blog_data_notice_links($name, $block['html']),
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
 		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
 	);
@@ -221,12 +283,17 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	// History navigation can point back to a notice hidden by a later selection.
 	function revealTarget() {
 		const target = document.getElementById(location.hash.slice(1));
-		if (target && target.hidden && items.includes(target)) {
+		if (!target || !block.contains(target)) return;
+		const price = target.matches('details[id^="housing-price-"]');
+		const item = price ? target.closest('.bm-apt') : target;
+		const hidden = items.includes(item) && item.hidden;
+		if (hidden) {
 			select.value = '';
 			writeRegion();
 			update();
-			target.scrollIntoView();
 		}
+		if (price) target.open = true;
+		if (price || hidden) target.scrollIntoView();
 	}
 	nav.after(filter);
 	function writeRegion() {
@@ -241,6 +308,11 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		revealTarget();
 	}
 	select.addEventListener('change', () => { update(); writeRegion(); });
+	// Following the current fragment again does not emit hashchange.
+	document.addEventListener('click', event => {
+		const link = event.target.closest?.('a[href]');
+		if (link?.href === location.href && link.hash.startsWith('#housing-price-')) revealTarget();
+	});
 	window.addEventListener('hashchange', revealTarget);
 	window.addEventListener('pageshow', restore);
 	window.addEventListener('popstate', restore);
@@ -368,7 +440,7 @@ function blog_data_complex_results(string $query): array {
 		'housing-scores' => ['housing-subscription-score', '당첨 가점'],
 	];
 	$prefix = '';
-	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점|(?:1\s*순위\s*)?경쟁률)$/u', $query, $parts)) {
+	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점|(?:1\s*순위\s*)?경쟁률|분양가)$/u', $query, $parts)) {
 		$query = trim($parts[1]);
 		$intent = blog_data_search_key($parts[2]);
 		if (str_ends_with($intent, '가점')) {
@@ -381,6 +453,9 @@ function blog_data_complex_results(string $query): array {
 			} elseif (str_ends_with($intent, '경쟁률')) {
 				$prefix = 'housing-closed-';
 				$sections['housing-schedule'][1] = '1순위 경쟁률';
+			} elseif ($intent === '분양가') {
+				$prefix = 'housing-price-';
+				$sections['housing-schedule'][1] = '주택형별 최고 분양가';
 			} else {
 				$prefix = 'housing-week-';
 			}
@@ -398,6 +473,7 @@ function blog_data_complex_results(string $query): array {
 		// A notice can occur in several sections. Older stored indexes retain only the first row.
 		$entries = $prefix !== '' ? blog_data_complex_index($data['html'], $prefix)
 			: ($data['complexes'] ?? blog_data_complex_index($data['html']));
+		$nameCounts = $prefix === 'housing-price-' ? array_count_values(array_column($entries, 'name')) : [];
 		foreach ($entries as $entry) {
 			$name = blog_data_search_key($entry['name']);
 			if (ctype_digit($key)) {
@@ -407,7 +483,8 @@ function blog_data_complex_results(string $query): array {
 			} elseif (!$tokens || array_filter($tokens, static fn ($token) => !str_contains($name, $token))) {
 				continue;
 			}
-			$link = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . ' · ' . $label];
+			$notice = ($nameCounts[$entry['name']] ?? 0) > 1 ? ' · 공고 ' . $entry['key'] : '';
+			$link = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . $notice . ' · ' . $label];
 			if ($name === $key) {
 				$exact[] = $link;
 			} else {

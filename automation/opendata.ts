@@ -152,6 +152,7 @@ const AnnouncementSchema = z
     const special = phaseSpan(row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE);
     return {
       id: row.HOUSE_MANAGE_NO,
+      notice: String(row.PBLANC_NO ?? ""),
       key: [row.HOUSE_MANAGE_NO, String(row.PBLANC_NO ?? "")]
         .filter(Boolean)
         .map(fragmentPart)
@@ -646,6 +647,7 @@ function complexCard(
   models: readonly z.output<typeof ModelSchema>[],
   today: Day,
   weekStart: Day,
+  firstCopy: boolean,
 ): string {
   const events: ScheduleEvent[] = complex.phases.length
     ? [...complex.phases]
@@ -663,8 +665,9 @@ function complexCard(
     );
   }
   const typesByLabel = Map.groupBy(new Set(models.map(({ type }) => type)), planLabel);
+  const priceTarget = firstCopy && price ? ` ${complexAttributes(complex, "price")}` : "";
   const details = models.length
-    ? `<details><summary>주택형별 최고 분양가</summary><ul>${models
+    ? `<details${priceTarget}><summary>주택형별 최고 분양가</summary><ul>${models
         .map(({ type, amount }) => {
           const shortPlan = planLabel(type);
           const label = html(shortPlan);
@@ -724,9 +727,17 @@ async function scheduleBlock(
   const view = schedule(complexes, today);
   const prices = new Map<string, z.output<typeof ModelSchema>[]>();
   for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
-    if (prices.has(complex.id)) continue;
-    const models = await fetchRows(APPLYHOME.models, byComplex(complex), ModelSchema, context);
-    prices.set(complex.id, models);
+    if (prices.has(complex.key)) continue;
+    const models = await fetchRows(
+      APPLYHOME.models,
+      {
+        ...byComplex(complex),
+        ...(complex.notice ? { "cond[PBLANC_NO::EQ]": complex.notice } : {}),
+      },
+      ModelSchema,
+      context,
+    );
+    prices.set(complex.key, models);
   }
   const rated: { complex: Complex; result: Competition | null }[] = [];
   for (const complex of view.closed) {
@@ -735,6 +746,7 @@ async function scheduleBlock(
     );
     rated.push({ complex, result });
   }
+  const rendered = new Set<string>();
   const cards = (
     period: "this" | "next",
     { complexes: listed, week }: Schedule["thisWeek"],
@@ -743,7 +755,17 @@ async function scheduleBlock(
     `<div class="bm-apt-list" data-schedule-week="${period}">${
       listed.length
         ? listed
-            .map((complex) => complexCard(complex, prices.get(complex.id) ?? [], today, week.from))
+            .map((complex) => {
+              const firstCopy = !rendered.has(complex.key);
+              rendered.add(complex.key);
+              return complexCard(
+                complex,
+                prices.get(complex.key) ?? [],
+                today,
+                week.from,
+                firstCopy,
+              );
+            })
             .join("")
         : `<p>${none}</p>`
     }</div>`;
@@ -889,8 +911,8 @@ async function scoresBlock(
       : []),
     ...(regional.length
       ? [
-          `<h2>지역별 당첨 가점 (${newest.slice(0, 4)}년 ${Number(newest.slice(4))}월)</h2>`,
-          "<p>청약홈이 집계한 그달 가점제 당첨자의 가점입니다(해당지역 신청자).</p>",
+          `<h2 id="housing-regional-scores"><a href="#housing-regional-scores">지역별 당첨 가점 (${newest.slice(0, 4)}년 ${Number(newest.slice(4))}월)</a></h2>`,
+          `<p>해당 월의 청약홈 통계에서 해당지역 신청자의 가점제 당첨 점수가 공개된 ${new Set(regional.map((row) => row.area)).size}개 지역입니다. 표에 없는 지역은 공개 수치를 확인할 수 없습니다.</p>`,
           renderTable(
             ["지역", "최저", "중간값", "평균", "최고"],
             regional.map((row: RegionalScore) =>

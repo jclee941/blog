@@ -72,6 +72,26 @@ test.each([
   await run({ command: "opendata" }, f.env);
 
   expect(datasets(f.wp.data["housing-scores"] ?? "")).toEqual([dataset]);
+  expect((f.wp.data["housing-scores"] ?? "").includes('id="housing-regional-scores"')).toBe(
+    dataset === "15110812",
+  );
+});
+
+test("regional score coverage counts distinct published regions for the selected month and residence", async () => {
+  const f = await stocked();
+  const [row] = f.opendata.tables["getAPTApsPrzwnerStat"] ?? [];
+  if (!row) throw new Error("Missing regional score fixture");
+  f.opendata.tables["getAPTApsPrzwnerStat"] = [
+    row,
+    row,
+    { ...row, SUBSCRPT_AREA_CODE_NM: "충북" },
+    { ...row, SUBSCRPT_AREA_CODE_NM: "서울", RESIDE_SECD_NM: "기타지역" },
+    { ...row, SUBSCRPT_AREA_CODE_NM: "강원", STAT_DE: "202609" },
+  ];
+  await run({ command: "opendata" }, f.env);
+  const block = f.wp.data["housing-scores"] ?? "";
+  expect(block).toContain('href="#housing-regional-scores">지역별 당첨 가점 (2026년 10월)');
+  expect(block).toContain("공개된 2개 지역");
 });
 
 test("winning score markup exposes each plan's cutoff without marking the whole complex", async () => {
@@ -119,6 +139,10 @@ test("housing search destinations distinguish weeks, results and notices and esc
     announcement("1", name, "2026-12-01", "2026-12-02", { PBLANC_NO: "102" }),
     announcement("2", name, "2026-11-23", "2026-11-25", { PRZWNER_PRESNATN_DE: "2026-12-01" }),
   ];
+  f.opendata.tables["getAPTLttotPblancMdl"] = [
+    { HOUSE_MANAGE_NO: "1", PBLANC_NO: "101", HOUSE_TY: "084A", LTTOT_TOP_AMOUNT: "59800" },
+    { HOUSE_MANAGE_NO: "1", PBLANC_NO: "102", HOUSE_TY: "059B", LTTOT_TOP_AMOUNT: null },
+  ];
 
   await run({ command: "opendata" }, f.env);
 
@@ -141,6 +165,7 @@ test("housing search destinations distinguish weeks, results and notices and esc
   const escaped = "용인 &quot;봄&quot; &amp; &lt;숲&gt;";
   expect(targets("housing-schedule")).toEqual([
     ["article", "housing-week-2026-11-30-1-101", "1-101", escaped],
+    ["details", "housing-price-1-101", "1-101", escaped],
     ["article", "housing-week-2026-11-30-1-102", "1-102", escaped],
     ["article", "housing-week-2026-12-07-1-101", "1-101", escaped],
     ["tr", "housing-winners-2", "2", escaped],
@@ -509,6 +534,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     winners: string | null = null,
   ): Complex => ({
     id: name,
+    notice: "",
     key: name,
     name,
     supplyRegion: "경기",
