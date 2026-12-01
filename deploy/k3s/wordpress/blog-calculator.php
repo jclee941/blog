@@ -13,7 +13,7 @@ add_filter('the_content', function ($content) {
 		return $content;
 	}
 	$kind = BLOG_CALCULATORS[(string) get_post_field('post_name', get_queried_object_id())] ?? null;
-	return $kind === null ? $content : blog_calculator($kind) . $content;
+	return $kind === null ? $content : blog_calculator($kind, $content) . $content;
 }, 20);
 
 function blog_calculator_options(array $options): string {
@@ -27,9 +27,16 @@ function blog_calculator_options(array $options): string {
 // Points of the subscription score (가점제, 84 in total): 2 per year without a home up to 32,
 // 5 per dependant from 5 up to 35, the account's age from 1 up to 17. A spouse's account adds up
 // to 3 within those 17 (since 2024-03-25).
-function blog_calculator(string $kind): string {
+function blog_calculator(string $kind, string $content = ''): string {
 	if ($kind === 'loan') {
-		$form = '<form class="bm-calc" data-calc="loan" novalidate><div class="bm-calc__fields">'
+		$links = [];
+		foreach (['loan-didimdol' => '디딤돌 금리 보기', 'loan-jeonse' => '은행별 전세금리 보기'] as $id => $label) {
+			if (str_contains($content, 'id="' . $id . '"')) {
+				$links[] = sprintf('<a href="#%s">%s</a>', esc_attr($id), esc_html($label));
+			}
+		}
+		$rates = $links ? '<nav class="bm-loan-rates" aria-label="대출 금리표 바로가기">' . implode(' ', $links) . '</nav>' : '';
+		$form = '<form class="bm-calc" data-calc="loan" novalidate>' . $rates . '<div class="bm-calc__fields">'
 			. '<label>대출 금액(만원)<input name="amount" type="number" inputmode="numeric" min="1" step="1" value="30000" required aria-describedby="bm-loan-amount-error"><span id="bm-loan-amount-error" data-error="amount" hidden></span></label>'
 			. '<label>연 이자율(%)<input name="rate" type="number" inputmode="decimal" min="0" max="30" step="0.01" value="4.5" required aria-describedby="bm-loan-rate-error"><span id="bm-loan-rate-error" data-error="rate" hidden></span></label>'
 			. '<label>대출 기간(년)<input name="years" type="number" inputmode="numeric" min="1" max="50" step="1" value="30" required aria-describedby="bm-loan-years-error"><span id="bm-loan-years-error" data-error="years" hidden></span></label>'
@@ -38,7 +45,11 @@ function blog_calculator(string $kind): string {
 			. '<div><dt>월 상환액</dt><dd data-out="monthly">-</dd></div>'
 			. '<div><dt>총 이자</dt><dd data-out="interest">-</dd></div>'
 			. '<div><dt>총 상환액</dt><dd data-out="total">-</dd></div>'
-			. '</dl><table><caption>연차별 상환 내역</caption><thead><tr><th scope="col">연차</th><th scope="col">갚은 원금</th><th scope="col">낸 이자</th><th scope="col">남은 원금</th></tr></thead><tbody data-out="schedule"></tbody></table></div></form>';
+			. '</dl></div><div class="bm-calc__tables" data-out="tables" hidden>'
+			. '<table><caption>같은 조건의 상환 방식 비교</caption><thead><tr><th scope="col">상환 방식</th><th scope="col">첫 달 상환액</th><th scope="col">마지막 달 상환액</th><th scope="col">총 이자</th></tr></thead><tbody data-out="comparison"></tbody></table>'
+			. '<p>실제 선택할 수 있는 상환 방식은 대출 상품에 따라 다릅니다.</p>'
+			. '<details data-out="details"><summary data-out="schedule-label">연차별 상환 내역</summary>'
+			. '<table><caption>연차별 상환 내역</caption><thead><tr><th scope="col">연차</th><th scope="col">갚은 원금</th><th scope="col">낸 이자</th><th scope="col">남은 원금</th></tr></thead><tbody data-out="schedule"></tbody></table></details></div></form>';
 	} else {
 		$homeless = [[0, '주택 소유 또는 만 30세 미만 미혼 (0점)'], [2, '1년 미만 (2점)']];
 		$account = [[1, '6개월 미만 (1점)'], [2, '6개월 이상 1년 미만 (2점)']];
@@ -71,6 +82,43 @@ function blog_calculator(string $kind): string {
 const BLOG_CALCULATOR_JS = <<<'JS'
 (() => {
 	const won = (value) => `${Math.round(value).toLocaleString("ko-KR")}원`;
+	function repayment(amount, rate, months, method) {
+		const logGrowth = Math.log1p(rate);
+		const discountedTerm = -Math.expm1(-months * logGrowth);
+		const years = [];
+		let balance = amount;
+		let interestPaid = 0;
+		let first = 0;
+		let last = 0;
+		for (let month = 1; month <= months; month++) {
+			const interest = balance * rate;
+			const remaining = months - month;
+			// Value the remaining instalments directly so rounding errors cannot compound over 50 years.
+			let nextBalance;
+			if (method === "bullet") nextBalance = remaining > 0 ? amount : 0;
+			else if (method === "annuity" && rate > 0) nextBalance = amount * (-Math.expm1(-remaining * logGrowth) / discountedTerm);
+			else nextBalance = amount * (remaining / months);
+			const principal = balance - nextBalance;
+			last = principal + interest;
+			if (month === 1) first = last;
+			balance = nextBalance;
+			interestPaid += interest;
+			const year = Math.floor((month - 1) / 12);
+			years[year] ??= { principal: 0, interest: 0, balance: 0 };
+			years[year].principal += principal;
+			years[year].interest += interest;
+			years[year].balance = balance;
+		}
+		return { first, last, interestPaid, years };
+	}
+	function repaymentRow(label, amounts) {
+		const row = document.createElement("tr");
+		const heading = row.appendChild(document.createElement("th"));
+		heading.scope = "row";
+		heading.textContent = label;
+		for (const amount of amounts) row.appendChild(document.createElement("td")).textContent = won(amount);
+		return row;
+	}
 	const calculators = {
 		loan(form, out) {
 			const guidance = {
@@ -92,51 +140,37 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 			const amount = field("amount") * 10000;
 			const rate = field("rate") / 1200;
 			const months = Math.round(field("years") * 12);
-			const rows = [];
 			if (!valid || !Number.isFinite(amount) || !(amount > 0) || !(rate >= 0) || !(months >= 1) || months > 600) {
 				out("conditions").textContent = "입력값을 확인해 주세요. 올바른 값을 입력하면 계산 결과가 표시됩니다.";
 				for (const name of ["monthly", "interest", "total"]) out(name).textContent = "-";
+				out("tables").hidden = true;
+				out("details").open = false;
+				out("schedule-label").textContent = "연차별 상환 내역";
+				out("comparison").replaceChildren();
 				out("schedule").replaceChildren();
 				return;
 			}
-			const method = form.elements.method.value;
-			out("conditions").textContent = `적용 조건: 연 ${field("rate")}% · ${field("years")}년 · ${form.elements.method.selectedOptions[0].textContent}`;
-			const level = rate === 0 ? amount / months : (amount * rate) / (1 - (1 + rate) ** -months);
-			let balance = amount;
-			let interestPaid = 0;
-			let first = 0;
-			let last = 0;
-			for (let month = 1; month <= months; month++) {
-				const interest = balance * rate;
-				const principal =
-					method === "annuity" ? level - interest : method === "principal" ? amount / months : month === months ? amount : 0;
-				if (month === 1) first = principal + interest;
-				last = principal + interest;
-				balance = Math.max(0, balance - principal);
-				interestPaid += interest;
-				const year = Math.ceil(month / 12) - 1;
-				rows[year] ??= { principal: 0, interest: 0, balance: 0 };
-				rows[year].principal += principal;
-				rows[year].interest += interest;
-				rows[year].balance = balance;
-			}
+			const methods = form.elements.method;
+			const results = Array.from(methods.options, (option) => repayment(amount, rate, months, option.value));
+			const { first, last, interestPaid, years } = results[methods.selectedIndex];
+			const selectedLabel = methods.selectedOptions[0].textContent;
+			out("conditions").textContent = `적용 조건: 연 ${field("rate")}% · ${field("years")}년 · ${selectedLabel}`;
 			out("monthly").textContent =
-				method === "annuity"
+				methods.value === "annuity"
 					? won(first)
-					: method === "principal"
+					: methods.value === "principal"
 						? `첫 달 ${won(first)}, 마지막 달 ${won(last)}`
-						: `매달 이자 ${won(amount * rate)}, 만기에 원금 ${won(amount)}`;
+						: `매달 이자 ${won(first)}, 만기 달 원금과 이자 ${won(last)}`;
 			out("interest").textContent = won(interestPaid);
 			out("total").textContent = won(amount + interestPaid);
+			out("comparison").replaceChildren(...results.map((result, index) =>
+				repaymentRow(methods.options[index].textContent, [result.first, result.last, result.interestPaid])
+			));
+			out("schedule-label").textContent = `${selectedLabel} 연차별 상환 내역 (${years.length}년)`;
 			out("schedule").replaceChildren(
-				...rows.map((row, index) => {
-					const line = document.createElement("tr");
-					for (const text of [`${index + 1}년차`, won(row.principal), won(row.interest), won(row.balance)]) {
-						line.appendChild(document.createElement("td")).textContent = text;
-					}
-					return line;
-				}),
+				...years.map((year, index) => repaymentRow(`${index + 1}년차`, [year.principal, year.interest, year.balance])),
 			);
+			out("tables").hidden = false;
 		},
 		score(form, out) {
 			const complete = ["homeless", "family", "account"].every((name) => form.elements[name].value !== "");
