@@ -150,26 +150,83 @@ test("illustration briefs drive scene prompts, alt text and captions while malfo
 test("image generation retries transient errors and falls back across IMAGE_FALLBACK_MODEL", async () => {
   const f = await fixture();
   f.state.imageTransientOnce = true;
-  await run(
-    { command: "daily" },
-    { ...f.env, IMAGE_FALLBACK_MODEL: ["gpt-image-2.5", "gpt-image-1.5"] },
-  );
-  expect(f.state.imageModels).toEqual(["gpt-image-2.6", "gpt-image-2.6", "gpt-image-2.6"]);
+  await run({ command: "daily" }, { ...f.env, IMAGE_FALLBACK_MODEL: ["gemini-2.5-flash-image"] });
+  expect(f.state.imageModels).toEqual(Array<string>(3).fill("gemini-nano-banana-2.1"));
+  expect(f.wp.media).toHaveLength(2);
 
   const f2 = await fixture();
-  f2.state.unknownImageModels = ["gpt-image-2.6"];
-  await run(
-    { command: "daily" },
-    { ...f2.env, IMAGE_FALLBACK_MODEL: ["gpt-image-2.5", "gpt-image-1.5"] },
-  );
+  f2.state.unknownImageModels = ["gemini-nano-banana-2.1"];
+  await run({ command: "daily" }, { ...f2.env, IMAGE_FALLBACK_MODEL: ["gemini-2.5-flash-image"] });
   expect(f2.state.imageModels).toEqual([
-    "gpt-image-2.6",
-    "gpt-image-2.5",
-    "gpt-image-2.6",
-    "gpt-image-2.5",
+    "gemini-nano-banana-2.1",
+    "gemini-2.5-flash-image",
+    "gemini-nano-banana-2.1",
+    "gemini-2.5-flash-image",
   ]);
   expect(f2.wp.media).toHaveLength(2);
 });
+
+test("an explicit OpenAI-compatible image fallback still uploads WebP after a Gemini failure", async () => {
+  const f = await fixture();
+  f.state.unknownImageModels = [f.env.IMAGE_MODEL];
+  await run({ command: "daily" }, { ...f.env, IMAGE_FALLBACK_MODEL: ["gpt-image-2.6"] });
+  expect(f.state.imageModels).toEqual([
+    "gemini-nano-banana-2.1",
+    "gpt-image-2.6",
+    "gemini-nano-banana-2.1",
+    "gpt-image-2.6",
+  ]);
+  expect(f.wp.media.map(({ file }) => file.type)).toEqual(["image/webp", "image/webp"]);
+});
+
+test.each([
+  ["text-only", [{ text: "No image" }], "image-empty-response"],
+  [
+    "thought-only",
+    [{ thought: true, inlineData: { mimeType: "image/png" } }],
+    "image-empty-response",
+  ],
+  ["MIME mismatch", [{ inlineData: { mimeType: "image/jpeg" } }], "invalid-image-response"],
+  ["non-image MIME", [{ inlineData: { mimeType: "text/plain" } }], "invalid-image-response"],
+  [
+    "malformed base64",
+    [{ inlineData: { mimeType: "image/png", data: "not base64" } }],
+    "invalid-image-response",
+  ],
+  [
+    "invalid image bytes",
+    [{ inlineData: { mimeType: "image/png", data: "aW52YWxpZA==" } }],
+    "image-processing-failed",
+  ],
+] as const)(
+  "a %s Gemini response publishes without media and records its cause",
+  async (_case, parts, cause) => {
+    const f = await fixture();
+    f.state.geminiImageParts = parts.map((part) =>
+      "inlineData" in part
+        ? { ...part, inlineData: { data: f.state.imageBase64, ...part.inlineData } }
+        : part,
+    );
+    const warning = spyOn(console, "warn");
+    try {
+      await run({ command: "daily" }, f.env);
+      expect(f.state.imageModels).toEqual(["gemini-nano-banana-2.1"]);
+      expect(f.wp.posts.map(({ status }) => status)).toEqual(["publish"]);
+      expect(f.wp.media).toHaveLength(0);
+      expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+        {
+          status: "warning",
+          code: "article-image-generation-failed",
+          articleId: dailyId(),
+          role: "featured",
+          cause,
+        },
+      ]);
+    } finally {
+      warning.mockRestore();
+    }
+  },
+);
 
 test("replay, refresh and retry of a lost post response reuse uploaded attachments", async () => {
   const f = await fixture();

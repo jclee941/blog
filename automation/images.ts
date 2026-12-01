@@ -2,7 +2,8 @@ import { z } from "zod";
 import { digest, HttpUrlSchema } from "../src/core";
 import type { Article } from "../src/core";
 import type { Settings } from "./config";
-import { request, requestBytes, timed, WorkerError } from "./http";
+import { WorkerError } from "./http";
+import { requestImage } from "./image-provider";
 import type { WordPressCall } from "./wordpress";
 import { record } from "./runlog";
 
@@ -21,11 +22,6 @@ const MediaSchema = z.object({
   alt_text: z.string(),
   caption: CaptionSchema,
 });
-const GeneratedSchema = z.object({
-  data: z
-    .array(z.union([z.object({ b64_json: z.string().min(1) }), z.object({ url: HttpUrlSchema })]))
-    .length(1),
-});
 export type Media = {
   readonly id: number;
   readonly source_url: string;
@@ -38,7 +34,6 @@ export type ArticleImages = {
   readonly body: readonly Media[];
 };
 const MAX_BODY_IMAGES = 2;
-const TRANSIENT_IMAGE_ATTEMPTS = 2;
 const MAX_SECTION_EXCERPT_CHARS = 180;
 // The first body role keeps its original slug so earlier posts recover their uploaded figure.
 const BODY_ROLES = ["body", "body-2"] as const;
@@ -219,8 +214,6 @@ async function generateImage(
   excerpt: string | undefined,
   context: ImageContext,
 ): Promise<Blob> {
-  const { env, signal } = context;
-  if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
   const instructions = await Bun.file(
     new URL("../prompts/article-image.md", import.meta.url),
   ).text();
@@ -238,74 +231,5 @@ async function generateImage(
     `Topic context: ${JSON.stringify(topic)}`,
   ].join("\n");
 
-  const chain = [env.IMAGE_MODEL, ...env.IMAGE_FALLBACK_MODEL];
-  const last = chain.at(-1) ?? env.IMAGE_MODEL;
-  for (const model of chain.slice(0, -1)) {
-    try {
-      return await generateImageWith(model, role, prompt, context);
-    } catch (error) {
-      const code = error instanceof WorkerError ? error.code : "";
-      if (!code.startsWith("http-") || signal.aborted) throw error;
-    }
-  }
-  return generateImageWith(last, role, prompt, context);
-}
-
-async function generateImageWith(
-  model: string,
-  role: Role,
-  prompt: string,
-  context: ImageContext,
-): Promise<Blob> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await generateImageOnce(model, role, prompt, context);
-    } catch (error) {
-      const transient = error instanceof WorkerError && error.transient;
-      if (context.signal.aborted || !transient || attempt >= TRANSIENT_IMAGE_ATTEMPTS) throw error;
-    }
-  }
-}
-
-async function generateImageOnce(
-  model: string,
-  role: Role,
-  prompt: string,
-  context: ImageContext,
-): Promise<Blob> {
-  const { env, signal } = context;
-  const call = model === env.IMAGE_MODEL ? `image-${role}` : `image-${role}@${model}`;
-  const response = await timed(call, () =>
-    request(
-      `${env.LLM_BASE_URL.replace(/\/$/, "")}/images/generations`,
-      { timeout: env.LLM_TIMEOUT_MS, maxBytes: 32_000_000, signal },
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.LLM_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          n: 1,
-          size: "1536x1024",
-          prompt,
-        }),
-      },
-    ),
-  );
-  const [generated] = GeneratedSchema.parse(JSON.parse(response)).data;
-  if (!generated) throw new WorkerError("image-empty-response");
-  const bytes =
-    "b64_json" in generated
-      ? Buffer.from(generated.b64_json, "base64")
-      : await requestBytes(generated.url, {
-          timeout: env.HTTP_TIMEOUT_MS,
-          maxBytes: 24_000_000,
-          signal,
-        });
-  return new Bun.Image(bytes, { maxPixels: 4096 * 4096 })
-    .resize(1600, 1600, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 82 })
-    .blob();
+  return requestImage(prompt, role, context);
 }
