@@ -66,11 +66,14 @@ const numberOrNull = z
     return Number.isFinite(parsed) ? parsed : null;
   });
 const span = (from: Day | null, to: Day | null): Span | null => (from && to ? { from, to } : null);
+const fragmentPart = (id: string) =>
+  /^\d+$/.test(id) ? id : `x${Buffer.from(id).toString("hex")}`;
 
 /** One apartment sale announcement; null when it names no reception days. */
 const AnnouncementSchema = z
   .object({
     HOUSE_MANAGE_NO: z.string().min(1),
+    PBLANC_NO: z.union([z.string().trim(), z.number()]).nullish(),
     HOUSE_NM: z.string().trim().min(1),
     HOUSE_DTL_SECD_NM: z.string().nullish(),
     SUBSCRPT_AREA_CODE_NM: z.string().trim().min(1),
@@ -107,6 +110,10 @@ const AnnouncementSchema = z
     const url = HttpUrlSchema.safeParse(row.PBLANC_URL);
     return {
       id: row.HOUSE_MANAGE_NO,
+      key: [row.HOUSE_MANAGE_NO, String(row.PBLANC_NO ?? "")]
+        .filter(Boolean)
+        .map(fragmentPart)
+        .join("-"),
       name: row.HOUSE_NM,
       region: city ? `${row.SUBSCRPT_AREA_CODE_NM} ${city}` : row.SUBSCRPT_AREA_CODE_NM,
       // 민영 or 국민.
@@ -465,6 +472,8 @@ const complexLink = (complex: Complex) =>
   complex.url
     ? `<a href="${html(complex.url)}" rel="noopener">${html(complex.name)}</a>`
     : html(complex.name);
+const complexAttributes = (complex: Complex, section: string) =>
+  `id="housing-${section}-${complex.key}" data-complex-key="${complex.key}" data-complex-name="${html(complex.name)}"`;
 /** A table's name cell: the complex and, in small print, where it is and the day that matters. */
 const complexCell = (complex: Complex, note: string) =>
   `${complexLink(complex)}<small>${html(note)}</small>`;
@@ -477,17 +486,17 @@ const source = (text: string, dataset?: string) => {
   return `<p class="bm-data__source">자료: ${citation}</p>`;
 };
 
+const tableRow = (cells: readonly string[], attributes = "") =>
+  `<tr${attributes ? ` ${attributes}` : ""}>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
+
 function renderTable(
   head: readonly string[],
-  rows: readonly (readonly string[])[],
+  rows: readonly string[],
   options: { readonly className?: string } = {},
 ): string {
-  const body = rows
-    .map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
-    .join("");
   return `<table${options.className ? ` class="${options.className}"` : ""}><thead><tr>${head
     .map((cell) => `<th scope="col">${cell}</th>`)
-    .join("")}</tr></thead><tbody>${body}</tbody></table>`;
+    .join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 function receptionStatus({ reception, phases }: Complex, today: Day) {
@@ -504,7 +513,7 @@ function receptionStatus({ reception, phases }: Complex, today: Day) {
   return { state: "unknown", label: "세부 접수일 확인 필요" };
 }
 
-function complexCard(complex: Complex, price: string | null, today: Day): string {
+function complexCard(complex: Complex, price: string | null, today: Day, weekStart: Day): string {
   const facts: [string, string][] = complex.phases.map((phase) => [
     phase.label,
     spanLabel(phase, today),
@@ -526,7 +535,7 @@ function complexCard(complex: Complex, price: string | null, today: Day): string
     complex.priceCap ? "분양가상한제" : "",
   ].filter(Boolean);
   const status = receptionStatus(complex, today);
-  return `<article class="bm-apt"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
+  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)}><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
   )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts
     .map(([term, value]) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`)
@@ -577,28 +586,33 @@ async function scheduleBlock(
     );
     if (result) rated.push({ complex, result });
   }
-  const cards = (listed: readonly Complex[], none: string) =>
+  const cards = ({ complexes: listed, week }: Schedule["thisWeek"], none: string) =>
     listed.length
       ? `<div class="bm-apt-list">${listed
-          .map((complex) => complexCard(complex, prices.get(complex.id) ?? null, today))
+          .map((complex) => complexCard(complex, prices.get(complex.id) ?? null, today, week.from))
           .join("")}</div>`
       : `<p>${none}</p>`;
   return [
     `<p data-week-start="${view.thisWeek.week.from}">${html(scheduleLead(view, today))}</p>`,
     `<h2>이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
-    cards(view.thisWeek.complexes, "이번 주에 접수하는 단지가 없습니다."),
+    cards(view.thisWeek, "이번 주에 접수하는 단지가 없습니다."),
     `<h2>다음 주 청약 접수 (${spanLabel(view.nextWeek.week, today, false)})</h2>`,
-    cards(view.nextWeek.complexes, "다음 주에 접수하는 단지는 아직 공고되지 않았습니다."),
+    cards(view.nextWeek, "다음 주에 접수하는 단지는 아직 공고되지 않았습니다."),
     ...(view.winners.length
       ? [
           "<h2>이번 주 당첨자 발표</h2>",
           renderTable(
             ["단지", "발표", "계약"],
-            view.winners.map((complex) => [
-              complexCell(complex, complex.region),
-              complex.winners ? dayLabel(complex.winners, today) : "",
-              complex.contract ? spanLabel(complex.contract, today) : "",
-            ]),
+            view.winners.map((complex) =>
+              tableRow(
+                [
+                  complexCell(complex, complex.region),
+                  complex.winners ? dayLabel(complex.winners, today) : "",
+                  complex.contract ? spanLabel(complex.contract, today) : "",
+                ],
+                complexAttributes(complex, "winners"),
+              ),
+            ),
           ),
         ]
       : []),
@@ -607,16 +621,21 @@ async function scheduleBlock(
           "<h2>최근 마감한 단지의 1순위 경쟁률</h2>",
           renderTable(
             ["단지", "일반공급", "1순위 접수", "평균 경쟁률", "최고 경쟁률"],
-            rated.map(({ complex, result }) => [
-              complexCell(
-                complex,
-                `${complex.region} · ${dayLabel(complex.reception.to, today, false)} 마감`,
+            rated.map(({ complex, result }) =>
+              tableRow(
+                [
+                  complexCell(
+                    complex,
+                    `${complex.region} · ${dayLabel(complex.reception.to, today, false)} 마감`,
+                  ),
+                  `${count(result.supply)}세대`,
+                  `${count(result.applications)}건`,
+                  rateLabel(result.rate),
+                  `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`,
+                ],
+                complexAttributes(complex, "closed"),
               ),
-              `${count(result.supply)}세대`,
-              `${count(result.applications)}건`,
-              rateLabel(result.rate),
-              `${rateLabel(result.top.rate)}<small>${html(planLabel(result.top.type))}</small>`,
-            ]),
+            ),
           ),
         ]
       : []),
@@ -666,19 +685,24 @@ async function scoresBlock(
           "<p>최근 한 달 동안 당첨자를 발표한 민영주택의 가점제 당첨 가점입니다. 공급 지역에 사는 신청자(해당지역) 기준이며, 가점이 공개되지 않은 주택형과 단지는 빠져 있습니다.</p>",
           renderTable(
             ["단지", "주택형별 최저 가점", "최고 가점"],
-            scored.map(({ complex, result }) => [
-              complexCell(
-                complex,
-                `${complex.region}${complex.winners ? ` · ${dayLabel(complex.winners, today, false)} 발표` : ""}`,
+            scored.map(({ complex, result }) =>
+              tableRow(
+                [
+                  complexCell(
+                    complex,
+                    `${complex.region}${complex.winners ? ` · ${dayLabel(complex.winners, today, false)} 발표` : ""}`,
+                  ),
+                  result.plans
+                    .map(
+                      ({ plan, lowest }) =>
+                        `<span data-cutoff="${lowest}" data-plan="${html(plan)}">${html(plan)} ${lowest}점</span>`,
+                    )
+                    .join(", "),
+                  `${result.highest}점`,
+                ],
+                complexAttributes(complex, "scores"),
               ),
-              result.plans
-                .map(
-                  ({ plan, lowest }) =>
-                    `<span data-cutoff="${lowest}" data-plan="${html(plan)}">${html(plan)} ${lowest}점</span>`,
-                )
-                .join(", "),
-              `${result.highest}점`,
-            ]),
+            ),
             {
               className: "bm-cutoffs",
             },
@@ -691,13 +715,15 @@ async function scoresBlock(
           "<p>청약홈이 집계한 그달 가점제 당첨자의 가점입니다(해당지역 신청자).</p>",
           renderTable(
             ["지역", "최저", "중간값", "평균", "최고"],
-            regional.map((row: RegionalScore) => [
-              html(row.area),
-              `${row.lowest}점`,
-              `${row.median}점`,
-              `${row.average.toFixed(1)}점`,
-              `${row.highest}점`,
-            ]),
+            regional.map((row: RegionalScore) =>
+              tableRow([
+                html(row.area),
+                `${row.lowest}점`,
+                `${row.median}점`,
+                `${row.average.toFixed(1)}점`,
+                `${row.highest}점`,
+              ]),
+            ),
           ),
         ]
       : []),
@@ -747,7 +773,7 @@ async function jeonseBlock(context: Context): Promise<string> {
     `<p>${spanLabel(first.week, "", false)} 기준, 한국주택금융공사가 보증하는 전세자금대출의 은행별 적용금리입니다. 금리를 누르면 2년 만기일시 조건으로 계산합니다.</p>`,
     renderTable(
       ["은행", "금리"],
-      banks.map((row) => [html(row.bank), rateButton(row.rate, 2, "bullet")]),
+      banks.map((row) => tableRow([html(row.bank), rateButton(row.rate, 2, "bullet")])),
       { className: "bm-rates" },
     ),
     "<p>금리 값이 없는 은행은 빠져 있습니다. 신용도와 우대 조건에 따라 실제 금리는 달라집니다.</p>",

@@ -409,6 +409,7 @@ body .grid-container {
 }
 .site-main > .page-header,
 .site-main > .bm-home-schedule,
+.site-main > .bm-data-search,
 .site-main > nav,
 .site-main > .no-results {
   grid-column: 1 / -1;
@@ -416,6 +417,16 @@ body .grid-container {
 .bm-home-schedule h2 {
   margin: 0;
   font-size: var(--bm-fs-md);
+}
+.bm-data-search h2 {
+  font-size: var(--bm-fs-lg);
+}
+.bm-data-search ul {
+  margin: 0;
+  padding-inline-start: var(--bm-s5);
+}
+.bm-data [data-complex-name][id] {
+  scroll-margin-top: var(--bm-s8);
 }
 .bm-home-schedule p {
   margin: var(--bm-s2) 0 0;

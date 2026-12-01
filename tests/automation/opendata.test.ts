@@ -158,6 +158,44 @@ test("winning score markup exposes each plan's cutoff without marking the whole 
   expect(markup).not.toMatch(/<tr[^>]*data-cutoff=/);
 });
 
+test("housing search destinations distinguish weeks, results and notices and escape the complex name", async () => {
+  const f = await stocked();
+  const name = '용인 "봄" & <숲>';
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("1", name, "2026-12-01", "2026-12-07", { PBLANC_NO: "101" }),
+    announcement("1", name, "2026-12-01", "2026-12-02", { PBLANC_NO: "102" }),
+    announcement("2", name, "2026-11-23", "2026-11-25", { PRZWNER_PRESNATN_DE: "2026-12-01" }),
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  const targets = (block: string) => {
+    const marked: (string | null)[][] = [];
+    new HTMLRewriter()
+      .on("[data-complex-name]", {
+        element(el) {
+          marked.push([
+            el.tagName,
+            el.getAttribute("id"),
+            el.getAttribute("data-complex-key"),
+            el.getAttribute("data-complex-name"),
+          ]);
+        },
+      })
+      .transform(f.wp.data[block] ?? "");
+    return marked;
+  };
+  const escaped = "용인 &quot;봄&quot; &amp; &lt;숲&gt;";
+  expect(targets("housing-schedule")).toEqual([
+    ["article", "housing-week-2026-11-30-1-101", "1-101", escaped],
+    ["article", "housing-week-2026-11-30-1-102", "1-102", escaped],
+    ["article", "housing-week-2026-12-07-1-101", "1-101", escaped],
+    ["tr", "housing-winners-2", "2", escaped],
+    ["tr", "housing-closed-2", "2", escaped],
+  ]);
+  expect(targets("housing-scores")).toEqual([["tr", "housing-scores-2", "2", escaped]]);
+});
+
 test("winning plan labels cannot inject HTML or attributes", async () => {
   const f = await stocked();
   f.opendata.tables["getAptLttotPblancScore"] = [
@@ -304,7 +342,7 @@ test("housing cards put today's actual phases first and keep incomplete dates un
   await run({ command: "opendata" }, f.env);
 
   const block = f.wp.data["housing-schedule"] ?? "";
-  const cards = [...block.matchAll(/<article class="bm-apt">(.*?)<\/article>/g)].map(
+  const cards = [...block.matchAll(/<article class="bm-apt"[^>]*>(.*?)<\/article>/g)].map(
     (match) => match[1] ?? "",
   );
   expect(cards).toHaveLength(5);
@@ -370,6 +408,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     winners: string | null = null,
   ): Complex => ({
     id: name,
+    key: name,
     name,
     region: "경기 용인시",
     kind: "민영",
