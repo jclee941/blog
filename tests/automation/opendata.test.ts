@@ -137,6 +137,58 @@ test("housing search destinations distinguish weeks, results and notices and esc
   expect(targets("housing-scores")).toEqual([["tr", "housing-scores-2", "2", escaped]]);
 });
 
+test.each(["winners", "competition", "both", "neither"])(
+  "weekly supply areas and jump destinations match the displayed schedule (results: %s)",
+  async (results) => {
+    const winners = results === "winners" || results === "both";
+    const closed = results === "competition" || results === "both";
+    const f = await stocked();
+    f.opendata.tables["getAPTLttotPblancDetail"] = [
+      announcement("1", "이번 주 단지", "2026-12-02", "2026-12-04"),
+      ...(results !== "neither"
+        ? [
+            announcement("2", "다음 주 단지", "2026-12-07", "2026-12-09", {
+              SUBSCRPT_AREA_CODE_NM: "부산",
+              HSSPLY_ADRES: "부산광역시 동래구",
+            }),
+          ]
+        : []),
+      announcement("3", "지난 분양 단지", "2026-11-10", closed ? "2026-11-25" : "2026-11-11", {
+        PRZWNER_PRESNATN_DE: winners ? "2026-12-03" : null,
+      }),
+    ];
+    await run({ command: "opendata" }, f.env);
+
+    const markup = f.wp.data["housing-schedule"] ?? "";
+    const attributes = (selector: string, name: string) => {
+      const values: (string | null)[] = [];
+      new HTMLRewriter()
+        .on(selector, {
+          element(el) {
+            values.push(el.getAttribute(name));
+          },
+        })
+        .transform(markup);
+      return values;
+    };
+    expect(attributes("[data-schedule-week]", "data-schedule-week")).toEqual(["this", "next"]);
+    expect(attributes('[data-schedule-week="this"] article', "data-supply-region")).toEqual([
+      "경기",
+    ]);
+    expect(attributes('[data-schedule-week="next"] article', "data-supply-region")).toEqual(
+      results === "neither" ? [] : ["부산"],
+    );
+    const sections = [
+      "housing-this-week",
+      "housing-next-week",
+      ...(winners ? ["housing-winners"] : []),
+      ...(closed ? ["housing-competition"] : []),
+    ];
+    expect(attributes("h2", "id")).toEqual(sections);
+    expect(attributes("nav[aria-label] a", "href")).toEqual(sections.map((id) => `#${id}`));
+  },
+);
+
 test("winning plan labels cannot inject HTML or attributes", async () => {
   const f = await stocked();
   f.opendata.tables["getAptLttotPblancScore"] = [
@@ -351,6 +403,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     id: name,
     key: name,
     name,
+    supplyRegion: "경기",
     region: "경기 용인시",
     kind: "민영",
     households: 100,
