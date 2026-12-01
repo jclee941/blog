@@ -743,13 +743,15 @@ async function didimdolBlock(context: Context): Promise<string> {
     .response.body;
   const [newest] = item.toSorted((a, b) => b.applyDy.localeCompare(a.applyDy));
   if (!newest) throw new WorkerError("opendata-empty");
-  const rows = LOAN_INCOMES.map(
-    (income) =>
-      `<tr><th scope="row">${count(income)}만 원 이하</th>${LOAN_TERMS.map(
-        (years) =>
-          `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
-      ).join("")}</tr>`,
-  );
+  const rows = LOAN_INCOMES.map((income, index) => {
+    const lower = LOAN_INCOMES[index - 1];
+    const interval = `${lower === undefined ? "" : `${count(lower)}만 원 초과<br> `}${count(income)}만 원 이하`;
+    const cells = LOAN_TERMS.map(
+      (years) =>
+        `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
+    );
+    return `<tr><th scope="row">${interval}</th>${cells.join("")}</tr>`;
+  });
   return [
     "<h2>디딤돌대출 금리</h2>",
     `<p>금리 적용일 ${dayLabel(newest.applyDy, "", false)} 기준입니다. 금리를 누르면 위 계산기에 그 금리와 기간이 들어갑니다.</p>`,

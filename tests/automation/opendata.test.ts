@@ -24,6 +24,19 @@ test("the four blocks reach WordPress with what the calculators read and outside
   expect(block("housing-scores")).not.toMatch(/<tr[^>]*data-cutoff=/);
   expect(block("loan-didimdol").match(/data-rate=/g)).toHaveLength(12);
   expect(block("loan-didimdol")).toContain('data-rate="2.3" data-years="10"');
+  const incomeRows = [
+    ...block("loan-didimdol").matchAll(/<th scope="row">(.*?)<\/th>(.*?)<\/tr>/gs),
+  ];
+  expect(
+    incomeRows.map(([, label, cells]) => [
+      label?.replace(/<br\s*\/?>\s*/g, " "),
+      cells?.match(/data-rate="([^"]+)" data-years="30"/)?.[1],
+    ]),
+  ).toEqual([
+    ["2,000만 원 이하", "2.5"],
+    ["2,000만 원 초과 4,000만 원 이하", "2.7"],
+    ["4,000만 원 초과 6,000만 원 이하", "2.9"],
+  ]);
   expect(block("loan-jeonse")).toContain('data-rate="4.44" data-years="2" data-method="bullet"');
   expect(block("loan-jeonse")).not.toContain("산업은행");
 });
