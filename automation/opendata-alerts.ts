@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { sendTelegram, telegramChat } from "./alerts";
+import { koreanTime, sendTelegram, telegramChat } from "./alerts";
 import type { Settings } from "./config";
 import { WorkerError } from "./http";
 
@@ -16,9 +16,6 @@ const labels: Readonly<Record<string, string>> = {
   "loan-didimdol": "디딤돌대출 금리",
   "loan-jeonse": "전세자금대출 금리",
 };
-
-const koreanTime = (ms: number) =>
-  new Date(ms + 9 * 3600_000).toISOString().slice(0, 19).replace("T", " ") + " KST";
 
 export async function reportOpenDataOutcomes(
   results: Results,
@@ -55,14 +52,29 @@ export async function reportOpenDataOutcomes(
     if (old && old.observed_at > at) return;
     const last = old?.last_success ?? null;
     const open = old?.failure_code ?? null;
-    const label = `[오늘의 온도] ${labels[block] ?? block} (${block})`;
+    const label = labels[block] ?? block;
     if (code !== null && open === null) {
       enqueue.run(
         block,
-        `${label} 갱신 실패 · ${code}\n마지막 성공: ${last === null ? "기록 없음" : koreanTime(last)}`,
+        [
+          `오늘의 온도 · ${label} 갱신 실패`,
+          `발생  ${koreanTime(at)}`,
+          `마지막 성공  ${last === null ? "기록 없음" : koreanTime(last)}`,
+          `원인  ${code}`,
+          "",
+          `확인  blog-opendata 작업 로그 · ${block}`,
+        ].join("\n"),
       );
     } else if (code === null && open !== null) {
-      enqueue.run(block, `${label} 복구 · 마지막 성공: ${koreanTime(at)}`);
+      enqueue.run(
+        block,
+        [
+          `오늘의 온도 · ${label} 복구`,
+          `갱신 성공  ${koreanTime(at)}`,
+          `이전 오류  ${open}`,
+          `데이터 블록  ${block}`,
+        ].join("\n"),
+      );
     }
     save.run(block, at, code === null ? at : last, code === null ? null : (open ?? code));
   }

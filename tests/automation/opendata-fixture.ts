@@ -19,6 +19,7 @@ export function openDataFixture(key: string) {
   const state = {
     // Rows per odcloud operation, named by the last path segment.
     tables: {} as Record<string, readonly Row[]>,
+    matchCounts: {} as Record<string, readonly number[]>,
     // apis.data.go.kr path -> XML document or HTTP status. An array answers one request per entry
     // and keeps answering with its last.
     documents: {} as Record<string, Answer | Answer[]>,
@@ -36,7 +37,8 @@ export function openDataFixture(key: string) {
             { status: 401 },
           );
         }
-        const rows = (state.tables[url.pathname.split("/").at(-1) ?? ""] ?? []).filter((row) =>
+        const operation = url.pathname.split("/").at(-1) ?? "";
+        const rows = (state.tables[operation] ?? []).filter((row) =>
           [...url.searchParams].every(([name, value]) => {
             const condition = /^cond\[(?<field>\w+)::(?<operator>\w+)\]$/.exec(name)?.groups;
             if (!condition) return true;
@@ -50,7 +52,7 @@ export function openDataFixture(key: string) {
         return Response.json({
           currentCount: data.length,
           data,
-          matchCount: rows.length,
+          matchCount: state.matchCounts[operation]?.[page - 1] ?? rows.length,
           page,
           perPage,
           totalCount: rows.length,

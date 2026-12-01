@@ -71,6 +71,10 @@ How the post should read:
   different facts or figures (a count, a date, an amount), state the
   difference plainly and attribute each version to its outlet instead of
   picking one.
+- When only one source supports a figure or forecast, name the outlet or
+  the institution or person it quotes in that sentence. Preserve words
+  that indicate an estimate, proposal or condition. Never imply that
+  several outlets independently confirmed a claim from one report.
 - When one of the sources is a government ministry's own press release (a
   "go.kr" page), treat it as the primary source: take who qualifies, the dates,
   the amounts and how to apply or check from it, and link it in the section

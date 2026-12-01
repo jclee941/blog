@@ -312,11 +312,13 @@ add_action('generate_after_entry_title', function () {
 	$published = (int) get_post_time('U', true);
 	$modified = (int) get_post_modified_time('U', true);
 	$stamp = fn (int $time, string $format): string => wp_date($format, $time, $zone);
-	$times = sprintf('<time class="bm-published" datetime="%s">%s 입력</time>', esc_attr($stamp($published, 'c')), esc_html($stamp($published, 'n월 j일 H:i')));
+	$year = $stamp(time(), 'Y');
+	$dateFormat = fn (int $time): string => $stamp($time, 'Y') === $year ? 'n월 j일 H:i' : 'Y년 n월 j일 H:i';
+	$times = sprintf('<time class="bm-published" datetime="%s">%s 입력</time>', esc_attr($stamp($published, 'c')), esc_html($stamp($published, $dateFormat($published))));
 	// A fix within ten minutes of publishing is part of publishing; later edits are shown.
 	if ($modified - $published >= 600) {
 		$sameDay = $stamp($published, 'Y-m-d') === $stamp($modified, 'Y-m-d');
-		$times .= sprintf(' · <time class="bm-updated" datetime="%s">%s 수정</time>', esc_attr($stamp($modified, 'c')), esc_html($stamp($modified, $sameDay ? 'H:i' : 'n월 j일 H:i')));
+		$times .= sprintf(' · <time class="bm-updated" datetime="%s">%s 수정</time>', esc_attr($stamp($modified, 'c')), esc_html($stamp($modified, $sameDay && $stamp($modified, 'Y') === $year ? 'H:i' : $dateFormat($modified))));
 	}
 	printf('<p class="bm-readtime">%s · 읽는 시간 약 %d분</p>', $times, max(1, (int) ceil($characters / 500))); // phpcs:ignore -- escaped above
 });
@@ -327,12 +329,69 @@ add_filter('get_the_archive_title', function ($title) {
 	return is_tag() && $tag instanceof WP_Term ? sprintf('%s · 글 %d편', esc_html($tag->name), $tag->count) : $title;
 }, 20);
 
-// The source list gets its own classes so the stylesheet can mute it.
-add_filter('the_content', function ($content) {
-	if (!is_singular('post') || !in_the_loop() || !is_main_query()) {
+// Existing posts store the source title in the link and the publisher only in its URL.
+function bm_source_publisher(string $url): string {
+	$parts = wp_parse_url($url);
+	if (!is_array($parts) || !in_array($parts['scheme'] ?? '', ['https', 'http'], true)
+		|| empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+		return '';
+	}
+	$host = strtolower(rtrim($parts['host'], '.'));
+	$publishers = [
+		'it.chosun.com' => 'IT조선', 'health.chosun.com' => '헬스조선', 'biz.chosun.com' => '조선비즈',
+		'chosun.com' => '조선일보', 'yna.co.kr' => '연합뉴스', 'newsis.com' => '뉴시스',
+		'hani.co.kr' => '한겨레', 'sports.khan.co.kr' => '스포츠경향', 'einfomax.co.kr' => '연합인포맥스',
+		'kbs.co.kr' => 'KBS', 'gukjenews.com' => '국제뉴스', 'kyeonggi.com' => '경기일보',
+		'news1.kr' => '뉴스1', 'newspim.com' => '뉴스핌', 'joongang.co.kr' => '중앙일보',
+		'seoul.co.kr' => '서울신문', 'kmib.co.kr' => '국민일보', 'munhwa.com' => '문화일보',
+		'hankyung.com' => '한국경제', 'donga.com' => '동아일보', 'khan.co.kr' => '경향신문',
+		'mk.co.kr' => '매일경제', 'mt.co.kr' => '머니투데이', 'sedaily.com' => '서울경제',
+		'asiae.co.kr' => '아시아경제', 'fnnews.com' => '파이낸셜뉴스', 'segye.com' => '세계일보',
+		'heraldcorp.com' => '헤럴드경제', 'ohmynews.com' => '오마이뉴스', 'pressian.com' => '프레시안',
+		'jtbc.co.kr' => 'JTBC', 'sbs.co.kr' => 'SBS', 'etnews.com' => '전자신문',
+		'zdnet.co.kr' => 'ZDNet Korea', 'bloter.net' => '블로터', 'kormedi.com' => '코메디닷컴',
+		'sportalkorea.com' => '스포탈코리아', 'mohw.go.kr' => '보건복지부', 'korea.kr' => '정책브리핑',
+	];
+	for ($domain = $host; str_contains($domain, '.'); $domain = substr($domain, strpos($domain, '.') + 1)) {
+		if (isset($publishers[$domain])) {
+			return $publishers[$domain];
+		}
+	}
+	return $host;
+}
+
+function bm_article_sources(string $content): string {
+	$pattern = '~<h2>참고 자료</h2>\s*<ul>(.*?)</ul>~su';
+	if (!preg_match($pattern, $content, $section, PREG_OFFSET_CAPTURE)) {
 		return $content;
 	}
-	return str_replace("<h2>참고 자료</h2>\n<ul>", "<h2 class=\"bm-sources__title\">참고 자료</h2>\n<ul class=\"bm-sources\">", $content);
+	$list = $section[1][0];
+	$sources = [];
+	$items = preg_replace_callback('~<li>\s*(<a\b[^>]*>)(.*?)</a>\s*</li>~su', static function ($match) use (&$sources) {
+		$link = new WP_HTML_Tag_Processor($match[1]);
+		$link->next_tag('A');
+		$url = $link->get_attribute('href');
+		$publisher = is_string($url) ? bm_source_publisher($url) : '';
+		if ($publisher === '') {
+			return $match[0];
+		}
+		$sources[] = $publisher;
+		return '<li>' . $match[1] . '<strong>' . esc_html($publisher) . '</strong> · ' . $match[2] . '</a></li>';
+	}, $list);
+	$replacement = '<h2 id="bm-article-sources" class="bm-sources__title">참고 자료</h2><ul class="bm-sources">' . $items . '</ul>';
+	$content = substr_replace($content, $replacement, $section[0][1], strlen($section[0][0]));
+	$links = new WP_HTML_Tag_Processor($list);
+	if (count($sources) === 1 && $links->next_tag('A') && !$links->next_tag('A')) {
+		$content = sprintf('<p class="bm-source-note">%s 원문 한 건을 바탕으로 정리했습니다. 수치의 기준과 전망의 전제는 <a href="#bm-article-sources">참고 자료</a>에서 확인하세요.</p>', esc_html($sources[0])) . $content;
+	}
+	return $content;
+}
+
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query() || post_password_required()) {
+		return $content;
+	}
+	return bm_article_sources($content);
 });
 
 // Contents list for long posts: four or more sections (the source list does not count) get ids on

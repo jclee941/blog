@@ -11,6 +11,8 @@ import type { GoogleNewsCluster } from "./google-news";
 import { many } from "./rss";
 import { feedClusters, officialOutlets, storyTokens } from "./feeds";
 import type { FeedCluster } from "./feeds";
+import { matchingPolicyRelease } from "./policy-release";
+import { record as recordRunEvent } from "./runlog";
 
 // A trend is written about only when at least this many of its news links yield article text.
 const MIN_SOURCES = 2;
@@ -319,26 +321,31 @@ async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
   const sources: Awaited<ReturnType<typeof fetchSource>>[] = [];
   const seen = new Set<string>();
   let failure: WorkerError | null = null;
-  const listed =
-    trend.kind === "feeds"
-      ? pressReleasesFirst(trend.news, await officialOutlets(env))
-      : trend.news;
-  const urls = [...new Map(listed.map((n) => [n.url, n])).values()];
-  for (const news of urls.slice(0, MAX_NEWS_PER_TREND)) {
+  let official: ReadonlySet<string> = new Set();
+  let release: { readonly title: string; readonly url: string } | undefined;
+  if (env.FEED_TOPICS) {
+    try {
+      official = await officialOutlets(env);
+      if (!(trend.kind === "feeds" && trend.news.some((item) => official.has(item.outlet)))) {
+        release = await matchingPolicyRelease(env, official, trend.keyword, trend.news);
+      }
+    } catch {
+      signal.throwIfAborted();
+      recordRunEvent({ status: "warning", code: "official-feed-unavailable" });
+    }
+  }
+  const listed = trend.kind === "feeds" ? pressReleasesFirst(trend.news, official) : trend.news;
+  const originals = [...new Map(listed.map((n) => [n.url, n])).values()].slice(
+    0,
+    MAX_NEWS_PER_TREND,
+  );
+  const urls = originals.map((item) => ({ ...item, decode: trend.kind === "google-news" }));
+  if (release) urls.unshift({ ...release, decode: false });
+  for (const news of urls) {
+    if (sources.length === MAX_NEWS_PER_TREND) break;
     signal.throwIfAborted();
     try {
-      let url: string;
-      switch (trend.kind) {
-        case "trends":
-        case "feeds":
-          url = news.url;
-          break;
-        case "google-news":
-          url = await decodePublisher(news.url, env, signal);
-          break;
-        default:
-          return assertNever(trend);
-      }
+      const url = news.decode ? await decodePublisher(news.url, env, signal) : news.url;
       if (seen.has(url)) continue;
       seen.add(url);
       const source = await fetchSource({ ...news, url, format: "news" }, env, signal);
