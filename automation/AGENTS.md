@@ -24,7 +24,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Feed database, clusters               | `feeds.ts`       | `collectFeeds` (CronJob), `feedClusters`, `storyTokens`; `feeds.sqlite`                  |
 | Public data blocks                    | `opendata.ts`    | `publishOpenData`: 청약홈 + 주택금융공사 -> four HTML blocks -> WordPress `blog/v1/data` |
 | Google News fallback                  | `google-news.ts` | 6 sections, clusters need 2 outlets, batchexecute publisher decoding                     |
-| Illustrations                         | `images.ts`      | `IMAGE_MODEL` + fallback chain -> WebP; failures never block the post                    |
+| Illustrations                         | `images.ts`      | `IMAGE_MODEL` -> WebP; failures never block the post                                     |
 | LLM calls, length expansion           | `model.ts`       | `classify`, `generateLongEnough` (short bodies, 1-of-3+ sources)                         |
 | Visible body length                   | `length.ts`      | What `MIN_ARTICLE_CHARS` counts                                                          |
 | Article validation                    | `validate.ts`    | `validateArticle`, `checkPublicContent`                                                  |

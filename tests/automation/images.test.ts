@@ -147,35 +147,27 @@ test("illustration briefs drive scene prompts, alt text and captions while malfo
   expect(f.wp.posts[0]?.content).toContain("<figcaption>둘째 (AI 생성 이미지)</figcaption>");
 });
 
-test("image generation retries transient errors and falls back across IMAGE_FALLBACK_MODEL", async () => {
+test("a transient image error retries only the selected model", async () => {
   const f = await fixture();
   f.state.imageTransientOnce = true;
-  await run({ command: "daily" }, { ...f.env, IMAGE_FALLBACK_MODEL: ["gemini-2.5-flash-image"] });
+  await run({ command: "daily" }, f.env);
   expect(f.state.imageModels).toEqual(Array<string>(3).fill("gemini-nano-banana-2.1"));
   expect(f.wp.media).toHaveLength(2);
-
-  const f2 = await fixture();
-  f2.state.unknownImageModels = ["gemini-nano-banana-2.1"];
-  await run({ command: "daily" }, { ...f2.env, IMAGE_FALLBACK_MODEL: ["gemini-2.5-flash-image"] });
-  expect(f2.state.imageModels).toEqual([
-    "gemini-nano-banana-2.1",
-    "gemini-2.5-flash-image",
-    "gemini-nano-banana-2.1",
-    "gemini-2.5-flash-image",
-  ]);
-  expect(f2.wp.media).toHaveLength(2);
 });
 
-test("an explicit OpenAI-compatible image fallback still uploads WebP after a Gemini failure", async () => {
+test("an unavailable image model publishes the article without attempting another model", async () => {
   const f = await fixture();
   f.state.unknownImageModels = [f.env.IMAGE_MODEL];
-  await run({ command: "daily" }, { ...f.env, IMAGE_FALLBACK_MODEL: ["gpt-image-2.6"] });
-  expect(f.state.imageModels).toEqual([
-    "gemini-nano-banana-2.1",
-    "gpt-image-2.6",
-    "gemini-nano-banana-2.1",
-    "gpt-image-2.6",
-  ]);
+  await run({ command: "daily" }, f.env);
+  expect(f.state.imageModels).toEqual([f.env.IMAGE_MODEL]);
+  expect(f.wp.media).toHaveLength(0);
+  expect(f.wp.posts.map(({ status }) => status)).toEqual(["publish"]);
+});
+
+test("an explicitly selected OpenAI-compatible image model uploads WebP", async () => {
+  const f = await fixture();
+  await run({ command: "daily" }, { ...f.env, IMAGE_MODEL: "gpt-image-2.6" });
+  expect(f.state.imageModels).toEqual(["gpt-image-2.6", "gpt-image-2.6"]);
   expect(f.wp.media.map(({ file }) => file.type)).toEqual(["image/webp", "image/webp"]);
 });
 

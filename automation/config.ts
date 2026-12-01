@@ -41,8 +41,6 @@ const EnvSchema = z.object({
   // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); unset: none.
   LLM_FALLBACK_MODEL: commaList(8),
   IMAGE_MODEL: z.string().min(1).max(120).default("gemini-nano-banana-2.1"),
-  // Asked when IMAGE_MODEL fails at the HTTP level (automation/images.ts); unset: none.
-  IMAGE_FALLBACK_MODEL: commaList(4),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000).default(120000),
   // Wait before a model request is sent again after a dropped connection.

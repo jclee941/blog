@@ -26,7 +26,6 @@ bun test --timeout 30000 ./tests/automation
 | `LLM_MODEL`                                                                                                            | `gemini-4-neon`                                                                                                                   |
 | `LLM_FALLBACK_MODEL`                                                                                                   | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                     |
 | `IMAGE_MODEL`                                                                                                          | `gemini-nano-banana-2.1`                                                                                                          |
-| `IMAGE_FALLBACK_MODEL`                                                                                                 | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                   |
 | `LLM_API_KEY`                                                                                                          | required for generation (Secret `blog-llm`)                                                                                       |
 | `PUBLISH_PERIOD`                                                                                                       | `day` by default; `day` or `hour`; deployed workers use `hour`                                                                    |
 | `WP_BASE_URL`                                                                                                          | `http://blog.blog.svc.cluster.local:8080`                                                                                         |
@@ -83,7 +82,7 @@ WordPress and run again with a new operator key. 429/5xx/timeouts are retryable 
 same job key.
 
 Each publication requests photo-style cover and body illustrations from Nano Banana 2.1
-(`gemini-nano-banana-2.1`). The deployed fallback is `gemini-2.5-flash-image`.
+(`gemini-nano-banana-2.1`). Transient image failures are retried once with the same model.
 The worker calls the shared gateway's Gemini `/v1beta/models/{model}:generateContent`
 endpoint and reads the returned inline image. It uses `LLM_BASE_URL`, `LLM_API_KEY` and
 `LLM_TIMEOUT_MS`. Explicit OpenAI-compatible image models use `/v1/images/generations`.
