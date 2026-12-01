@@ -68,6 +68,7 @@ function cli(command: string, env: object) {
 test("a daily run leaves a record that the runs command and the evening summary count", async () => {
   const t = await telegram({ files: true });
   const f = await fixture();
+  f.state.imagesBeforeFailure = 1;
   const env = {
     ...f.env,
     TELEGRAM_DIR: t.env.TELEGRAM_DIR,
@@ -103,7 +104,10 @@ test("a daily run leaves a record that the runs command and the evening summary 
     succeeded: 1,
     failed: 1,
     failures: { "http-429": 1 },
+    imageFailures: [{ role: "body", stage: "generation", cause: "http-429", count: 1 }],
   });
+  const saved = await Bun.file(join(f.env.BLOG_DATA_DIR, "runs.jsonl")).text();
+  expect(saved).not.toContain('"articleId"');
   // The failed run alerted; the summary is one more message.
   const before = t.messages.length;
   await reportRuns(today, { ...t.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR });
@@ -112,6 +116,67 @@ test("a daily run leaves a record that the runs command and the evening summary 
   const message = t.messages.at(-1)?.text.split("\n") ?? [];
   expect(message).toContain("성공 1회 · 건너뜀 0회 · 실패 1회");
   expect(message).toContain("• http-429  1회");
+  expect(message).toContain("이미지 실패 1건");
+  expect(message).toContain("• 본문 이미지 1 생성 실패 1건 · HTTP 429");
+});
+
+test("a recovered image retry publishes normally and sends a clean evening digest", async () => {
+  const f = await fixture();
+  const t = await telegram({ files: true });
+  const env = {
+    ...f.env,
+    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
+    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+  };
+  f.state.imageTransientOnce = true;
+  expect(await cli("daily", env).exited).toBe(0);
+  expect(f.wp.media).toHaveLength(2);
+  expect(t.messages).toHaveLength(0);
+  expect(await cli("digest", env).exited).toBe(0);
+  expect(t.messages).toHaveLength(1);
+  expect(t.messages[0]?.text).toContain("성공 1회");
+  expect(t.messages[0]?.text).not.toContain("이미지 실패");
+});
+
+test("old image warnings retain their stage and cause when the role was never stored", async () => {
+  const t = await telegram({ files: true });
+  const day = "2026-11-30";
+  const run = {
+    at: day + "T02:00:00Z",
+    command: "daily",
+    status: "succeeded",
+    ms: 10,
+    events: [{ status: "warning", code: "article-image-upload-failed", cause: "http-503" }],
+  };
+  await Bun.write(
+    join(t.env.BLOG_DATA_DIR, "runs.jsonl"),
+    JSON.stringify(run) + "\n" + JSON.stringify(run),
+  );
+  await reportRuns(day, t.env);
+  expect(t.messages[0]?.text).toContain("이미지 실패 2건");
+  expect(t.messages[0]?.text).toContain("• 이미지(위치 미상) 업로드 실패 2건 · HTTP 503");
+});
+
+test("an image warning in a failed publish attempt does not mark the successful retry", async () => {
+  const f = await fixture();
+  f.wp.failMediaUpload = true;
+  f.wp.loseNextCreateResponse = true;
+  expect(await cli("daily", f.env).exited).toBe(1);
+  f.wp.failMediaUpload = false;
+  expect(await cli("daily", f.env).exited).toBe(0);
+  expect(f.wp.media).toHaveLength(2);
+  const runs = readRuns(f.env.BLOG_DATA_DIR);
+  expect(runs[0]?.events).toContainEqual({
+    status: "warning",
+    code: "article-image-upload-failed",
+    role: "featured",
+    cause: "http-500",
+  });
+  expect(summarizeRuns(runs, kstDay(runs[0]?.at ?? ""))).toMatchObject({
+    failed: 1,
+    succeeded: 1,
+    imageFailures: [],
+  });
 });
 
 test("a post written by a fallback because the gateway refused LLM_MODEL alerts once with the served ids", async () => {

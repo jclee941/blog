@@ -13,6 +13,7 @@ const EventSchema = z.object({
   ms: z.number().optional(),
   code: z.string().optional(),
   cause: z.string().optional(),
+  role: z.enum(["featured", "body", "body-2"]).optional(),
 });
 const RunSchema = z.object({
   at: z.iso.datetime(),

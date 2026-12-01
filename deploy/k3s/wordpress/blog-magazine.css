@@ -797,7 +797,8 @@ body .grid-container {
   height: auto;
   border-radius: var(--bm-r);
 }
-.entry-content figcaption {
+.entry-content figcaption,
+.bm-cover-figure figcaption {
   margin-top: var(--bm-s2);
   font-size: var(--bm-fs-xs);
   line-height: 1.5;

@@ -6,7 +6,7 @@ import { kstDay } from "./digest";
 import { request, WorkerError } from "./http";
 import { sustainedFeedIssues } from "./feeds";
 import { readRuns, record } from "./runlog";
-import type { Run } from "./runlog";
+import type { Run, RunEvent } from "./runlog";
 import { CATEGORY_NAMES } from "./wordpress";
 
 // Scheduled commands report their outcome to the operator's Telegram chat (Secret blog-telegram,
@@ -75,6 +75,40 @@ export async function reportOutcome(
   renameSync(`${path}.tmp`, path);
 }
 
+const imageRoles = {
+  featured: "대표 이미지",
+  body: "본문 이미지 1",
+  "body-2": "본문 이미지 2",
+  unknown: "이미지(위치 미상)",
+};
+const imageStages = { lookup: "조회", generation: "생성", upload: "업로드" };
+const imageFailureCodes = new Map<string, keyof typeof imageStages>([
+  ["article-image-lookup-failed", "lookup"],
+  ["article-image-generation-failed", "generation"],
+  ["article-image-upload-failed", "upload"],
+]);
+type ImageFailure = {
+  readonly role: NonNullable<RunEvent["role"]> | "unknown";
+  readonly stage: keyof typeof imageStages;
+  readonly cause: string;
+  readonly count: number;
+};
+
+/** Only the final warning means that publication omitted an image, after any provider retries. */
+function imageFailures(events: readonly RunEvent[]): ImageFailure[] {
+  const groups = new Map<string, ImageFailure>();
+  for (const event of events) {
+    if (event.status !== "warning" || !event.code) continue;
+    const stage = imageFailureCodes.get(event.code);
+    if (!stage) continue;
+    const role = event.role ?? "unknown";
+    const cause = event.cause && /^[a-z0-9-]{1,64}$/.test(event.cause) ? event.cause : "unknown";
+    const key = `${role}:${stage}:${cause}`;
+    groups.set(key, { role, stage, cause, count: (groups.get(key)?.count ?? 0) + 1 });
+  }
+  return [...groups.values()].toSorted((a, b) => b.count - a.count);
+}
+
 export type RunSummary = {
   readonly day: string;
   readonly runs: number;
@@ -85,6 +119,7 @@ export type RunSummary = {
   readonly failures: Readonly<Record<string, number>>;
   /** Rejected candidates and phases per cause. */
   readonly rejections: Readonly<Record<string, number>>;
+  readonly imageFailures: readonly ImageFailure[];
   /** Model calls a fallback model answered. */
   readonly fallbackAnswers: number;
   /** Requests to the primary model that timed out. */
@@ -95,13 +130,14 @@ export type RunSummary = {
 /** The Korean day's daily runs (one per pod, so a retried hour counts each attempt). */
 export function summarizeRuns(runs: readonly Run[], day: string): RunSummary {
   const daily = runs.filter((run) => run.command === "daily" && kstDay(run.at) === day);
+  const succeeded = daily.filter((run) => run.status === "succeeded");
   const events = daily.flatMap((run) => run.events);
   const calls = events.filter((event) => event.status === "timing");
   const modelCalls = calls.filter((event) => event.call?.includes(".md"));
   return {
     day,
     runs: daily.length,
-    succeeded: daily.filter((run) => run.status === "succeeded").length,
+    succeeded: succeeded.length,
     skipped: daily.filter((run) => run.status === "skipped").length,
     failed: daily.filter((run) => run.status === "failed").length,
     failures: tally(daily.flatMap((run) => (run.status === "failed" ? [run.code] : []))),
@@ -110,6 +146,7 @@ export function summarizeRuns(runs: readonly Run[], day: string): RunSummary {
         .filter((event) => event.code === "candidate-rejected" || event.code === "phase-rejected")
         .map((event) => event.cause),
     ),
+    imageFailures: imageFailures(succeeded.flatMap((run) => run.events)),
     fallbackAnswers: modelCalls.filter(
       (event) => event.call?.includes("@") && event.outcome === "ok",
     ).length,
@@ -140,6 +177,11 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
       .toSorted(([, a], [, b]) => b - a)
       .map(([code, count]) => `• ${code}  ${count}${unit}`);
   const rejected = Object.values(summary.rejections).reduce((sum, count) => sum + count, 0);
+  const missing = summary.imageFailures.reduce((sum, { count }) => sum + count, 0);
+  const imageSummary = summary.imageFailures.slice(0, 5).map(({ role, stage, cause, count }) => {
+    const reason = cause.replace(/^http-(\d{3})$/, "HTTP $1");
+    return `• ${imageRoles[role]} ${imageStages[stage]} 실패 ${count}건 · ${reason}`;
+  });
   let issues: ReturnType<typeof sustainedFeedIssues> = [];
   try {
     issues = sustainedFeedIssues(env);
@@ -162,6 +204,10 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
       ...(summary.failed ? ["", "실패 원인", ...causes(summary.failures, "회")] : []),
       ...(rejected
         ? ["", `후보·단계 탈락 ${rejected}건`, ...causes(summary.rejections, "건")]
+        : []),
+      ...(missing ? ["", `이미지 실패 ${missing}건`, ...imageSummary] : []),
+      ...(summary.imageFailures.length > imageSummary.length
+        ? [`외 ${summary.imageFailures.length - imageSummary.length}개 유형`]
         : []),
       "",
       `보조 모델 응답 ${summary.fallbackAnswers}회 · 주 모델 시간 초과 ${summary.primaryTimeouts}회`,
