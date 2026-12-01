@@ -93,7 +93,7 @@ A successful idempotent replay returns the original job result without creating 
 | `LLM_BASE_URL`           | `http://192.168.50.220:8317/v1`                                                                                                |
 | `LLM_MODEL`              | `gemini-4-neon`                                                                                                                |
 | `LLM_FALLBACK_MODEL`     | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                  |
-| `IMAGE_MODEL`            | `gpt-image-2.6`; primary image generation model                                                                                |
+| `IMAGE_MODEL`            | `gemini-nano-banana-2.1`; primary image generation model                                                                       |
 | `IMAGE_FALLBACK_MODEL`   | comma-separated chain (unset by default); asked in order when `IMAGE_MODEL` fails at HTTP level                                |
 | `LLM_API_KEY`            | Required for generation; Secret `blog-llm`                                                                                     |
 | `LLM_TIMEOUT_MS`         | `120000`; bounded model request                                                                                                |
@@ -266,7 +266,7 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   spelling for the same subject and to prefer 1-2 broad recurring tags.
 - Trend generation selects exactly one topic category from its Zod enum in the same
   completion as the article. The old WordPress `trends` term remains available.
-- `IMAGE_MODEL` (default `gpt-image-2.6`) and `IMAGE_FALLBACK_MODEL` illustrations (a cover plus 1-2
+- `IMAGE_MODEL` (default `gemini-nano-banana-2.1`) and `IMAGE_FALLBACK_MODEL` illustrations (a cover plus 1-2
   body figures) use the existing model proxy and credentials, guided by optional `illustrations`
   briefs or section context.
   Bun converts images to WebP within 1600 pixels before uploading to `/media`.

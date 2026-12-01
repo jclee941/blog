@@ -535,10 +535,8 @@ describe("blog runtime", () => {
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
     expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("economy");
     expect(configMap("blog-env").data["TOPIC_EXCLUDE"]).toBe("entertainment,sports");
-    expect(configMap("blog-env").data["IMAGE_MODEL"]).toBe("gpt-image-2.6");
-    expect(configMap("blog-env").data["IMAGE_FALLBACK_MODEL"]).toBe(
-      "gpt-image-2.5,gpt-image-1.5,grok-imagine-image",
-    );
+    expect(configMap("blog-env").data["IMAGE_MODEL"]).toBe("gemini-nano-banana-2.1");
+    expect(configMap("blog-env").data["IMAGE_FALLBACK_MODEL"]).toBe("gemini-2.5-flash-image");
     // The evening digest summarizes the Korean day after its last hourly posts.
     expect(only(cronPod("blog-digest").containers, "digest").command).toEqual([
       "bun",
