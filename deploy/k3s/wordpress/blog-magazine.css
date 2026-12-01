@@ -1611,9 +1611,52 @@ body .grid-container {
   font-size: var(--bm-fs-xs);
   color: var(--bm-ink-3);
 }
+.bm-schedule-nav,
+.bm-schedule-filter,
+.bm-schedule-filter label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.bm-schedule-nav {
+  column-gap: var(--bm-s4);
+  margin-bottom: var(--bm-s4);
+}
+.bm-schedule-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--bm-fs-sm);
+  font-weight: 700;
+}
+.bm-schedule-filter {
+  gap: var(--bm-s2) var(--bm-s4);
+  margin-bottom: var(--bm-s5);
+}
+.bm-schedule-filter label {
+  gap: var(--bm-s2);
+  font-size: var(--bm-fs-sm);
+  font-weight: 700;
+}
+.bm-schedule-region {
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--bm-s2) var(--bm-s3);
+  border: 1px solid var(--bm-ink-3);
+  border-radius: var(--bm-r-sm);
+  background: var(--bm-surface);
+  font: inherit;
+  color: var(--bm-ink);
+}
+.entry-content .bm-schedule-status {
+  margin: 0;
+  font-size: var(--bm-fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--bm-ink-2);
+}
 .bm-apt-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: var(--bm-s4);
 }
 .entry-content .bm-apt {

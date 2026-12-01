@@ -75,13 +75,81 @@ add_action('rest_api_init', function () {
 
 // Nothing is shown until the worker has stored the block, so a block carries its own headings.
 add_shortcode('blog_data', static function ($atts): string {
-	$block = blog_data_block(is_array($atts) ? (string) ($atts['name'] ?? '') : '');
+	$name = is_array($atts) ? (string) ($atts['name'] ?? '') : '';
+	$block = blog_data_block($name);
 	return $block === null ? '' : sprintf(
-		'<div class="bm-data">%s<p class="bm-data__checked">%s 확인</p></div>',
+		'<div class="bm-data">%s<p class="bm-data__checked">%s 확인</p>%s</div>',
 		$block['html'],
-		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked']))
+		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
+		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
 	);
 });
+
+const BLOG_SCHEDULE_FILTER = <<<'HTML'
+<template><div class="bm-schedule-filter">
+	<label>공급 지역 <select class="bm-schedule-region"><option value="">전체</option></select></label>
+	<p class="bm-schedule-status" role="status" aria-atomic="true"></p>
+</div></template>
+<script>
+(() => {
+	const script = document.currentScript;
+	const block = script.parentElement;
+	const nav = block.querySelector('.bm-schedule-nav');
+	const lists = ['this', 'next'].map(week => block.querySelector('[data-schedule-week="' + week + '"]'));
+	if (!nav || lists.some(list => !list)) return;
+
+	const cards = lists.map(list => [...list.querySelectorAll('.bm-apt')]);
+	const regions = new Set(cards.flat().map(card => card.dataset.supplyRegion));
+	if (!regions.size || [...regions].some(region => !region)) return;
+
+	const filter = script.previousElementSibling.content.firstElementChild;
+	const select = filter.querySelector('select');
+	const status = filter.querySelector('[role="status"]');
+	for (const region of [...regions].sort((a, b) => a.localeCompare(b, 'ko'))) {
+		select.add(new Option(region, region));
+	}
+	const emptyMessages = lists.map((list, i) => {
+		if (!cards[i].length) return null; // The worker already explains a week without notices.
+		const message = document.createElement('p');
+		message.className = 'bm-schedule-empty';
+		message.hidden = true;
+		list.after(message);
+		return message;
+	});
+	function update() {
+		const region = select.value;
+		const counts = cards.map((week, i) => {
+			let count = 0;
+			for (const card of week) {
+				card.hidden = region !== '' && card.dataset.supplyRegion !== region;
+				if (!card.hidden) count++;
+			}
+			const message = emptyMessages[i];
+			if (message) {
+				message.hidden = count !== 0;
+				if (!count) message.textContent = region + ' 지역에서 접수하는 단지가 없습니다.';
+			}
+			return count;
+		});
+		status.textContent = '이번 주 ' + counts[0] + '곳 · 다음 주 ' + counts[1] + '곳';
+	}
+	// History navigation can point back to a card hidden by a later selection.
+	function revealTarget() {
+		const target = document.getElementById(location.hash.slice(1));
+		if (target && target.hidden && cards.some(week => week.includes(target))) {
+			select.value = '';
+			update();
+			target.scrollIntoView();
+		}
+	}
+	nav.after(filter);
+	select.addEventListener('change', update);
+	window.addEventListener('hashchange', revealTarget);
+	window.addEventListener('pageshow', () => { update(); revealTarget(); });
+	update();
+})();
+</script>
+HTML;
 
 function blog_data_search_page(string $slug): ?WP_Post {
 	$page = get_page_by_path($slug, OBJECT, 'page');
