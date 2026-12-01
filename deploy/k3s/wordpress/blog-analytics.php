@@ -25,8 +25,8 @@ function blog_ga4_rows(array $query): array|WP_Error {
 
 /**
  * Google Search results between two days (Y-m-d, inclusive): totals, one entry per day with
- * impressions, and the ten queries with the most impressions. Search Console reports two to
- * three days late, so the newest days are usually empty.
+ * impressions, and up to ten disclosed queries ranked by impressions within the fetched rows.
+ * Search Console reports two to three days late, so the newest days are usually empty.
  */
 function blog_search_stats(string $from, string $to): array|WP_Error {
 	$range = ['startDate' => $from, 'endDate' => $to];
@@ -37,7 +37,8 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
 		'position' => round((float) ($row['position'] ?? 0), 1),
 	];
 	$daily = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => 'date']);
-	$queries = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => 'query', 'limit' => 10]);
+	$queryLimit = 1000;
+	$queries = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => 'query', 'limit' => $queryLimit]);
 	foreach ([$daily, $queries] as $rows) {
 		if (is_wp_error($rows)) {
 			return $rows;
@@ -46,7 +47,10 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
 	$clicks = array_sum(array_column($daily, 'clicks'));
 	$impressions = array_sum(array_column($daily, 'impressions'));
 	$weighted = array_sum(array_map(static fn (array $row): float => (float) ($row['position'] ?? 0) * (float) ($row['impressions'] ?? 0), $daily));
-	usort($queries, static fn (array $a, array $b): int => ($b['impressions'] ?? 0) <=> ($a['impressions'] ?? 0));
+	usort($queries, static fn (array $a, array $b): int =>
+		(($b['impressions'] ?? 0) <=> ($a['impressions'] ?? 0))
+		?: (($b['clicks'] ?? 0) <=> ($a['clicks'] ?? 0))
+		?: strcmp($a['keys'][0], $b['keys'][0]));
 	return [
 		'totals' => [
 			'clicks' => (int) $clicks,
@@ -58,7 +62,8 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
 			static fn (array $row): array => ['date' => (string) $row['keys'][0]] + $numbers($row),
 			array_filter($daily, static fn (array $row): bool => ($row['impressions'] ?? 0) > 0),
 		)),
-		'queries' => array_map(static fn (array $row): array => ['query' => (string) $row['keys'][0]] + $numbers($row), $queries),
+		'queryLimit' => count($queries) >= $queryLimit,
+		'queries' => array_map(static fn (array $row): array => ['query' => (string) $row['keys'][0]] + $numbers($row), array_slice($queries, 0, 10)),
 	];
 }
 

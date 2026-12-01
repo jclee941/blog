@@ -71,7 +71,11 @@ if (is_wp_error($search)) {
 } else {
 	$lines[] = "구글 검색 확정 7일 ($weekFrom~$to, 미국 태평양시간): 노출 {$search['totals']['impressions']}회 · 클릭 {$search['totals']['clicks']}회";
 	if ($search['queries']) {
-		$lines[] = '검색어: ' . implode(', ', array_column(array_slice($search['queries'], 0, 3), 'query'));
+		$top = array_map(static fn (array $row): string => $row['query'] . ' ' . number_format($row['impressions']) . '회', array_slice($search['queries'], 0, 3));
+		$scope = $search['queryLimit'] ? '조회한 1,000개 중 노출순' : '노출순';
+		$lines[] = "공개 검색어 ($scope): " . implode(', ', $top);
+	} elseif ($search['totals']['impressions'] > 0) {
+		$lines[] = '공개 검색어 없음';
 	}
 }
 $index = blog_index_stats(10 - $cohort['attempted']);
@@ -118,10 +122,11 @@ if (!is_wp_error($settled)) {
 }
 foreach ($windows as $label => $window) {
 	$pages = $window['pages'] === null ? '확인 실패' : $window['pages'] . ($window['pageLimit'] ? '개 이상' : '개');
-	$housing = $window['housingQueries'] === null ? '확인 실패' : $window['housingQueries'] . '개 · 해당 URL ' . $window['housingPages'] . '개 (청약·분양 ' . $window['subscriptionPages'] . '개) · URL별 노출 합 ' . $window['housingImpressions'] . '회' . ($window['queryLimit'] ? ' (상위 1,000행만 집계)' : '');
-	$lines[] = "$label ({$window['from']}~{$window['to']}) 구글 노출 URL $pages · 공개된 주거 검색어 $housing";
+	$minimum = $window['queryLimit'] ? ' 이상' : '';
+	$housing = $window['housingQueries'] === null ? '확인 실패' : "{$window['housingQueries']}개$minimum · 해당 URL {$window['housingPages']}개$minimum (청약·분양 {$window['subscriptionPages']}개$minimum) · URL별 노출 합 {$window['housingImpressions']}회$minimum";
+	$lines[] = "$label ({$window['from']}~{$window['to']}) 구글 노출 URL $pages · 공개된 주거 검색어 $housing" . ($window['queryLimit'] ? ' (조회 한도 1,000행)' : '');
 	if ($window['examples']) {
-		$lines[] = '주거 검색어: ' . implode(', ', array_keys($window['examples']));
+		$lines[] = '주거 검색어별 URL 노출 합: ' . implode(', ', array_map(static fn ($query, $count): string => "$query {$count}회$minimum", array_keys($window['examples']), $window['examples']));
 	}
 	$counts = $window['events'];
 	if ($window['eventsDays'] === 0) {
