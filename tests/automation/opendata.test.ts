@@ -340,11 +340,65 @@ test("housing cards put today's actual phases first and keep incomplete dates un
   );
   expect(cards).toHaveLength(5);
   expect(cards[0]).toContain("오늘 접수 단지");
-  expect(cards[0]).toContain("1순위 해당지역 · 1순위 기타지역 접수일");
+  expect(cards[0]).toContain("1순위 해당지역·기타지역 접수일");
   expect(cards.find((card) => card.includes("날짜 미제공 단지"))).toContain(
     "bm-apt__status--unknown",
   );
   expect(cards.find((card) => card.includes("사이 날짜 단지"))).toContain("bm-apt__status--gap");
+});
+
+test("calendar rows combine only equal regional ranges within a rank, across both weekly copies", async () => {
+  const f = await stocked();
+  f.opendata.tables["getAPTLttotPblancDetail"] = [
+    announcement("1", "두 주 접수 단지", "2026-12-01", "2026-12-07", {
+      SPSPLY_RCEPT_BGNDE: "2026-11-30",
+      GNRL_RNK1_CRSPAREA_ENDDE: "2026-12-02",
+      GNRL_RNK1_ETC_GG_RCPTDE: "2026-12-01",
+      GNRL_RNK1_ETC_GG_ENDDE: "2026-12-03",
+      GNRL_RNK1_ETC_AREA_RCPTDE: "2026-12-01",
+      GNRL_RNK1_ETC_AREA_ENDDE: "2026-12-02",
+      GNRL_RNK2_CRSPAREA_RCPTDE: "2026-12-01",
+      GNRL_RNK2_CRSPAREA_ENDDE: "2026-12-02",
+      PRZWNER_PRESNATN_DE: "2026-12-10",
+      CNTRCT_CNCLS_BGNDE: "2026-12-28",
+      CNTRCT_CNCLS_ENDDE: "2027-01-02",
+      MVN_PREARNGE_YM: "202801",
+    }),
+    announcement("2", "세부 날짜 미제공 단지", "2026-12-07", "2026-12-08", {
+      GNRL_RNK1_CRSPAREA_RCPTDE: "2026-12-32",
+      PRZWNER_PRESNATN_DE: "2027-02-29",
+      CNTRCT_CNCLS_BGNDE: "2026-12-22",
+      CNTRCT_CNCLS_ENDDE: "2026-12-20",
+    }),
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  const markup = f.wp.data["housing-schedule"] ?? "";
+  const events = (card: string) => {
+    const rows: (string | null)[][] = [];
+    new HTMLRewriter()
+      .on(`article[data-complex-key="${card}"][data-as-of="2026-12-02"] dl > div[data-event-key]`, {
+        element(el) {
+          rows.push(
+            ["data-event-key", "data-start", "data-end"].map((name) => el.getAttribute(name)),
+          );
+        },
+      })
+      .transform(markup);
+    return rows;
+  };
+  const rows = [
+    ["special", "2026-11-30", "2026-11-30"],
+    ["rank1-local-other", "2026-12-01", "2026-12-02"],
+    ["rank1-gyeonggi", "2026-12-01", "2026-12-03"],
+    ["rank2-local", "2026-12-01", "2026-12-02"],
+    ["winner", "2026-12-10", "2026-12-10"],
+    ["contract", "2026-12-28", "2027-01-02"],
+  ];
+  expect(events("1")).toEqual([...rows, ...rows]);
+  expect(events("2")).toEqual([["reception", "2026-12-07", "2026-12-08"]]);
+  expect(markup).toContain("<dt>1순위 해당지역·기타지역</dt>");
 });
 
 test.each([
@@ -408,7 +462,7 @@ test("the schedule sorts complexes into this week, next week, this week's result
     kind: "민영",
     households: 100,
     reception: { from, to },
-    phases: [{ label: "1순위 해당지역", from, to: from }],
+    phases: [{ key: "rank1-local", label: "1순위 해당지역", from, to: from }],
     winners,
     contract: null,
     moveIn: null,

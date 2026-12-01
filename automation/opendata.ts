@@ -46,10 +46,11 @@ type Day = string;
 type Span = { readonly from: Day; readonly to: Day };
 type Context = { readonly env: Settings; readonly signal: AbortSignal; readonly key: string };
 
+const calendarDay = z.iso.date();
 const dayOrNull = z
   .string()
   .nullish()
-  .transform((value) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null));
+  .transform((value) => (value && calendarDay.safeParse(value).success ? value : null));
 /** "20261130" as "2026-11-30". */
 const compactDay = z
   .string()
@@ -66,9 +67,46 @@ const numberOrNull = z
     const parsed = text === "" ? Number.NaN : Number(text);
     return Number.isFinite(parsed) ? parsed : null;
   });
-const span = (from: Day | null, to: Day | null): Span | null => (from && to ? { from, to } : null);
+const span = (from: Day | null, to: Day | null): Span | null =>
+  from && to && from <= to ? { from, to } : null;
+// A published phase start is a known reception day even when no usable end is supplied.
+const phaseSpan = (from: Day | null, to: Day | null): Span | null =>
+  from ? (span(from, to) ?? { from, to: from }) : null;
 const fragmentPart = (id: string) =>
   /^\d+$/.test(id) ? id : `x${Buffer.from(id).toString("hex")}`;
+
+type ScheduleEvent = Span & { readonly key: string; readonly label: string };
+const regions = [
+  ["CRSPAREA", "local", "해당지역"],
+  ["ETC_GG", "gyeonggi", "경기지역"],
+  ["ETC_AREA", "other", "기타지역"],
+] as const;
+type RegionalDate = `GNRL_RNK${1 | 2}_${(typeof regions)[number][0]}_${"RCPTDE" | "ENDDE"}`;
+
+function regionalPhases(row: Record<RegionalDate, Day | null>, rank: 1 | 2): ScheduleEvent[] {
+  const groups = new Map<string, Span & { keys: string[]; labels: string[] }>();
+  for (const [field, key, label] of regions) {
+    const period = phaseSpan(
+      row[`GNRL_RNK${rank}_${field}_RCPTDE`],
+      row[`GNRL_RNK${rank}_${field}_ENDDE`],
+    );
+    if (!period) continue;
+    const dates = `${period.from}/${period.to}`;
+    const group = groups.get(dates);
+    if (group) {
+      group.keys.push(key);
+      group.labels.push(label);
+    } else {
+      groups.set(dates, { ...period, keys: [key], labels: [label] });
+    }
+  }
+  return [...groups.values()].map(({ from, to, keys, labels }) => ({
+    from,
+    to,
+    key: `rank${rank}-${keys.join("-")}`,
+    label: `${rank}순위 ${labels.join("·")}`,
+  }));
+}
 
 /** One apartment sale announcement; null when it names no reception days. */
 const AnnouncementSchema = z
@@ -109,6 +147,7 @@ const AnnouncementSchema = z
     // "경기도 용인시 처인구 ..." names the city second; the first word repeats the area.
     const city = row.HSSPLY_ADRES?.trim().split(/\s+/)[1];
     const url = HttpUrlSchema.safeParse(row.PBLANC_URL);
+    const special = phaseSpan(row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE);
     return {
       id: row.HOUSE_MANAGE_NO,
       key: [row.HOUSE_MANAGE_NO, String(row.PBLANC_NO ?? "")]
@@ -123,16 +162,10 @@ const AnnouncementSchema = z
       households: row.TOT_SUPLY_HSHLDCO,
       reception,
       phases: [
-        ["특별공급", row.SPSPLY_RCEPT_BGNDE, row.SPSPLY_RCEPT_ENDDE],
-        ["1순위 해당지역", row.GNRL_RNK1_CRSPAREA_RCPTDE, row.GNRL_RNK1_CRSPAREA_ENDDE],
-        ["1순위 경기지역", row.GNRL_RNK1_ETC_GG_RCPTDE, row.GNRL_RNK1_ETC_GG_ENDDE],
-        ["1순위 기타지역", row.GNRL_RNK1_ETC_AREA_RCPTDE, row.GNRL_RNK1_ETC_AREA_ENDDE],
-        ["2순위 해당지역", row.GNRL_RNK2_CRSPAREA_RCPTDE, row.GNRL_RNK2_CRSPAREA_ENDDE],
-        ["2순위 경기지역", row.GNRL_RNK2_ETC_GG_RCPTDE, row.GNRL_RNK2_ETC_GG_ENDDE],
-        ["2순위 기타지역", row.GNRL_RNK2_ETC_AREA_RCPTDE, row.GNRL_RNK2_ETC_AREA_ENDDE],
-      ].flatMap(([label, from, to]) =>
-        label && from ? [{ label, from, to: to && to >= from ? to : from }] : [],
-      ),
+        ...(special ? [{ key: "special", label: "특별공급", ...special }] : []),
+        ...regionalPhases(row, 1),
+        ...regionalPhases(row, 2),
+      ],
       winners: row.PRZWNER_PRESNATN_DE,
       contract: span(row.CNTRCT_CNCLS_BGNDE, row.CNTRCT_CNCLS_ENDDE),
       // YYYYMM.
@@ -523,19 +556,27 @@ function receptionStatus({ reception, phases }: Complex, today: Day) {
 }
 
 function complexCard(complex: Complex, price: string | null, today: Day, weekStart: Day): string {
-  const facts: [string, string][] = complex.phases.map((phase) => [
-    phase.label,
-    spanLabel(phase, today),
-  ]);
-  if (!facts.length) facts.push(["접수", spanLabel(complex.reception, today)]);
-  if (complex.winners) facts.push(["당첨자 발표", dayLabel(complex.winners, today)]);
-  if (complex.contract) facts.push(["계약", spanLabel(complex.contract, today)]);
-  if (price) facts.push(["분양가", price]);
+  const events: ScheduleEvent[] = complex.phases.length
+    ? [...complex.phases]
+    : [{ key: "reception", label: "접수", ...complex.reception }];
+  if (complex.winners) {
+    events.push({
+      key: "winner",
+      label: "당첨자 발표",
+      from: complex.winners,
+      to: complex.winners,
+    });
+  }
+  if (complex.contract) events.push({ key: "contract", label: "계약", ...complex.contract });
+  const facts = events.map(
+    (event) =>
+      `<div data-event-key="${event.key}" data-start="${event.from}" data-end="${event.to}"><dt>${event.label}</dt><dd>${spanLabel(event, today)}</dd></div>`,
+  );
+  if (price) facts.push(`<div><dt>분양가</dt><dd>${html(price)}</dd></div>`);
   if (complex.moveIn && /^\d{6}$/.test(complex.moveIn)) {
-    facts.push([
-      "입주 예정",
-      `${complex.moveIn.slice(0, 4)}년 ${Number(complex.moveIn.slice(4))}월`,
-    ]);
+    facts.push(
+      `<div><dt>입주 예정</dt><dd>${complex.moveIn.slice(0, 4)}년 ${Number(complex.moveIn.slice(4))}월</dd></div>`,
+    );
   }
   const meta = [
     complex.region,
@@ -544,11 +585,9 @@ function complexCard(complex: Complex, price: string | null, today: Day, weekSta
     complex.priceCap ? "분양가상한제" : "",
   ].filter(Boolean);
   const status = receptionStatus(complex, today);
-  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)} data-supply-region="${html(complex.supplyRegion)}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
+  return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)} data-supply-region="${html(complex.supplyRegion)}" data-as-of="${today}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
-  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts
-    .map(([term, value]) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`)
-    .join("")}</dl></article>`;
+  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl></article>`;
 }
 
 function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
