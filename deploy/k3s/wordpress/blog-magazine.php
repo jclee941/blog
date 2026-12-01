@@ -495,8 +495,7 @@ add_filter('the_content', function ($content) {
 	return $content . sprintf('<p><a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a></p>', esc_attr($slug), esc_attr($event), esc_url(get_permalink($page)), esc_html($label));
 }, 25);
 
-// Reading progress: a bar driven by the page scroll in CSS alone (browsers without scroll-driven
-// animations do not show it).
+// CSS tracks the article body for the reading progress bar.
 add_action('wp_footer', function () {
 	if (is_singular('post')) {
 		echo '<div class="bm-progress" aria-hidden="true"></div>';
