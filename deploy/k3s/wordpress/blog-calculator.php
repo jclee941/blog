@@ -189,15 +189,36 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		return render;
 	}
 	function bindPlanPrice(form, run) {
-		const priceMatch = /^#plan-price=([1-9]\d*)$/.exec(location.hash);
-		const price = priceMatch && Number(priceMatch[1]);
 		const bridge = document.querySelector(".bm-plan-bridge");
-		if (!Number.isSafeInteger(price) || !Number.isSafeInteger(price * 10000)) return;
-		bridge.hidden = false;
-		form.hidden = true;
-		document.getElementById("bm-plan-price").textContent = `선택한 주택형 최고 분양가 ${price.toLocaleString("ko-KR")}만원`;
 		const funds = bridge.querySelector("input");
 		const status = bridge.querySelector('[role="status"]');
+		let price = null;
+		function syncPrice() {
+			const match = /^#plan-price=([1-9]\d*)$/.exec(location.hash);
+			let next = match ? Number(match[1]) : null;
+			if (location.hash === "#loan-didimdol" || location.hash === "#loan-jeonse") {
+				// A rate-table entry remembers only its public plan price for Back and Forward.
+				if (!Object.hasOwn(history.state ?? {}, "blogPlanPrice")) {
+					history.replaceState({ ...history.state, blogPlanPrice: price }, "");
+				}
+				next = history.state.blogPlanPrice;
+			}
+			if (!Number.isSafeInteger(next) || next <= 0 || !Number.isSafeInteger(next * 10000)) next = null;
+			if (price === next) return;
+			price = next;
+			funds.value = "";
+			funds.removeAttribute("aria-invalid");
+			status.textContent = "";
+			form.elements.amount.value = form.elements.amount.defaultValue;
+			bridge.hidden = price === null;
+			form.hidden = price !== null;
+			document.getElementById("bm-plan-price").textContent = price === null ? "" : `선택한 주택형 최고 분양가 ${price.toLocaleString("ko-KR")}만원`;
+			run();
+		}
+		window.addEventListener("hashchange", syncPrice);
+		window.addEventListener("popstate", syncPrice);
+		window.addEventListener("pageshow", syncPrice);
+		syncPrice();
 		form.elements.amount.addEventListener("input", () => { status.textContent = ""; });
 		funds.addEventListener("input", () => {
 			form.hidden = true;
