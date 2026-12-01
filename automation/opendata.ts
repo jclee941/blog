@@ -658,12 +658,19 @@ function complexCard(
       `<div><dt>입주 예정</dt><dd>${complex.moveIn.slice(0, 4)}년 ${Number(complex.moveIn.slice(4))}월</dd></div>`,
     );
   }
+  const typesByLabel = Map.groupBy(new Set(models.map(({ type }) => type)), planLabel);
   const details = models.length
     ? `<details><summary>주택형별 최고 분양가</summary><ul>${models
         .map(({ type, amount }) => {
-          const label = html(planLabel(type));
+          const shortPlan = planLabel(type);
+          const label = html(shortPlan);
           const raw = html(type);
-          return `<li>${label}${raw === label ? "" : ` (${raw})`} · ${amount === null ? "미공개" : `${amountLabel(amount)} 원 <a href="/loan-calculator/#plan-price=${amount}" data-plan-price="${amount}" data-plan="${label}">이 분양가로 대출 계산</a>`}</li>`;
+          const plan = raw === label ? label : `${label} (${raw})`;
+          if (amount === null) return `<li>${plan} · 미공개</li>`;
+          const spokenPlan = (typesByLabel.get(shortPlan)?.length ?? 0) > 1 ? plan : label;
+          const planPrice = `${amountLabel(amount)} 원`;
+          const action = "이 분양가로 대출 계산";
+          return `<li>${plan} · ${planPrice} <a href="/loan-calculator/#plan-price=${amount}" data-plan-price="${amount}" data-plan="${label}" aria-label="${action}, ${html(complex.name)} ${spokenPlan} ${planPrice}">${action}</a></li>`;
         })
         .join("")}</ul></details>`
     : "";
