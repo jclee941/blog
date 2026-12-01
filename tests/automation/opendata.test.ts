@@ -365,8 +365,8 @@ test("the schedule sorts complexes into this week, next week, this week's result
   });
 });
 
-test("competition counts first-priority applications per home of the general supply", () => {
-  const row = (type: string, rank: number, supply: number, applications: number | null) => ({
+test("competition sums regional applications but counts each plan's general supply once", () => {
+  const row = (type: string, rank: number, supply: number | null, applications: number) => ({
     type,
     rank,
     supply,
@@ -375,17 +375,59 @@ test("competition counts first-priority applications per home of the general sup
   expect(
     competition([
       row("084.9409A", 1, 51, 707),
-      row("084.9409A", 1, 51, null),
+      row("084.9409A", 1, null, 3),
       row("084.9409A", 2, 51, 9),
       row("084.9708B", 1, 25, 186),
+      row("059.9000", 1, 0, 0),
     ]),
   ).toEqual({
     supply: 76,
-    applications: 893,
-    rate: 893 / 76,
-    top: { type: "084.9409A", rate: 707 / 51 },
+    applications: 896,
+    rate: 896 / 76,
+    top: { type: "084.9409A", rate: 710 / 51 },
   });
   expect(competition([row("084.9409A", 2, 51, 9)])).toBeNull();
+});
+
+test("closed complexes show only complete competition figures from first-priority rows", async () => {
+  const f = await stocked();
+  const row = (id: string, type: string, supply: number | null, applications?: number | null) => ({
+    HOUSE_MANAGE_NO: id,
+    HOUSE_TY: type,
+    SUBSCRPT_RANK_CODE: 1,
+    SUPLY_HSHLDCO: supply,
+    REQ_CNT: applications,
+  });
+  const cases = [
+    { id: "1", cells: ["10세대", "미집계", "미집계", "미집계"] },
+    { id: "2", cells: ["15세대", "미집계", "미집계", "미집계"] },
+    { id: "3", cells: ["10세대", "0건", "0.00 대 1", "0.00 대 1<small>84㎡A</small>"] },
+    { id: "4", cells: ["미집계", "3건", "미집계", "미집계"] },
+    { id: "5", cells: ["미집계", "미집계", "미집계", "미집계"] },
+    { id: "6", cells: ["미집계", "미집계", "미집계", "미집계"] },
+  ];
+  f.opendata.tables["getAPTLttotPblancDetail"] = cases.map(({ id }) =>
+    announcement(id, `단지 ${id}`, "2026-11-23", "2026-11-25"),
+  );
+  f.opendata.tables["getAPTLttotPblancCmpet"] = [
+    row("1", "084A", 10),
+    row("2", "084A", 10, 3),
+    row("2", "084A", 10, null),
+    row("2", "059B", 5, 2),
+    row("3", "084A", 10, 0),
+    row("4", "084A", 10, 1),
+    row("4", "059B", null, 2),
+    { ...row("5", "084A", 10, 0), SUBSCRPT_RANK_CODE: 2 },
+  ];
+
+  await run({ command: "opendata" }, f.env);
+
+  for (const { id, cells } of cases) {
+    const markup =
+      f.wp.data["housing-schedule"]?.split(`id="housing-closed-${id}"`)[1]?.split("</tr>")[0] ?? "";
+    const actual = [...markup.matchAll(/<td>(.*?)<\/td>/g)].slice(1).map(([, cell]) => cell);
+    expect(actual).toEqual(cells);
+  }
 });
 
 test("winning scores keep the plans with a score among applicants living in the supply area", () => {
