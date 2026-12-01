@@ -176,8 +176,13 @@ add_filter('wp_resource_hints', function ($urls, $relation) {
 	return $urls;
 }, 10, 2);
 
-add_action('wp_head', function () {
-	echo '<style id="blog-magazine-css">', file_get_contents(__DIR__ . '/blog-magazine.css'), "</style>\n";
+add_action('wp_enqueue_scripts', function () {
+	wp_enqueue_style(
+		'blog-magazine',
+		WPMU_PLUGIN_URL . '/blog-magazine.css',
+		['generate-style'],
+		hash_file('sha256', __DIR__ . '/blog-magazine.css')
+	);
 }, 99);
 
 // --- Site icon ----------------------------------------------------------------------------------
