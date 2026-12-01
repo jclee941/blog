@@ -1825,6 +1825,21 @@ body .grid-container {
 .entry-content .bm-cutoffs span[data-cutoff][data-plan] {
   display: inline-block;
 }
+.entry-content .bm-calc__filter {
+  display: flex;
+  align-items: center;
+  gap: var(--bm-s2);
+  min-height: 44px;
+  margin-bottom: var(--bm-s2);
+  font-size: var(--bm-fs-sm);
+  cursor: pointer;
+}
+.entry-content .bm-calc__filter[hidden],
+.entry-content table.bm-cutoffs[hidden],
+.entry-content .bm-cutoffs tr[hidden],
+.entry-content .bm-cutoffs.is-filtered :is(th, td):nth-child(3) {
+  display: none;
+}
 .entry-content .bm-cutoffs span.is-reached {
   background: color-mix(in srgb, var(--bm-accent) 12%, transparent);
   color: var(--bm-accent-ink);

@@ -119,6 +119,69 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		for (const amount of amounts) row.appendChild(document.createElement("td")).textContent = won(amount);
 		return row;
 	}
+	function scoreComparison(table) {
+		const rows = Array.from(table.querySelectorAll("tbody tr"), (row) => {
+			const cell = row.cells[1];
+			const plans = cell ? [...cell.querySelectorAll("span[data-cutoff][data-plan]")].filter((plan) =>
+				plan.dataset.plan.trim() && Number.isFinite(Number(plan.dataset.cutoff)) && Number(plan.dataset.cutoff) > 0
+			) : [];
+			const summary = document.createElement("small");
+			summary.className = "bm-calc__plans";
+			return { row, cell, plans, original: cell ? [...cell.childNodes] : [], summary };
+		});
+		const comparablePlans = rows.reduce((count, { plans }) => count + plans.length, 0);
+		if (comparablePlans === 0) return null;
+		const label = document.createElement("label");
+		label.className = "bm-calc__filter";
+		const checkbox = document.createElement("input");
+		checkbox.type = "checkbox";
+		label.append(checkbox, "내 가점이 지난 최저 당첨 가점 이상인 주택형만 보기");
+		const status = document.createElement("p");
+		status.className = "bm-calc__match";
+		status.setAttribute("role", "status");
+		table.before(label, status);
+		let score = null;
+		function render(total) {
+			score = total;
+			checkbox.disabled = total === null;
+			if (checkbox.disabled) checkbox.checked = false;
+			const filtered = checkbox.checked;
+			const wasFiltered = table.classList.contains("is-filtered");
+			table.classList.toggle("is-filtered", filtered);
+			let complexes = 0;
+			let planCount = 0;
+			for (const { row, cell, plans, original, summary } of rows) {
+				const reached = plans.filter((plan) =>
+					plan.classList.toggle("is-reached", total !== null && total >= Number(plan.dataset.cutoff))
+				);
+				row.hidden = filtered && reached.length === 0;
+				if (!plans.length) continue;
+				if (reached.length) complexes++;
+				planCount += reached.length;
+				summary.remove();
+				if (filtered) {
+					// Stored blocks can mix named plans, plain text and separators in the same cell.
+					cell.replaceChildren(...reached.flatMap((plan, index) =>
+						index ? [", ", plan.cloneNode(true)] : [plan.cloneNode(true)]
+					));
+				} else {
+					if (wasFiltered) cell.replaceChildren(...original);
+					if (total !== null) {
+						summary.textContent = `${plans.length}개 주택형 중 ${reached.length}개${reached.length ? ` · ${reached.map((plan) => plan.dataset.plan).join(", ")}` : ""}`;
+						cell.append(summary);
+					}
+				}
+			}
+			table.hidden = filtered && complexes === 0;
+			const counts = `${complexes}개 단지 · ${planCount}개 주택형`;
+			if (total === null) status.textContent = "필수 항목 세 가지를 선택하면 지난 당첨 가점과 비교할 수 있습니다.";
+			else if (table.hidden) status.textContent = `최근 한 달 공개 결과 중 해당 주택형이 없습니다. (${counts})`;
+			else if (filtered) status.textContent = `지난 최저 당첨 가점이 내 가점 ${total}점 이하인 ${counts}만 표시합니다.`;
+			else status.textContent = `비교 가능한 ${comparablePlans}개 주택형 중 지난 최저 당첨 가점이 내 가점 ${total}점 이하인 곳은 ${counts}입니다.`;
+		}
+		checkbox.addEventListener("change", () => render(score));
+		return render;
+	}
 	const calculators = {
 		loan(form, out) {
 			const guidance = {
@@ -174,15 +237,10 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		},
 		score(form, out) {
 			const complete = ["homeless", "family", "account"].every((name) => form.elements[name].value !== "");
-			for (const table of document.querySelectorAll("table.bm-cutoffs")) {
-				for (const match of table.querySelectorAll(".is-reached")) match.classList.remove("is-reached");
-				for (const summary of table.querySelectorAll(".bm-calc__plans")) summary.remove();
-				if (table.previousElementSibling?.matches(".bm-calc__match")) table.previousElementSibling.remove();
-			}
 			out("conditions").textContent = complete ? "" : "필수 항목 세 가지를 모두 선택하면 총점과 주택형별 비교 결과가 표시됩니다.";
 			if (!complete) {
 				for (const name of ["homeless", "family", "account", "total"]) out(name).textContent = "-";
-				return;
+				return null;
 			}
 			const field = (name) => Number(form.elements[name].value);
 			const account = Math.min(17, field("account") + field("spouse"));
@@ -191,36 +249,27 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 			out("family").textContent = `${field("family")}점`;
 			out("account").textContent = `${account}점`;
 			out("total").textContent = `${total}점`;
-			// Only individually identified housing plans can be compared; older rows remain historical data.
-			for (const table of document.querySelectorAll("table.bm-cutoffs")) {
-				let planCount = 0;
-				let reachedCount = 0;
-				for (const row of table.querySelectorAll("tbody tr")) {
-					const plans = [...row.querySelectorAll("span[data-cutoff][data-plan]")];
-					if (plans.length === 0) continue;
-					const reached = plans.filter((plan) => plan.classList.toggle("is-reached", total >= Number(plan.dataset.cutoff)));
-					planCount += plans.length;
-					reachedCount += reached.length;
-					const summary = document.createElement("small");
-					summary.className = "bm-calc__plans";
-					summary.textContent = `${plans.length}개 주택형 중 ${reached.length}개${reached.length ? ` · ${reached.map((plan) => plan.dataset.plan).join(", ")}` : ""}`;
-					plans[0].parentElement.appendChild(summary);
-				}
-				if (planCount === 0) continue;
-				const note = document.createElement("p");
-				note.className = "bm-calc__match";
-				note.setAttribute("aria-live", "polite");
-				note.textContent = `내 가점 ${total}점은 비교 가능한 ${planCount}개 주택형 중 ${reachedCount}개의 최저 당첨 가점 이상입니다.`;
-				table.before(note);
-			}
+			return total;
 		},
 	};
 	for (const form of document.querySelectorAll("form.bm-calc")) {
-		const run = () => calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
+		const comparisons = [];
+		const run = () => {
+			const total = calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
+			for (const compare of comparisons) compare(total);
+		};
 		form.addEventListener("input", run);
 		form.addEventListener("submit", (event) => event.preventDefault());
 		// The data blocks come after this script in the page; the score comparison needs them parsed.
-		document.addEventListener("DOMContentLoaded", run);
+		document.addEventListener("DOMContentLoaded", () => {
+			if (form.dataset.calc === "score") {
+				for (const table of document.querySelectorAll("table.bm-cutoffs")) {
+					const compare = scoreComparison(table);
+					if (compare) comparisons.push(compare);
+				}
+			}
+			run();
+		});
 		if (form.dataset.calc === "loan") {
 			// A rate in a data block fills the form when it is pressed.
 			document.addEventListener("click", (event) => {
