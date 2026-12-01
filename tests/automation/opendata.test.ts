@@ -72,6 +72,26 @@ test.each([
   await run({ command: "opendata" }, f.env);
 
   expect(datasets(f.wp.data["housing-scores"] ?? "")).toEqual([dataset]);
+  expect((f.wp.data["housing-scores"] ?? "").includes('id="housing-regional-scores"')).toBe(
+    dataset === "15110812",
+  );
+});
+
+test("regional score coverage counts distinct published regions for the selected month and residence", async () => {
+  const f = await stocked();
+  const [row] = f.opendata.tables["getAPTApsPrzwnerStat"] ?? [];
+  if (!row) throw new Error("Missing regional score fixture");
+  f.opendata.tables["getAPTApsPrzwnerStat"] = [
+    row,
+    row,
+    { ...row, SUBSCRPT_AREA_CODE_NM: "충북" },
+    { ...row, SUBSCRPT_AREA_CODE_NM: "서울", RESIDE_SECD_NM: "기타지역" },
+    { ...row, SUBSCRPT_AREA_CODE_NM: "강원", STAT_DE: "202609" },
+  ];
+  await run({ command: "opendata" }, f.env);
+  const block = f.wp.data["housing-scores"] ?? "";
+  expect(block).toContain('href="#housing-regional-scores">지역별 당첨 가점 (2026년 10월)');
+  expect(block).toContain("공개된 2개 지역");
 });
 
 test("winning score markup exposes each plan's cutoff without marking the whole complex", async () => {

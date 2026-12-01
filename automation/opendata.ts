@@ -889,8 +889,8 @@ async function scoresBlock(
       : []),
     ...(regional.length
       ? [
-          `<h2>지역별 당첨 가점 (${newest.slice(0, 4)}년 ${Number(newest.slice(4))}월)</h2>`,
-          "<p>청약홈이 집계한 그달 가점제 당첨자의 가점입니다(해당지역 신청자).</p>",
+          `<h2 id="housing-regional-scores"><a href="#housing-regional-scores">지역별 당첨 가점 (${newest.slice(0, 4)}년 ${Number(newest.slice(4))}월)</a></h2>`,
+          `<p>해당 월의 청약홈 통계에서 해당지역 신청자의 가점제 당첨 점수가 공개된 ${new Set(regional.map((row) => row.area)).size}개 지역입니다. 표에 없는 지역은 공개 수치를 확인할 수 없습니다.</p>`,
           renderTable(
             ["지역", "최저", "중간값", "평균", "최고"],
             regional.map((row: RegionalScore) =>
