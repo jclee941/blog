@@ -101,14 +101,18 @@ function blog_index_stats(int $sample = 10): array|WP_Error {
 	return ['checked' => count($checks), 'indexed' => $indexed, 'states' => $states];
 }
 
+function blog_search_connection(): array {
+	$context = new Google\Site_Kit\Context(GOOGLESITEKIT_PLUGIN_MAIN_FILE);
+	$http = (new Google\Site_Kit\Core\Authentication\Authentication($context))->get_oauth_client()->get_client()->authorize();
+	return [$http, (string) (get_option('googlesitekit_search-console_settings')['propertyID'] ?? '')];
+}
+
 // Keep URL keys so a partial response can never be paired with a different article on retry.
 function blog_inspect_urls(array $urls): array|WP_Error {
 	$checks = [];
 	$upstream = 0;
 	try {
-		$context = new Google\Site_Kit\Context(GOOGLESITEKIT_PLUGIN_MAIN_FILE);
-		$http = (new Google\Site_Kit\Core\Authentication\Authentication($context))->get_oauth_client()->get_client()->authorize();
-		$property = (string) (get_option('googlesitekit_search-console_settings')['propertyID'] ?? '');
+		[$http, $property] = blog_search_connection();
 		foreach ($urls as $url) {
 			try {
 				$response = $http->request('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
@@ -183,26 +187,95 @@ function blog_visitor_stats(string $from, string $to): array|WP_Error {
 	];
 }
 
+// Article-to-tool click tracking went live on this Korean calendar day.
+const BLOG_TOOL_CLICK_START = '2026-12-01';
+
+function blog_tool_clicks(string $from, string $to): ?array {
+	$rows = blog_ga4_rows([
+		'startDate' => $from, 'endDate' => $to,
+		'metrics' => [['name' => 'eventCount']],
+		'dimensions' => [['name' => 'eventName']],
+		'limit' => 10000,
+	]);
+	if (is_wp_error($rows) || count($rows) >= 10000) {
+		return null;
+	}
+	$events = ['article_tool_schedule_click' => 0, 'article_tool_score_click' => 0, 'article_tool_loan_click' => 0];
+	foreach ($rows as $row) {
+		$name = $row['dimensionValues'][0]['value'];
+		if (isset($events[$name])) {
+			$events[$name] = (int) $row['metricValues'][0]['value'];
+		}
+	}
+	return $events;
+}
+
+// Site Kit's searchanalytics route returns rows only. Read Google's freshness metadata directly.
+function blog_search_final_day(DateTimeImmutable $now): DateTimeImmutable|WP_Error {
+	$zone = new DateTimeZone('America/Los_Angeles');
+	$today = $now->setTimezone($zone)->setTime(0, 0);
+	$start = $today->modify('-30 days');
+	$unavailable = new WP_Error('blog_search_final_day_unavailable', 'Search Console final date unavailable', ['status' => 502]);
+	$parse = static function ($value) use ($zone, $start, $today): ?DateTimeImmutable {
+		if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
+			return null;
+		}
+		$date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, $zone);
+		return $date && $date->format('Y-m-d') === $value && $start <= $date && $date <= $today ? $date : null;
+	};
+	try {
+		[$http, $property] = blog_search_connection();
+		if ($property === '') {
+			return $unavailable;
+		}
+		$url = 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($property) . '/searchAnalytics/query';
+		$query = static function (string $state, DateTimeImmutable $end) use ($http, $url, $start): ?object {
+			$response = $http->request('POST', $url, [
+				'json' => ['startDate' => $start->format('Y-m-d'), 'endDate' => $end->format('Y-m-d'),
+					'dimensions' => ['date'], 'dataState' => $state, 'rowLimit' => 31],
+				'http_errors' => false, 'timeout' => 15, 'connect_timeout' => 5,
+			]);
+			$data = $response->getStatusCode() === 200 ? json_decode((string) $response->getBody()) : null;
+			return is_object($data) ? $data : null;
+		};
+		$all = $query('all', $today);
+		if (!$all || (isset($all->metadata) && !is_object($all->metadata))) {
+			return $unavailable;
+		}
+		if (isset($all->metadata->firstIncompleteDate)) {
+			$first = $parse($all->metadata->firstIncompleteDate);
+			return $first && $first > $start ? $first->modify('-1 day') : $unavailable;
+		}
+		// A quiet property may have no incomplete rows. Use its latest observed final date.
+		$final = $query('final', $today->modify('-1 day'));
+		if (!is_array($final->rows ?? null)) {
+			return $unavailable;
+		}
+		$latest = null;
+		foreach ($final->rows as $row) {
+			$date = $parse($row->keys[0] ?? null);
+			if (!$date || $date >= $today) {
+				return $unavailable;
+			}
+			if (!$latest || $date > $latest) {
+				$latest = $date;
+			}
+		}
+		return $latest ?? $unavailable;
+	} catch (Throwable $error) {
+		return $unavailable;
+	}
+}
+
 // Search Console only discloses some queries. At the report limit both counts are lower bounds.
 function blog_visibility_window(string $from, string $to): array {
 	$range = ['startDate' => $from, 'endDate' => $to];
 	$pages = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => 'page', 'limit' => 1000]);
 	$queries = blog_sitekit_data('search-console', 'searchanalytics', $range + ['dimensions' => ['query', 'page'], 'limit' => 1000]);
-	$rows = blog_ga4_rows($range + [
-		'metrics' => [['name' => 'eventCount']],
-		'dimensions' => [['name' => 'eventName']],
-		'limit' => 10000,
-	]);
-	$events = null;
-	if (!is_wp_error($rows) && count($rows) < 10000) {
-		$events = ['article_tool_schedule_click' => 0, 'article_tool_score_click' => 0, 'article_tool_loan_click' => 0];
-		foreach ($rows as $row) {
-			$name = $row['dimensionValues'][0]['value'];
-			if (isset($events[$name])) {
-				$events[$name] = (int) $row['metricValues'][0]['value'];
-			}
-		}
-	}
+	$eventsFrom = $to >= BLOG_TOOL_CLICK_START ? max($from, BLOG_TOOL_CLICK_START) : null;
+	$zone = new DateTimeZone('Asia/Seoul');
+	$eventsDays = $eventsFrom === null ? 0 : 1 + (new DateTimeImmutable($eventsFrom, $zone))->diff(new DateTimeImmutable($to, $zone))->days;
+	$events = $eventsFrom === null ? null : blog_tool_clicks($eventsFrom, $to);
 	$housing = null;
 	$housingPages = [];
 	$subscriptionPages = [];
@@ -231,8 +304,10 @@ function blog_visibility_window(string $from, string $to): array {
 		'queryLimit' => !is_wp_error($queries) && count($queries) === 1000,
 		'housingImpressions' => $housing === null ? null : array_sum($housing),
 		'examples' => $housing === null ? [] : array_slice($housing, 0, 3, true),
+		'eventsFrom' => $eventsFrom,
+		'eventsDays' => $eventsDays,
 		'events' => $events,
-		'received' => !is_wp_error($pages) && !is_wp_error($queries) && $events !== null,
+		'received' => !is_wp_error($pages) && !is_wp_error($queries) && ($eventsFrom === null || $events !== null),
 	];
 }
 

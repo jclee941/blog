@@ -59,13 +59,17 @@ if ($gaError) {
 		array_push($lines, ...$pages);
 	}
 }
-// Search Console reports two to three days late, so the newest days of this window are usually empty.
-$search = blog_search_stats($now->modify('-6 days')->format('Y-m-d'), $today);
+$settled = blog_search_final_day($now);
+if (!is_wp_error($settled)) {
+	$weekFrom = $settled->modify('-6 days')->format('Y-m-d');
+	$to = $settled->format('Y-m-d');
+}
+$search = is_wp_error($settled) ? $settled : blog_search_stats($weekFrom, $to);
 if (is_wp_error($search)) {
 	fwrite(STDERR, 'visitors: search report failed (' . ($search->get_error_data()['upstream'] ?? '-') . ")\n");
-	$lines[] = '구글 검색: 확인 실패';
+	$lines[] = is_wp_error($settled) ? '구글 검색: 확정 기준일 확인 불가' : '구글 검색: 확인 실패';
 } else {
-	$lines[] = "구글 검색 (최근 7일): 노출 {$search['totals']['impressions']}회 · 클릭 {$search['totals']['clicks']}회";
+	$lines[] = "구글 검색 확정 7일 ($weekFrom~$to, 미국 태평양시간): 노출 {$search['totals']['impressions']}회 · 클릭 {$search['totals']['clicks']}회";
 	if ($search['queries']) {
 		$lines[] = '검색어: ' . implode(', ', array_column(array_slice($search['queries'], 0, 3), 'query'));
 	}
@@ -94,22 +98,22 @@ if ($cohort['observations']) {
 	}
 }
 
-// GSC reporting lags. Keep the first full 28 dates after launch for later inspection even if the
-// job misses the night they mature. A normal night still reports the trailing 28 settled dates.
-$settled = $now->modify('-3 days');
-$from = $settled->modify('-27 days')->format('Y-m-d');
-$to = $settled->format('Y-m-d');
-$rolling = blog_visibility_window($from, $to);
-$windows = ['최근 28일' => $rolling];
-$start = new DateTimeImmutable($cohort['start'], $zone);
-$postFrom = $start->modify('+1 day')->format('Y-m-d');
-$postTo = $start->modify('+28 days')->format('Y-m-d');
-if ($postTo <= $to && !get_option('blog_visibility_first_28_days')) {
-	$fixed = $postTo === $to ? $rolling : blog_visibility_window($postFrom, $postTo);
-	if ($postTo === $to) {
-		$windows = ['배포 후 첫 28일' => $fixed];
-	} else {
-		$windows['배포 후 첫 28일'] = $fixed;
+// Wait until the last date is final before saving the pilot's first complete window.
+$windows = [];
+if (!is_wp_error($settled)) {
+	$from = $settled->modify('-27 days')->format('Y-m-d');
+	$rolling = blog_visibility_window($from, $to);
+	$windows = ['확정 28일' => $rolling];
+	$start = new DateTimeImmutable($cohort['start'], $zone);
+	$postFrom = $start->modify('+1 day')->format('Y-m-d');
+	$postTo = $start->modify('+28 days')->format('Y-m-d');
+	if ($postTo <= $to && !get_option('blog_visibility_first_28_days')) {
+		$fixed = $postTo === $to ? $rolling : blog_visibility_window($postFrom, $postTo);
+		if ($postTo === $to) {
+			$windows = ['배포 후 첫 28일' => $fixed];
+		} else {
+			$windows['배포 후 첫 28일'] = $fixed;
+		}
 	}
 }
 foreach ($windows as $label => $window) {
@@ -120,11 +124,19 @@ foreach ($windows as $label => $window) {
 		$lines[] = '주거 검색어: ' . implode(', ', array_keys($window['examples']));
 	}
 	$counts = $window['events'];
-	$lines[] = 'GA4 기사→도구 클릭: ' . ($counts === null ? '관측 데이터 확인 불가' :
-		"청약 일정 {$counts['article_tool_schedule_click']} · 청약 가점 {$counts['article_tool_score_click']} · 대출 {$counts['article_tool_loan_click']}");
+	if ($window['eventsDays'] === 0) {
+		$lines[] = 'GA4 기사→도구 클릭: 측정 시작 전 (시작일 ' . BLOG_TOOL_CLICK_START . ' KST)';
+	} else {
+		$range = "{$window['eventsFrom']}~{$window['to']} KST · 관측 {$window['eventsDays']}일";
+		if ($window['eventsFrom'] === BLOG_TOOL_CLICK_START) {
+			$range .= ' · 첫날은 배포 이후';
+		}
+		$lines[] = "GA4 기사→도구 클릭 ($range): " . ($counts === null ? '관측 데이터 확인 불가' :
+			"청약 일정 {$counts['article_tool_schedule_click']} · 청약 가점 {$counts['article_tool_score_click']} · 대출 {$counts['article_tool_loan_click']}");
+	}
 }
 
-$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals']);
+$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals']);
 if ($gaError) {
 	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Telegram.
 	echo wp_json_encode($summary), "\n";
