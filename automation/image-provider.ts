@@ -33,30 +33,11 @@ export async function requestImage(
   role: string,
   context: ImageContext,
 ): Promise<Blob> {
-  const { env, signal } = context;
+  const { env } = context;
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
-  const chain = [env.IMAGE_MODEL, ...env.IMAGE_FALLBACK_MODEL];
-  const last = chain.at(-1) ?? env.IMAGE_MODEL;
-  for (const model of chain.slice(0, -1)) {
-    try {
-      return await generateImageWith(model, role, prompt, context);
-    } catch (error) {
-      const code = error instanceof WorkerError ? error.code : "";
-      if (!code.startsWith("http-") || signal.aborted) throw error;
-    }
-  }
-  return generateImageWith(last, role, prompt, context);
-}
-
-async function generateImageWith(
-  model: string,
-  role: string,
-  prompt: string,
-  context: ImageContext,
-): Promise<Blob> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await generateImageOnce(model, role, prompt, context);
+      return await generateImageOnce(env.IMAGE_MODEL, role, prompt, context);
     } catch (error) {
       const transient = error instanceof WorkerError && error.transient;
       if (context.signal.aborted || !transient || attempt >= TRANSIENT_IMAGE_ATTEMPTS) throw error;
@@ -71,7 +52,7 @@ async function generateImageOnce(
   context: ImageContext,
 ): Promise<Blob> {
   const { env, signal } = context;
-  const call = model === env.IMAGE_MODEL ? `image-${role}` : `image-${role}@${model}`;
+  const call = `image-${role}`;
   const gemini = /^gemini-(?:nano-banana(?:-|$)|.+-image(?:-|$))/.test(model);
   const url = new URL(env.LLM_BASE_URL);
   const base = url.pathname.replace(/\/$/, "");
