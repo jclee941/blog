@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog follow-up articles
- * Description: Links an earlier report when the new article cites a concrete additional detail.
+ * Description: Connects an earlier report and its follow-up when the latter cites a concrete additional detail.
  */
 
 // A shared subject must appear in both headlines and both tag sets. A second tag supplies
@@ -86,43 +86,79 @@ function blog_followup_detail(WP_Post $post, WP_Post $prior): ?array {
 	return null;
 }
 
-function blog_followup_content(string $content): string {
-	$post = get_post();
-	if (!is_singular('post') || !in_the_loop() || !is_main_query() || !$post instanceof WP_Post
-		|| $post->ID !== get_queried_object_id() || $post->post_status !== 'publish' || $post->post_password !== ''
-		|| blog_is_unindexed_post($post)) {
-		return $content;
+function blog_followup_neighbors(WP_Post $post, int $after, int $before): array {
+	$categories = wp_list_pluck(get_the_category($post->ID), 'term_id');
+	if (!$categories) {
+		return [];
 	}
-	$current = blog_followup_subject($post);
-	$categories = wp_get_post_categories($post->ID);
-	if (count($current['tags']) < 2 || !$categories || is_wp_error($categories)) {
-		return $content;
-	}
-	$published = get_post_timestamp($post, 'date');
-	if (!$published) {
-		return $content;
-	}
-	$earlier = get_posts([
+	return get_posts([
 		'post_type' => 'post', 'post_status' => 'publish', 'has_password' => false,
-		'post__not_in' => [$post->ID],
-		'category__in' => $categories, 'posts_per_page' => 48, 'orderby' => 'date', 'order' => 'DESC',
+		'category__in' => $categories, 'posts_per_page' => 48, 'orderby' => ['date' => 'DESC', 'ID' => 'DESC'],
 		'date_query' => [[
 			'column' => 'post_date_gmt', 'inclusive' => true,
-			'after' => gmdate('Y-m-d H:i:s', $published - 2 * DAY_IN_SECONDS),
-			'before' => gmdate('Y-m-d H:i:s', $published - 1),
+			'after' => gmdate('Y-m-d H:i:s', $after), 'before' => gmdate('Y-m-d H:i:s', $before),
 		]],
 	]);
-	foreach ($earlier as $prior) {
-		if (blog_is_unindexed_post($prior) || !blog_followup_related($current, blog_followup_subject($prior))) {
+}
+
+function blog_followup_public(WP_Post $post): bool {
+	return $post->post_type === 'post' && $post->post_status === 'publish' && $post->post_password === '' && !blog_is_unindexed_post($post);
+}
+
+function blog_followup_local_url(WP_Post $post): ?string {
+	$url = get_permalink($post);
+	return $url && wp_parse_url($url, PHP_URL_HOST) === wp_parse_url(home_url(), PHP_URL_HOST) ? $url : null;
+}
+
+function blog_followup_previous(WP_Post $post, array $subject, int $published): ?array {
+	foreach (blog_followup_neighbors($post, $published - 2 * DAY_IN_SECONDS, $published - 1) as $prior) {
+		if (!blog_followup_public($prior) || !blog_followup_related($subject, blog_followup_subject($prior))) {
 			continue;
 		}
 		$detail = blog_followup_detail($post, $prior);
-		$url = get_permalink($prior);
-		if (!$detail || !$url || wp_parse_url($url, PHP_URL_HOST) !== wp_parse_url(home_url(), PHP_URL_HOST)) {
-			return $content;
+		$url = blog_followup_local_url($prior);
+		return $detail && $url ? ['post' => $prior, 'url' => $url, 'detail' => $detail] : null;
+	}
+	return null;
+}
+
+function blog_followup_content(string $content): string {
+	$post = get_post();
+	if (!is_singular('post') || !in_the_loop() || !is_main_query() || !$post instanceof WP_Post
+		|| $post->ID !== get_queried_object_id() || !blog_followup_public($post)) {
+		return $content;
+	}
+	$subject = blog_followup_subject($post);
+	$published = get_post_timestamp($post, 'date');
+	if (count($subject['tags']) < 2 || !$published || $published > time()) {
+		return $content;
+	}
+	$previous = blog_followup_previous($post, $subject, $published);
+	if ($previous) {
+		$content = sprintf('<aside class="bm-followup" aria-label="후속 보도"><p><strong>후속 보도</strong> · 이전 기사 <a href="%s">%s</a></p><p>%s <a href="%s">근거 자료</a></p></aside>',
+			esc_url($previous['url']), esc_html(blog_plain_text($previous['post']->post_title)),
+			esc_html($previous['detail'][0]), esc_url($previous['detail'][1])) . $content;
+	}
+	foreach (blog_followup_neighbors($post, $published + 1, $published + 2 * DAY_IN_SECONDS) as $later) {
+		$later_date = get_post_timestamp($later, 'date');
+		if (!$later_date || $later_date > time() || !blog_followup_public($later)) {
+			continue;
 		}
-		return sprintf('<aside class="bm-followup" aria-label="후속 보도"><p><strong>후속 보도</strong> · 이전 기사 <a href="%s">%s</a></p><p>%s <a href="%s">근거 자료</a></p></aside>',
-			esc_url($url), esc_html(blog_plain_text($prior->post_title)), esc_html($detail[0]), esc_url($detail[1])) . $content;
+		$later_subject = blog_followup_subject($later);
+		// Only a possible match needs its own predecessor query. A nearer report can claim the link.
+		if (!blog_followup_related($later_subject, $subject)) {
+			continue;
+		}
+		$selected = blog_followup_previous($later, $later_subject, $later_date);
+		if (!$selected || $selected['post']->ID !== $post->ID) {
+			continue;
+		}
+		$url = blog_followup_local_url($later);
+		if ($url) {
+			return sprintf('<aside class="bm-followup" aria-label="이 기사의 후속 보도"><p><strong>후속 보도</strong> · <time datetime="%s">%s</time> <a href="%s">%s</a></p></aside>',
+				esc_attr(get_the_date('Y-m-d', $later)), esc_html(get_the_date('Y년 n월 j일', $later)),
+				esc_url($url), esc_html(blog_plain_text($later->post_title))) . $content;
+		}
 	}
 	return $content;
 }
