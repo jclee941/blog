@@ -4,7 +4,25 @@
  * Description: Keeps the HTML blocks the worker builds from data.go.kr (subscription schedule, winning scores, policy loan rates) and shows one where a page says [blog_data name="..."]. The worker stores a block with POST /wp-json/blog/v1/data/<name> (automation/opendata.ts); the page around it carries the explanation. Styles live in blog-magazine.css.
  */
 
-const BLOG_SUPPLY_REGIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
+const BLOG_SUPPLY_REGIONS = [
+	'서울' => ['서울특별시', '서울시'],
+	'부산' => ['부산광역시', '부산시'],
+	'대구' => ['대구광역시', '대구시'],
+	'인천' => ['인천광역시', '인천시'],
+	'광주' => ['광주광역시'],
+	'대전' => ['대전광역시', '대전시'],
+	'울산' => ['울산광역시', '울산시'],
+	'세종' => ['세종특별자치시', '세종시'],
+	'경기' => ['경기도'],
+	'강원' => ['강원특별자치도', '강원도'],
+	'충북' => ['충청북도', '충북도'],
+	'충남' => ['충청남도', '충남도'],
+	'전북' => ['전북특별자치도', '전라북도', '전북도'],
+	'전남' => ['전라남도', '전남도'],
+	'경북' => ['경상북도', '경북도'],
+	'경남' => ['경상남도', '경남도'],
+	'제주' => ['제주특별자치도', '제주도'],
+];
 // The blocks the worker sends; any other name is refused.
 const BLOG_DATA_BLOCKS = ['housing-schedule', 'housing-scores', 'loan-didimdol', 'loan-jeonse'];
 
@@ -83,7 +101,7 @@ add_shortcode('blog_data', static function ($atts): string {
 	return $block === null ? '' : sprintf(
 		'<div class="bm-data"%s%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
 		$rateTarget,
-		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', BLOG_SUPPLY_REGIONS)) . '"' : '',
+		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', array_keys(BLOG_SUPPLY_REGIONS))) . '"' : '',
 		$block['html'],
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
 		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
@@ -277,8 +295,11 @@ function blog_data_search_page(string $slug): ?WP_Post {
 }
 
 function blog_data_search_region(string $query): ?string {
-	foreach (BLOG_SUPPLY_REGIONS as $region) {
-		if ($query === $region . '청약일정' || $query === $region . '아파트청약일정') {
+	if (!preg_match('/^(.+?)(?:아파트)?청약일정$/uD', $query, $parts)) {
+		return null;
+	}
+	foreach (BLOG_SUPPLY_REGIONS as $region => $aliases) {
+		if ($parts[1] === $region || in_array($parts[1], $aliases, true)) {
 			return $region;
 		}
 	}
@@ -301,7 +322,7 @@ function blog_data_complex_results(string $query): array {
 		'housing-scores' => ['housing-subscription-score', '당첨 가점'],
 	];
 	$prefix = '';
-	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점)$/u', $query, $parts)) {
+	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점|(?:1\s*순위\s*)?경쟁률)$/u', $query, $parts)) {
 		$query = trim($parts[1]);
 		$intent = blog_data_search_key($parts[2]);
 		if (str_ends_with($intent, '가점')) {
@@ -311,6 +332,9 @@ function blog_data_complex_results(string $query): array {
 			if (str_ends_with($intent, '발표')) {
 				$prefix = 'housing-winners-';
 				$sections['housing-schedule'][1] = '당첨자 발표';
+			} elseif (str_ends_with($intent, '경쟁률')) {
+				$prefix = 'housing-closed-';
+				$sections['housing-schedule'][1] = '1순위 경쟁률';
 			} else {
 				$prefix = 'housing-week-';
 			}

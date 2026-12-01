@@ -47,11 +47,11 @@ function blog_calculator(string $kind, string $content = ''): string {
 			. '<label>연 이자율(%)<input name="rate" type="number" inputmode="decimal" min="0" max="30" step="0.01" value="4.5" required aria-describedby="bm-loan-rate-error"><span id="bm-loan-rate-error" data-error="rate" hidden></span></label>'
 			. '<label>대출 기간(년)<input name="years" type="number" inputmode="numeric" min="1" max="50" step="1" value="30" required aria-describedby="bm-loan-years-error"><span id="bm-loan-years-error" data-error="years" hidden></span></label>'
 			. '<label>상환 방식<select name="method">' . blog_calculator_options([['annuity', '원리금균등'], ['principal', '원금균등'], ['bullet', '만기일시']]) . '</select></label>'
-			. '</div><div class="bm-calc__result" aria-live="polite"><p data-out="conditions"></p><dl>'
+			. '</div><div class="bm-calc__result" role="group" tabindex="-1"><p data-out="conditions"></p><dl>'
 			. '<div><dt>월 상환액</dt><dd data-out="monthly">-</dd></div>'
 			. '<div><dt>총 이자</dt><dd data-out="interest">-</dd></div>'
 			. '<div><dt>총 상환액</dt><dd data-out="total">-</dd></div>'
-			. '</dl><p data-out="scenario"></p></div><div class="bm-calc__tables" data-out="tables" hidden>'
+			. '</dl><p data-out="scenario"></p></div><span class="screen-reader-text" role="status"></span><div class="bm-calc__tables" data-out="tables" hidden>'
 			. '<table><caption>같은 조건의 상환 방식 비교</caption><thead><tr><th scope="col">상환 방식</th><th scope="col">첫 달 상환액</th><th scope="col">마지막 달 상환액</th><th scope="col">총 이자</th></tr></thead><tbody data-out="comparison"></tbody></table>'
 			. '<p>실제 선택할 수 있는 상환 방식은 대출 상품에 따라 다릅니다.</p>'
 			. '<details data-out="details"><summary data-out="schedule-label">연차별 상환 내역</summary>'
@@ -274,7 +274,7 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 				out("schedule-label").textContent = "연차별 상환 내역";
 				out("comparison").replaceChildren();
 				out("schedule").replaceChildren();
-				return;
+				return out("conditions").textContent;
 			}
 			const methods = form.elements.method;
 			const results = Array.from(methods.options, (option) => repayment(amount, rate, months, option.value));
@@ -304,6 +304,7 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 				...years.map((year, index) => repaymentRow(`${index + 1}년차`, [year.principal, year.interest, year.balance])),
 			);
 			out("tables").hidden = false;
+			return `${out("conditions").textContent}. 첫 달 상환액 ${won(first)}. 총 이자 ${out("interest").textContent}, 총 상환액 ${out("total").textContent}.`;
 		},
 		score(form, out) {
 			const complete = ["homeless", "family", "account"].every((name) => form.elements[name].value !== "");
@@ -324,13 +325,19 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 	};
 	for (const form of document.querySelectorAll("form.bm-calc")) {
 		const comparisons = [];
-		const run = () => {
-			const total = calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
-			for (const compare of comparisons) compare(total);
+		const result = form.querySelector(".bm-calc__result");
+		const run = (announce = false) => {
+			const value = calculators[form.dataset.calc](form, (name) => form.querySelector(`[data-out="${name}"]`));
+			if (form.dataset.calc === "loan") {
+				result.setAttribute("aria-label", value);
+				form.querySelector('[role="status"]').textContent = announce ? value : "";
+			} else {
+				for (const compare of comparisons) compare(value);
+			}
 		};
 		form.addEventListener("input", (event) => {
 			if (["rate", "years", "method"].includes(event.target.name)) delete form.dataset.rateSource;
-			run();
+			run(true);
 		});
 		form.addEventListener("submit", (event) => event.preventDefault());
 		// The data blocks come after this script in the page; the score comparison needs them parsed.
@@ -358,7 +365,10 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 					form.elements.method.value = "annuity";
 				}
 				run();
-				(form.hidden ? document.querySelector(".bm-plan-bridge") : form).scrollIntoView({ block: "start" });
+				const target = form.hidden
+					? document.querySelector(".bm-plan-bridge input")
+					: form.querySelector('input[aria-invalid="true"]') || result;
+				target.focus();
 			});
 		}
 		run();
