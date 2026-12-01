@@ -910,10 +910,25 @@ async function scoresBlock(
 }
 
 /** A rate the loan calculator on the page takes over when it is pressed. */
-const rateButton = (rate: number, years: number, origin: string, method?: string) =>
-  `<button type="button" data-rate="${rate}" data-years="${years}"${
-    method ? ` data-method="${method}"` : ""
-  } data-rate-source="${html(origin)}">${rate.toFixed(2)}%</button>`;
+function rateButton(
+  rate: number,
+  years: number,
+  selection: { readonly origin: string } & (
+    | { readonly incomeBand: string }
+    | { readonly method: "bullet" }
+  ),
+) {
+  const visible = `${rate.toFixed(2)}%`;
+  const rateSource =
+    "incomeBand" in selection
+      ? `${selection.origin} · 연 소득 ${selection.incomeBand}`
+      : selection.origin;
+  const attribute =
+    "incomeBand" in selection
+      ? `aria-label="${visible}, ${years}년, 연 소득 ${html(selection.incomeBand)}"`
+      : `data-method="${selection.method}"`;
+  return `<button type="button" data-rate="${rate}" data-years="${years}" ${attribute} data-rate-source="${html(rateSource)}">${visible}</button>`;
+}
 
 async function didimdolBlock(today: Day, context: Context): Promise<string> {
   const { item } = DidimdolSchema.parse(await fetchDocument(HOUSING_FINANCE.didimdol, context))
@@ -927,9 +942,11 @@ async function didimdolBlock(today: Day, context: Context): Promise<string> {
   const origin = `디딤돌 · 적용일 ${dayLabel(newest.applyDy, "", false)}`;
   const rows = newest.rates.map(({ income, tier }, index) => {
     const lower = LOAN_INCOMES[index - 1];
-    const interval = `${lower === undefined ? "" : `${count(lower)}만 원 초과<br> `}${count(income)}만 원 이하`;
-    const cells = tier.map(({ rate, years }) => `<td>${rateButton(rate, years, origin)}</td>`);
-    return `<tr><th scope="row">${interval}</th>${cells.join("")}</tr>`;
+    const ceiling = `${count(income)}만 원 이하`;
+    const bounds = lower === undefined ? [ceiling] : [`${count(lower)}만 원 초과`, ceiling];
+    const selection = { origin, incomeBand: bounds.join(" ") };
+    const cells = tier.map(({ rate, years }) => `<td>${rateButton(rate, years, selection)}</td>`);
+    return `<tr><th scope="row">${bounds.join("<br> ")}</th>${cells.join("")}</tr>`;
   });
   return [
     "<h2>디딤돌대출 금리</h2>",
@@ -969,7 +986,7 @@ async function jeonseBlock(today: Day, context: Context): Promise<string> {
       banks.map((row) =>
         tableRow([
           html(row.organId),
-          rateButton(row.rate, 2, `${row.organId} · ${period}`, "bullet"),
+          rateButton(row.rate, 2, { origin: `${row.organId} · ${period}`, method: "bullet" }),
         ]),
       ),
       { className: "bm-rates" },

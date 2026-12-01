@@ -35,7 +35,7 @@ test("published rates use one completed reporting period and the most recent val
   ]);
   expect(rates).toContain('data-rate-source="가은행 · 2026년 11월 16일~22일"');
   expect(f.wp.data["loan-didimdol"]).toContain(
-    'data-rate-source="디딤돌 · 적용일 2026년 11월 30일"',
+    'data-rate-source="디딤돌 · 적용일 2026년 11월 30일 · 연 소득 2,000만 원 이하"',
   );
 });
 
