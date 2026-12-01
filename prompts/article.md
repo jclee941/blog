@@ -22,6 +22,8 @@ How the post should read:
 - Mention limitations and caveats the sources state. Never invent personal
   experience, measurements, benchmarks, revenue or facts absent from the
   sources.
+- Attribute a figure or forecast supported by one source to the named
+  publisher or speaker in the sentence. Preserve the source's qualifications.
 - "description" is a one or two sentence teaser shown in post listings.
 - "keyPoints" holds 2 or 3 short plain sentences (each at most 80
   characters) summarizing what the post explains, each stated in the

@@ -1,5 +1,7 @@
 import { expect, onTestFinished, setSystemTime, spyOn, test } from "bun:test";
 import { BlogStore } from "../../src/core";
+import { join } from "node:path";
+import { collectFeeds } from "../../automation/feeds";
 import { runEvents } from "../../automation/runlog";
 import { retellsStory } from "../../automation/trends";
 import { run } from "../../automation/worker";
@@ -52,6 +54,36 @@ test("trends daily posts the top safe, sourced trend in its classified category 
     f.wp.posts.map((p) => ({ categories: p.categories, references: references(p.content) })),
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
   expect(runEvents()).toContainEqual({ status: "pick", keyword: "가을 단풍 명소" });
+});
+
+test.each([
+  ["2027년 아이돌봄 광역센터 야간돌봄 지원", true],
+  ["2026년 아이돌봄 광역센터 야간돌봄 지원", false],
+  ["2027년 아이돌봄 교통비 지원 신청 안내", false],
+])("policy coverage checks this official release before writing: %s", async (title, matches) => {
+  const f = await trendsFixture();
+  const policy = "2027년 아이돌봄 광역센터 야간돌봄 지원";
+  f.state.feed = f.state.feed.replaceAll("가을 단풍 명소", policy);
+  f.state.news["a1"] = article(policy);
+  f.state.news["a2"] = article(policy);
+  f.state.news["ministry"] = article(title);
+  f.state.news["official-rss"] =
+    `<rss><channel><item><title>${title}</title><link>${f.url("ministry")}</link><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`;
+  const path = join(f.root, "policy-feeds.json");
+  await Bun.write(
+    path,
+    JSON.stringify({
+      feeds: [
+        { url: f.url("official-rss"), category: "society", outlet: "담당 부처", official: true },
+      ],
+    }),
+  );
+  const env = { ...f.env, FEED_TOPICS: true, FEED_CONFIG_PATH: path };
+  await collectFeeds(env, AbortSignal.timeout(10000));
+  await run({ command: "daily" }, env);
+  expect(f.wp.posts.map((p) => references(p.content))).toEqual([
+    [...(matches ? [f.url("ministry")] : []), f.url("a1"), f.url("a2")],
+  ]);
 });
 
 test("classifier replies with decision and reason fields still deny and allow topics", async () => {
