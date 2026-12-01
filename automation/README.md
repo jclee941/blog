@@ -94,18 +94,19 @@ briefs (scene, alt text, caption); otherwise the request falls back to the title
 category, description, and each body figure's section heading and excerpt. Bun converts generated
 images to WebP at most 1600 pixels wide before uploading to the media library with Korean alt text
 and captions.
-The cover is `featured_media`. One to two body figures follow, spaced across sections from the
+The cover is `featured_media`. The single-post view displays its saved attachment caption below the
+photo. One to two body figures follow, spaced across sections from the
 second on (at the end when the body has a single section), each carrying an AI image disclosure caption.
 
 Image failures do not block text publication. A sanitized JSON warning reports
 `article-image-lookup-failed`, `article-image-generation-failed` or
 `article-image-upload-failed`, with the article id, the image role and underlying failure code.
+For successful daily publications, `runs` groups final image warnings by role, failed step and cause.
+The 21:30 publication report includes those counts when at least one image was omitted.
 A failed featured image leaves the post without images; a failed body figure keeps the featured
 image and the figures before it.
 Stable per-article attachment slugs reuse media on refresh and recover a lost
 upload response. A succeeded job replay performs no new image calls or uploads.
-If one image fails, the post publishes without the new image pair; any successful
-upload remains reusable on a later refresh.
 
 Trend generation chooses exactly one topic category: `entertainment` (연예),
 `sports` (스포츠), `economy` (경제), `society` (사회), `tech` (IT·과학),

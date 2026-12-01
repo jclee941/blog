@@ -264,6 +264,12 @@ function bm_cover(WP_Post $post, bool $linked, string $sizes, bool $lcp = false)
 		}
 		$inner = get_the_post_thumbnail($post, 'large', $attributes);
 		$class = 'bm-cover bm-cover--photo';
+		if (!$linked && $inner !== '' && !post_password_required($post)) {
+			$caption = wp_strip_all_tags(get_the_post_thumbnail_caption($post));
+			if ($caption !== '') {
+				return sprintf('<figure class="bm-cover-figure"><div class="%s">%s</div><figcaption>%s</figcaption></figure>', $class, $inner, esc_html($caption));
+			}
+		}
 	} else {
 		$categories = get_the_category($post->ID);
 		$label = $categories ? '<span class="bm-cover__cat">' . esc_html($categories[0]->name) . '</span>' : '';
