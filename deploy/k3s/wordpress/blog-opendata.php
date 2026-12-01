@@ -138,6 +138,68 @@ add_action('rest_api_init', function () {
 	]);
 });
 
+function blog_data_notice_rows(\Dom\HTMLDocument $doc, string $prefix): array {
+	$rows = [];
+	// fragmentPart() encodes each management and notice ID as digits or hex-encoded bytes.
+	$part = '(?:[0-9]+|x(?:[0-9a-f]{2})+)';
+	foreach ($doc->querySelectorAll('[id^="' . $prefix . '"]') as $node) {
+		$key = substr($node->id, strlen($prefix));
+		if (array_key_exists($key, $rows)) {
+			$rows[$key] = null;
+			continue;
+		}
+		$cell = $node->firstElementChild;
+		$rows[$key] = $node->localName === 'tr' && $cell?->localName === 'td'
+			&& $node->getAttribute('data-complex-key') === $key && preg_match("/^$part-$part$/D", $key)
+			? $cell : null;
+	}
+	return $rows;
+}
+
+function blog_data_notice_links(string $name, string $html): string {
+	$pages = [
+		'housing-schedule' => ['housing-subscription-schedule', 'housing-closed-', '1순위 경쟁률 보기'],
+		'housing-scores' => ['housing-subscription-score', 'housing-scores-', '당첨 가점 보기'],
+	];
+	if (!isset($pages[$name]) || !is_page($pages[$name][0])) {
+		return $html;
+	}
+	$source = get_queried_object();
+	$other = $name === 'housing-schedule' ? 'housing-scores' : 'housing-schedule';
+	[$slug, $prefix, $label] = $pages[$other];
+	$page = blog_data_search_page($slug);
+	$block = blog_data_block($other);
+	if (!$source instanceof WP_Post || $source->post_status !== 'publish' || $source->post_password !== ''
+		|| $page === null || $block === null) {
+		return $html;
+	}
+	preg_match_all('/' . get_shortcode_regex(['blog_data']) . '/s', $page->post_content, $shortcodes, PREG_SET_ORDER);
+	if (count(array_filter($shortcodes, static fn ($code) => ($code[1] !== '[' || $code[6] !== ']')
+		&& (shortcode_parse_atts($code[3])['name'] ?? '') === $other)) !== 1) {
+		return $html;
+	}
+	$document = static fn (string $body) => \Dom\HTMLDocument::createFromString(
+		'<!doctype html><html><body>' . $body . '</body></html>', LIBXML_NOERROR, 'UTF-8'
+	);
+	$doc = $document($html);
+	$targets = blog_data_notice_rows($document($block['html']), $prefix);
+	$url = get_permalink($page);
+	$changed = false;
+	foreach (blog_data_notice_rows($doc, $pages[$name][1]) as $key => $cell) {
+		if ($cell === null || !isset($targets[$key])) {
+			continue;
+		}
+		$link = $doc->createElement('a');
+		$link->setAttribute('href', $url . '#' . $prefix . $key);
+		$link->textContent = $label;
+		$note = $doc->createElement('small');
+		$note->appendChild($link);
+		$cell->appendChild($note);
+		$changed = true;
+	}
+	return $changed ? $doc->body->innerHTML : $html;
+}
+
 // Nothing is shown until the worker has stored the block, so a block carries its own headings.
 add_shortcode('blog_data', static function ($atts): string {
 	$name = is_array($atts) ? (string) ($atts['name'] ?? '') : '';
@@ -148,7 +210,7 @@ add_shortcode('blog_data', static function ($atts): string {
 		'<div class="bm-data"%s%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
 		$rateTarget,
 		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', array_keys(BLOG_SUPPLY_REGIONS))) . '"' : '',
-		$block['html'],
+		blog_data_notice_links($name, $block['html']),
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
 		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
 	);
