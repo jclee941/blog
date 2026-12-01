@@ -71,7 +71,9 @@ test("malformed model rows produce safe structured counts while available and mi
   try {
     f.opendata.tables["getAPTLttotPblancMdl"] = [
       { HOUSE_MANAGE_NO: "1", HOUSE_TY: "084.9409A", LTTOT_TOP_AMOUNT: "59800" },
-      { HOUSE_MANAGE_NO: "1", HOUSE_TY: "059.1234", LTTOT_TOP_AMOUNT: "-" },
+      { HOUSE_MANAGE_NO: "1", HOUSE_TY: "084.9599A", LTTOT_TOP_AMOUNT: "59800" },
+      { HOUSE_MANAGE_NO: "1", HOUSE_TY: "059.8728", LTTOT_TOP_AMOUNT: "32000" },
+      { HOUSE_MANAGE_NO: "1", HOUSE_TY: "049.1234", LTTOT_TOP_AMOUNT: "-" },
       { HOUSE_MANAGE_NO: "1", HOUSE_TY: { invalid: "private row" } },
     ];
     await refresh(f);
@@ -80,14 +82,26 @@ test("malformed model rows produce safe structured counts while available and mi
     expect(detail).toContain('href="/loan-calculator/#plan-price=59800" data-plan-price="59800"');
     expect(detail).toContain("59㎡");
     expect(detail).toContain("미공개");
-    expect(detail.match(/data-plan-price=/g)).toHaveLength(1);
+    const names: (string | null)[] = [];
+    new HTMLRewriter()
+      .on("a[data-plan-price]", {
+        element(link) {
+          names.push(link.getAttribute("aria-label"));
+        },
+      })
+      .transform(detail);
+    expect(names).toEqual([
+      expect.stringContaining("이번 주 단지 84㎡A (084.9409A) 5억 9,800만 원"),
+      expect.stringContaining("이번 주 단지 84㎡A (084.9599A) 5억 9,800만 원"),
+      expect.stringContaining("이번 주 단지 59㎡ 3억 2,000만 원"),
+    ]);
     const logs = warnings.mock.calls.map(([message]) => JSON.parse(String(message)));
     expect(logs).toContainEqual({
       status: "warning",
       code: "opendata-invalid-rows",
       operation: "getAPTLttotPblancMdl",
-      received: 3,
-      used: 2,
+      received: 5,
+      used: 4,
       rejected: 1,
     });
     expect(JSON.stringify(logs)).not.toContain("private row");

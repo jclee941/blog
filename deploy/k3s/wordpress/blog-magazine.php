@@ -360,7 +360,7 @@ function bm_source_publisher(string $url): string {
 	return $host;
 }
 
-function bm_article_sources(string $content): string {
+function bm_article_sources(string $content, string $post_url = ''): string {
 	$pattern = '~<h2>참고 자료</h2>\s*<ul>(.*?)</ul>~su';
 	if (!preg_match($pattern, $content, $section, PREG_OFFSET_CAPTURE)) {
 		return $content;
@@ -382,7 +382,7 @@ function bm_article_sources(string $content): string {
 	$content = substr_replace($content, $replacement, $section[0][1], strlen($section[0][0]));
 	$links = new WP_HTML_Tag_Processor($list);
 	if (count($sources) === 1 && $links->next_tag('A') && !$links->next_tag('A')) {
-		$content = sprintf('<p class="bm-source-note">%s 원문 한 건을 바탕으로 정리했습니다. 수치의 기준과 전망의 전제는 <a href="#bm-article-sources">참고 자료</a>에서 확인하세요.</p>', esc_html($sources[0])) . $content;
+		$content = sprintf('<p class="bm-source-note">%s 원문 한 건을 바탕으로 정리했습니다. 수치의 기준과 전망의 전제는 <a href="%s">참고 자료</a>에서 확인하세요.</p>', esc_html($sources[0]), esc_url($post_url . '#bm-article-sources')) . $content;
 	}
 	return $content;
 }
@@ -743,7 +743,7 @@ add_action('generate_after_entry_content', function () {
 	}
 }, 5);
 
-function bm_feed_footer(string $content): string {
+function bm_feed_footer(string $content, bool $full_content = false): string {
 	if (get_post_type() !== 'post' || post_password_required()) {
 		return $content;
 	}
@@ -752,10 +752,15 @@ function bm_feed_footer(string $content): string {
 		$content = str_replace('href="/category/', 'href="' . esc_url(home_url('/category/')), $content);
 		return bm_digest_subscription($content);
 	}
+	if ($full_content) {
+		$content = bm_article_sources($content, get_permalink());
+	}
 	$disclosure = bm_article_disclosure();
 	return str_contains($content, $disclosure) ? $content : $content . "\n" . $disclosure;
 }
-add_filter('the_content_feed', 'bm_feed_footer');
+add_filter('the_content_feed', function ($content) {
+	return bm_feed_footer($content, true);
+});
 add_filter('the_excerpt_rss', function ($excerpt) {
 	return get_option('rss_use_excerpt') || is_feed('rss') ? bm_feed_footer($excerpt) : $excerpt;
 });
