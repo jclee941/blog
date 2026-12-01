@@ -92,7 +92,7 @@ add_shortcode('blog_data', static function ($atts): string {
 
 const BLOG_SCHEDULE_FILTER = <<<'HTML'
 <template><div class="bm-schedule-filter">
-	<label>공급 지역 <select class="bm-schedule-region"><option value="">전체</option></select></label>
+	<label><span>공급 지역</span> <select class="bm-schedule-region"><option value="">전체</option></select></label>
 	<p class="bm-schedule-status" role="status" aria-atomic="true"></p>
 </div></template>
 <script>
@@ -100,11 +100,18 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	const script = document.currentScript;
 	const block = script.parentElement;
 	const nav = block.querySelector('.bm-schedule-nav');
-	const lists = ['this', 'next'].map(week => block.querySelector('[data-schedule-week="' + week + '"]'));
-	if (!nav || lists.some(list => !list)) return;
-
-	const cards = lists.map(list => [...list.querySelectorAll('.bm-apt')]);
-	const regions = new Set(cards.flat().map(card => card.dataset.supplyRegion));
+	if (!nav) return;
+	const sections = [
+		['[data-schedule-week="this"]', '.bm-apt', '이번 주 접수', '이번 주에 접수하는'],
+		['[data-schedule-week="next"]', '.bm-apt', '다음 주 접수', '다음 주에 접수하는'],
+		['[data-schedule-results="winners"]', 'tbody tr', '당첨자 발표', '이번 주에 당첨자를 발표하는'],
+		['[data-schedule-results="closed"]', 'tbody tr', '마감 경쟁률', '최근 접수를 마감한'],
+	].flatMap(([selector, item, label, empty]) => {
+		const list = block.querySelector(selector);
+		return list ? [{list, items: [...list.querySelectorAll(item)], label, empty}] : [];
+	});
+	const items = sections.flatMap(section => section.items);
+	const regions = new Set(items.map(item => item.dataset.supplyRegion));
 	if ([...regions].some(region => !region)) return;
 	const fromUrl = () => new URL(location.href).searchParams.get('region') || '';
 	const initial = fromUrl();
@@ -114,11 +121,15 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	const filter = script.previousElementSibling.content.firstElementChild;
 	const select = filter.querySelector('select');
 	const status = filter.querySelector('[role="status"]');
+	// Stored blocks from before result rows carried a region still filter the two reception lists.
+	if (block.querySelector('#housing-winners + table, #housing-competition + table')) {
+		filter.querySelector('label span').textContent = '접수 일정 공급 지역';
+	}
 	for (const region of [...regions].sort((a, b) => a.localeCompare(b, 'ko'))) {
 		select.add(new Option(region, region));
 	}
-	const emptyMessages = lists.map((list, i) => {
-		if (!cards[i].length) return null; // The worker already explains a week without notices.
+	const emptyMessages = sections.map(({list, items}) => {
+		if (!items.length) return null; // The worker already explains a week without notices.
 		const message = document.createElement('p');
 		message.className = 'bm-schedule-empty';
 		message.hidden = true;
@@ -127,25 +138,26 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	});
 	function update() {
 		const region = select.value;
-		const counts = cards.map((week, i) => {
+		const counts = sections.map(({list, items, label, empty}, i) => {
 			let count = 0;
-			for (const card of week) {
-				card.hidden = region !== '' && card.dataset.supplyRegion !== region;
-				if (!card.hidden) count++;
+			for (const item of items) {
+				item.hidden = region !== '' && item.dataset.supplyRegion !== region;
+				if (!item.hidden) count++;
 			}
+			if (list.hasAttribute('data-schedule-results')) list.hidden = count === 0;
 			const message = emptyMessages[i];
 			if (message) {
 				message.hidden = count !== 0;
-				if (!count) message.textContent = region + ' 지역에서 접수하는 단지가 없습니다.';
+				if (!count) message.textContent = region + ' 지역에서 ' + empty + ' 단지가 없습니다.';
 			}
-			return count;
+			return label + ' ' + count + '곳';
 		});
-		status.textContent = '이번 주 ' + counts[0] + '곳 · 다음 주 ' + counts[1] + '곳';
+		status.textContent = counts.join(' · ');
 	}
-	// History navigation can point back to a card hidden by a later selection.
+	// History navigation can point back to a notice hidden by a later selection.
 	function revealTarget() {
 		const target = document.getElementById(location.hash.slice(1));
-		if (target && target.hidden && cards.some(week => week.includes(target))) {
+		if (target && target.hidden && items.includes(target)) {
 			select.value = '';
 			writeRegion();
 			update();
