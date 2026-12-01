@@ -539,7 +539,7 @@ add_action('generate_after_entry_content', function () {
 		'X' => 'https://x.com/intent/post?' . http_build_query(['url' => $url, 'text' => $title]),
 		'페이스북' => 'https://www.facebook.com/sharer/sharer.php?' . http_build_query(['u' => $url]),
 		'네이버' => 'https://share.naver.com/web/shareView?' . http_build_query(['url' => $url, 'title' => $title]),
-		'밴드' => 'https://band.us/plugin/share?' . http_build_query(['body' => $title . "\n" . $url, 'route' => $url]),
+		'밴드' => 'https://band.us/plugin/share?' . http_build_query(['body' => $title . ' ' . $url, 'route' => $url]),
 	];
 	echo '<div class="bm-share" data-url="', esc_attr($url), '" data-title="', esc_attr($title), '"><p class="bm-share__label">이 글 공유하기</p><div class="bm-share__buttons">',
 		'<button type="button" class="bm-share__btn bm-share__native" hidden>공유</button>';
