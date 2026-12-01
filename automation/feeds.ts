@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { HttpUrlSchema, TopicCategorySchema } from "../src/core";
+import { digest, HttpUrlSchema, TopicCategorySchema } from "../src/core";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { many } from "./rss";
@@ -178,17 +178,96 @@ function feedAddress(
   return url.href;
 }
 
+type ConfiguredFeed = z.infer<typeof FeedListSchema>["feeds"][number];
+type FeedHealth = {
+  last_success_at: number | null;
+  newest_at: number | null;
+  code: string | null;
+  streak: number;
+};
+const SUSTAINED_POLLS = 3;
+
+function feedKey(feed: ConfiguredFeed): string {
+  const url = new URL(feed.url);
+  url.hash = "";
+  for (const name of [...url.searchParams.keys()]) {
+    if (
+      /^(?:service[_-]?key|api[_-]?key|key|(?:access[_-]?)?token|password|signature|credential|auth(?:orization)?)$/i.test(
+        name,
+      )
+    )
+      url.searchParams.delete(name);
+  }
+  url.searchParams.sort();
+  return digest(JSON.stringify([feed.outlet, feed.category, url.href]));
+}
+
+/** Current disruptions only, for the existing evening digest. Reading an older volume is harmless. */
+export function sustainedFeedIssues(env: Settings) {
+  const path = join(env.BLOG_DATA_DIR, "feeds.sqlite");
+  if (!existsSync(path)) return [];
+  using db = new Database(path, { readonly: true });
+  db.run("PRAGMA busy_timeout = 5000");
+  if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'feed_health'").get())
+    return [];
+  return db
+    .query<
+      { id: string; outlet: string; category: string; code: string; streak: number },
+      [number]
+    >(
+      "SELECT id, outlet, category, code, streak FROM feed_health WHERE code IS NOT NULL AND streak >= ? ORDER BY streak DESC, outlet, category, id",
+    )
+    .all(SUSTAINED_POLLS);
+}
+
 export async function collectFeeds(env: Settings, signal: AbortSignal) {
   const list = FeedListSchema.parse(await Bun.file(env.FEED_CONFIG_PATH).json());
   using db = openFeeds(env);
   const insert = db.query(
     "INSERT OR IGNORE INTO feed_items (url, outlet, category, title, summary, published_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
+  const correct = db.query(
+    "UPDATE feed_items SET title = ?1, summary = ?2 WHERE url = ?3 AND outlet = ?4 AND (title <> ?1 OR summary <> ?2)",
+  );
+  const previous = db.query<FeedHealth, [string]>(
+    "SELECT last_success_at, newest_at, code, streak FROM feed_health WHERE id = ?",
+  );
+  const saveHealth =
+    db.query(`INSERT INTO feed_health (id, outlet, category, checked_at, last_success_at, newest_at, code, streak)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at, last_success_at=excluded.last_success_at,
+        newest_at=excluded.newest_at, code=excluded.code, streak=excluded.streak
+      WHERE excluded.checked_at >= feed_health.checked_at`);
+  const feeds = list.feeds.map((feed) => ({ feed, id: feedKey(feed) }));
+  db.query("DELETE FROM feed_health WHERE id NOT IN (SELECT value FROM json_each(?))").run(
+    JSON.stringify(feeds.map(({ id }) => id)),
+  );
   const failed: { outlet: string; code: string }[] = [];
-  const answered = new Set<string>();
+  const stale = new Set<string>();
   let ok = 0;
   let inserted = 0;
-  for (const feed of list.feeds) {
+  for (const { feed, id } of feeds) {
+    const started = Date.now();
+    const observe = (failure: string | null, latest: number | null) => {
+      const prior = previous.get(id);
+      const newest = Math.max(prior?.newest_at ?? 0, latest ?? 0) || null;
+      const isStale =
+        !failure && !feed.official && (newest ?? 0) < started - STALE_AFTER_HOURS * HOUR_MS;
+      const code = failure ?? (isStale ? "stale" : null);
+      const lastSuccess = failure ? (prior?.last_success_at ?? null) : started;
+      const ongoing = code && prior?.code && (code === "stale") === (prior.code === "stale");
+      saveHealth.run(
+        id,
+        feed.outlet,
+        feed.category,
+        started,
+        lastSuccess,
+        newest,
+        code,
+        code ? (ongoing ? prior.streak + 1 : 1) : 0,
+      );
+      return isStale;
+    };
     try {
       const body = await request(feedAddress(feed, env, Date.now()), {
         timeout: env.HTTP_TIMEOUT_MS,
@@ -198,11 +277,12 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
       });
       const items = await feedItems(body, env, Date.now());
       const fetchedAt = Date.now();
-      inserted += db.transaction(() =>
-        items.reduce(
-          (count, item) =>
-            count +
-            insert.run(
+      inserted += db
+        .transaction(() => {
+          let added = 0;
+          let latest: number | null = null;
+          for (const item of items) {
+            const { changes } = insert.run(
               item.url,
               feed.outlet,
               feed.category,
@@ -210,37 +290,32 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
               item.summary,
               item.publishedAt,
               fetchedAt,
-            ).changes,
-          0,
-        ),
-      )();
-      answered.add(feed.outlet);
+            );
+            if (!changes) correct.run(item.title, item.summary, item.url, feed.outlet);
+            added += changes;
+            latest = Math.max(latest ?? 0, item.publishedAt);
+          }
+          if (observe(null, latest)) stale.add(feed.outlet);
+          return added;
+        })
+        .immediate();
       ok++;
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof WorkerError) failed.push({ outlet: feed.outlet, code: error.code });
+      let code: string;
+      if (error instanceof WorkerError) code = error.code;
       else if (error instanceof z.ZodError || error instanceof SyntaxError)
-        failed.push({ outlet: feed.outlet, code: "invalid-external-data" });
+        code = "invalid-external-data";
       else throw error;
+      db.transaction(() => observe(code, null)).immediate();
+      failed.push({ outlet: feed.outlet, code });
     }
   }
   if (!ok) throw new WorkerError("feeds-unavailable", true);
   const pruned = db
     .query("DELETE FROM feed_items WHERE published_at < ?")
     .run(Date.now() - env.FEED_RETENTION_HOURS * HOUR_MS).changes;
-  // An outlet whose feed still answers but has stopped moving looks healthy otherwise. A ministry
-  // publishes nothing over a weekend, so an official feed is never reported.
-  const official = officialOf(list);
-  const fresh = new Set(
-    db
-      .query<{ outlet: string }, [number]>(
-        "SELECT DISTINCT outlet FROM feed_items WHERE published_at >= ?",
-      )
-      .all(Date.now() - STALE_AFTER_HOURS * HOUR_MS)
-      .map((row) => row.outlet),
-  );
-  const stale = [...answered].filter((outlet) => !fresh.has(outlet) && !official.has(outlet));
-  return { feeds: list.feeds.length, ok, inserted, pruned, failed, stale };
+  return { feeds: list.feeds.length, ok, inserted, pruned, failed, stale: [...stale] };
 }
 
 /**
@@ -320,6 +395,10 @@ function openFeeds(env: Settings): Database {
     fetched_at INTEGER NOT NULL
   ) STRICT`);
   db.run("CREATE INDEX IF NOT EXISTS feed_items_published_at ON feed_items (published_at)");
+  db.run(`CREATE TABLE IF NOT EXISTS feed_health (
+    id TEXT PRIMARY KEY, outlet TEXT NOT NULL, category TEXT NOT NULL,
+    checked_at INTEGER NOT NULL, last_success_at INTEGER, newest_at INTEGER, code TEXT, streak INTEGER NOT NULL
+  ) STRICT`);
   return db;
 }
 

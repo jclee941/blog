@@ -6,6 +6,9 @@ import type { Settings } from "../../automation/config";
 import { collectFeeds, feedClusters, FeedListSchema } from "../../automation/feeds";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
+import { telegram } from "./telegram-fixture";
+import { reportRuns } from "../../automation/alerts";
+import { kstDay } from "../../automation/digest";
 
 const HOUR = 3600000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
@@ -282,4 +285,116 @@ test("feed lists accept https everywhere and plain http only on loopback", () =>
   expect(FeedListSchema.safeParse(list("https://www.yna.co.kr/rss/news.xml")).success).toBe(true);
   expect(FeedListSchema.safeParse(list("http://127.0.0.1:8080/feed")).success).toBe(true);
   expect(FeedListSchema.safeParse(list("http://www.yna.co.kr/rss/news.xml")).success).toBe(false);
+});
+
+test("an existing article receives corrections from its outlet without changing original attribution or counting another insertion", async () => {
+  const f = await feeds([
+    { id: "a.xml", outlet: "가신문" },
+    { id: "b.xml", outlet: "나일보" },
+  ]);
+  const url = "https://a.example/corrected";
+  const at = ago(2);
+  f.state.news["a.xml"] = rss([{ title: "초판", summary: "초판 요약", url, at }]);
+  f.state.news["b.xml"] = rss([]);
+  const collect = () => collectFeeds(f.env, AbortSignal.timeout(10000));
+  expect((await collect()).inserted).toBe(1);
+  f.state.news["a.xml"] = rss([{ title: "정정 기사", summary: "정정 요약", url, at: ago(1) }]);
+  f.state.news["b.xml"] = rss([{ title: "타 매체 제목", summary: "다른 요약", url, at: ago(0.5) }]);
+  expect((await collect()).inserted).toBe(0);
+  expect(f.rows()).toEqual([{ url, title: "정정 기사", summary: "정정 요약", outlet: "가신문" }]);
+  using db = new Database(join(f.env.BLOG_DATA_DIR, "feeds.sqlite"), { readonly: true });
+  expect(db.query("SELECT category,published_at FROM feed_items").get()).toEqual({
+    category: "society",
+    published_at: Date.parse(at.toUTCString()),
+  });
+});
+
+test("the issued daily summary distinguishes failing and stale feeds of one outlet, omits transient and recovered issues, and never prints a service address", async () => {
+  const f = await feeds([
+    { id: "fresh.xml", outlet: "한신문" },
+    { id: "missing.xml?token=private-query", outlet: "한신문" },
+    { id: "old.xml", outlet: "한신문" },
+    { id: "ministry.xml", outlet: "부처", official: true },
+  ]);
+  const t = await telegram({ files: true });
+  const env = {
+    ...f.env,
+    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
+  };
+  const collect = () => collectFeeds(env, AbortSignal.timeout(10000));
+  const now = new Date();
+  const day = kstDay(now);
+  await Bun.write(
+    join(env.BLOG_DATA_DIR, "runs.jsonl"),
+    JSON.stringify({
+      at: now.toISOString(),
+      command: "daily",
+      status: "succeeded",
+      ms: 1,
+      events: [],
+    }) + "\n",
+  );
+  // The pre-health schema, already holding an article, must also support a digest before collection.
+  {
+    using old = new Database(join(env.BLOG_DATA_DIR, "feeds.sqlite"), { create: true });
+    old.run(
+      "CREATE TABLE feed_items (url TEXT PRIMARY KEY,outlet TEXT NOT NULL,category TEXT NOT NULL,title TEXT NOT NULL,summary TEXT NOT NULL,published_at INTEGER NOT NULL,fetched_at INTEGER NOT NULL) STRICT",
+    );
+    old.run(
+      "INSERT INTO feed_items VALUES ('https://a.example/saved','한신문','society','보존 기사','요약',?,?)",
+      [now.getTime(), now.getTime()],
+    );
+  }
+  await reportRuns(day, env);
+  f.state.news["fresh.xml"] = rss([
+    { title: "새 기사", url: "https://a.example/fresh", at: ago(1) },
+  ]);
+  f.state.news["old.xml"] = rss([
+    { title: "오래된 기사", url: "https://a.example/old", at: ago(30) },
+  ]);
+  f.state.news["ministry.xml"] = rss([]);
+  await collect();
+  await reportRuns(day, env);
+  expect(t.messages.every((m) => !m.text.includes("피드"))).toBe(true);
+  const configured = await Bun.file(env.FEED_CONFIG_PATH).text();
+  await Bun.write(env.FEED_CONFIG_PATH, configured.replace("private-query", "rotated-query"));
+  await collect();
+  await collect();
+  expect(t.messages).toHaveLength(2);
+  await reportRuns(day, env);
+  const message = t.messages.at(-1)?.text ?? "";
+  expect(message).toContain("지속 피드 문제 2개");
+  expect(message).toContain("http-404");
+  expect(message).toContain("기사 갱신 지연");
+  expect(message).not.toContain("부처");
+  expect(message).not.toContain("private-query");
+  expect(message).not.toContain("rotated-query");
+  expect(message).not.toContain("http://");
+  expect(f.rows().map((x) => x.url)).toContain("https://a.example/saved");
+  f.state.news["missing.xml"] = f.state.news["fresh.xml"];
+  f.state.news["old.xml"] = f.state.news["fresh.xml"];
+  await collect();
+  await reportRuns(day, env);
+  expect(t.messages.at(-1)?.text).not.toContain("피드");
+});
+
+test("a corrupt optional feed database still allows the normal daily summary through", async () => {
+  const t = await telegram({ files: true });
+  const now = new Date();
+  await Bun.write(
+    join(t.env.BLOG_DATA_DIR, "runs.jsonl"),
+    JSON.stringify({
+      at: now.toISOString(),
+      command: "daily",
+      status: "succeeded",
+      ms: 1,
+      events: [],
+    }) + "\n",
+  );
+  await Bun.write(join(t.env.BLOG_DATA_DIR, "feeds.sqlite"), "not a database");
+  await reportRuns(kstDay(now), t.env);
+  expect(t.messages).toHaveLength(1);
+  expect(t.messages[0]?.text).toContain("발행 실행 1회");
+  expect(t.messages[0]?.text).not.toContain("피드");
 });

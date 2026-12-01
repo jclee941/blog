@@ -4,8 +4,10 @@ import { z } from "zod";
 import type { Settings } from "./config";
 import { kstDay } from "./digest";
 import { request, WorkerError } from "./http";
-import { readRuns } from "./runlog";
+import { sustainedFeedIssues } from "./feeds";
+import { readRuns, record } from "./runlog";
 import type { Run } from "./runlog";
+import { CATEGORY_NAMES } from "./wordpress";
 
 // Scheduled commands report their outcome to the operator's Telegram chat (Secret blog-telegram,
 // the same chat as the visitor report). An outage is told once when it starts, again only when
@@ -21,6 +23,12 @@ const OpenFailureSchema = z.strictObject({ code: z.string(), since: z.string() }
 const StateSchema = z.record(z.string(), OpenFailureSchema);
 type State = z.infer<typeof StateSchema>;
 
+const jobLabels: Readonly<Record<string, string>> = {
+  daily: "정기 발행",
+  digest: "하루 정리",
+  "daily-model": "주 모델 요청",
+};
+
 export async function reportOutcome(
   command: string,
   outcome: Outcome,
@@ -33,19 +41,31 @@ export async function reportOutcome(
     ? StateSchema.parse(JSON.parse(readFileSync(path, "utf8")))
     : {};
   const open = state[command];
+  const label = jobLabels[command] ?? command;
+  const now = koreanTime(Date.now());
   let text: string;
   let next: State;
   if (outcome.ok) {
     if (!open) return;
-    text = `[오늘의 온도] ${command} 복구: ${open.since}부터 이어진 ${open.code} 실패가 끝났습니다.`;
+    text = [
+      `오늘의 온도 · ${label} 복구`,
+      `복구  ${now}`,
+      `발생  ${open.since}`,
+      `이전 오류  ${open.code}`,
+    ].join("\n");
     next = Object.fromEntries(Object.entries(state).filter(([name]) => name !== command));
   } else {
     if (QUIET_CODES.has(outcome.code) || open?.code === outcome.code) return;
-    const since = open?.since ?? koreanTime(new Date());
+    const since = open?.since ?? now;
     text = [
-      `[오늘의 온도] ${command} 실패: ${outcome.code}`,
+      `오늘의 온도 · ${label} 실패`,
+      `발생  ${since}`,
+      `원인  ${outcome.code}`,
       ...(outcome.detail ? [outcome.detail] : []),
-      "같은 실패는 다시 알리지 않고, 복구되면 알립니다.",
+      "",
+      command === "daily-model"
+        ? "확인  주 모델 설정과 제공 중인 모델 목록"
+        : `확인  blog-${command} 작업 로그`,
     ].join("\n");
     next = { ...state, [command]: { code: outcome.code, since } };
   }
@@ -115,19 +135,39 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
   if (!chat) return;
   const summary = summarizeRuns(readRuns(env.BLOG_DATA_DIR), day);
   if (!summary.runs) return;
-  const list = (counts: Readonly<Record<string, number>>) =>
+  const causes = (counts: Readonly<Record<string, number>>, unit: string) =>
     Object.entries(counts)
       .toSorted(([, a], [, b]) => b - a)
-      .map(([code, count]) => `${code} ${count}`)
-      .join(", ");
+      .map(([code, count]) => `• ${code}  ${count}${unit}`);
   const rejected = Object.values(summary.rejections).reduce((sum, count) => sum + count, 0);
+  let issues: ReturnType<typeof sustainedFeedIssues> = [];
+  try {
+    issues = sustainedFeedIssues(env);
+  } catch {
+    record({ status: "warning", code: "feed-health-unavailable" });
+  }
+  const categoryLabels: Readonly<Record<string, string>> = CATEGORY_NAMES;
+  const feedSummary = issues
+    .slice(0, 5)
+    .map(
+      ({ id, outlet, category, code, streak }) =>
+        `• ${outlet} · ${categoryLabels[category] ?? category} (${id.slice(0, 8)})\n  ${code === "stale" ? "기사 갱신 지연" : code} · ${streak}회 연속`,
+    );
   await sendTelegram(
     chat,
     [
-      `[오늘의 온도] ${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 발행 실행 ${summary.runs}회: 성공 ${summary.succeeded}, 건너뜀 ${summary.skipped}, 실패 ${summary.failed}`,
-      ...(summary.failed ? [`실패: ${list(summary.failures)}`] : []),
-      ...(rejected ? [`탈락한 후보 ${rejected}건: ${list(summary.rejections)}`] : []),
-      `보조 모델 응답 ${summary.fallbackAnswers}회, 주 모델 시간 초과 ${summary.primaryTimeouts}회, 가장 느린 호출 ${Math.round(summary.slowestCallMs / 1000)}초`,
+      `오늘의 온도 · ${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 발행 요약`,
+      `발행 실행 ${summary.runs}회`,
+      `성공 ${summary.succeeded}회 · 건너뜀 ${summary.skipped}회 · 실패 ${summary.failed}회`,
+      ...(summary.failed ? ["", "실패 원인", ...causes(summary.failures, "회")] : []),
+      ...(rejected
+        ? ["", `후보·단계 탈락 ${rejected}건`, ...causes(summary.rejections, "건")]
+        : []),
+      "",
+      `보조 모델 응답 ${summary.fallbackAnswers}회 · 주 모델 시간 초과 ${summary.primaryTimeouts}회`,
+      `가장 긴 호출 ${Math.round(summary.slowestCallMs / 1000)}초`,
+      ...(issues.length ? ["", `지속 피드 문제 ${issues.length}개`, ...feedSummary] : []),
+      ...(issues.length > feedSummary.length ? [`외 ${issues.length - feedSummary.length}개`] : []),
     ].join("\n"),
     env,
   );
@@ -167,13 +207,5 @@ export function telegramChat(dir: string) {
   return token && id ? { token, id, thread: value("TELEGRAM_THREAD_ID") } : null;
 }
 
-function koreanTime(date: Date): string {
-  return new Intl.DateTimeFormat("ko-KR", {
-    timeZone: "Asia/Seoul",
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(date);
-}
+export const koreanTime = (ms: number) =>
+  new Date(ms + 9 * 3600_000).toISOString().slice(0, 19).replace("T", " ") + " KST";

@@ -30,7 +30,12 @@ test("an outage alerts once per code, stays quiet on repeats and alerts its reco
   expect(
     t.messages.map((m) => ["http-network-or-redirect", "http-500"].find((c) => m.text.includes(c))),
   ).toEqual(["http-network-or-redirect", "http-500", "http-500"]);
-  expect(t.messages[0]?.text).toContain("host");
+  const first = t.messages[0]?.text.split("\n") ?? [];
+  expect(first[0]).toContain("정기 발행 실패");
+  expect(first).toContain("원인  http-network-or-redirect");
+  expect(first).toContain("host");
+  expect(first.some((line) => line.startsWith("발생  "))).toBe(true);
+  expect(t.messages[2]?.text).toContain("이전 오류  http-500");
   expect(new Set(t.paths)).toEqual(new Set(["/botfixture-token/sendMessage"]));
   expect(await Bun.file(t.state).json()).toEqual({});
 });
@@ -104,6 +109,9 @@ test("a daily run leaves a record that the runs command and the evening summary 
   await reportRuns(today, { ...t.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR });
   await reportRuns("2000-01-01", { ...t.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR });
   expect(t.messages).toHaveLength(before + 1);
+  const message = t.messages.at(-1)?.text.split("\n") ?? [];
+  expect(message).toContain("성공 1회 · 건너뜀 0회 · 실패 1회");
+  expect(message).toContain("• http-429  1회");
 });
 
 test("a post written by a fallback because the gateway refused LLM_MODEL alerts once with the served ids", async () => {
