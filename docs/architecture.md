@@ -145,6 +145,11 @@ post (search term `앤트로픽 상장`) is a different story from the SpaceX st
 `앤트로픽` as a tag, and a per-word tag match would block every story about that company. Google News
 links are redirect URLs until decoded, so the URL rule only matches Trends news links.
 
+On a published article, WordPress can link to an earlier report from the previous 48 hours
+when their subjects match and the current article cites an additional numerical detail.
+The note quotes the current article's sentence and links to its source. It is rendered at
+read time and does not change which articles the worker publishes.
+
 Each candidate is prepared, generated and validated inside its own failure boundary: a
 candidate-local failure rejects that topic and the next one is tried. If every rejection was
 transient the job throws `all-candidates-transient` and stays retryable; otherwise exhaustion ends
@@ -369,10 +374,12 @@ model call. Key `digest:YYYY-MM-DD` (Korean day) publishes one post titled
 `오늘의 온도 하루 정리 - M월 D일` with slug `digest-YYYY-MM-DD` in category `digest` (하루 정리):
 a `오늘 가장 많이 찾은 소식` list of the (at most three) posts with the highest trend search count,
 the day's articles grouped by category (largest group first), each with its link and
-description and a `<분야> 글 더 보기` link to `/category/<slug>/`, a closing `/subscribe/` link,
+description and a `<분야> 글 더 보기` link to `/category/<slug>/`,
 and the featured image of the most searched one as cover. Fewer than three
 published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
 The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
+WordPress adds the digest subscription links to web and feed views, including older digests.
+Regular articles carry the same AI disclosure and editorial links on the website and in full-text feeds.
 CronJob `opendata` runs `bun automation/cli.ts opendata` at 06:40 and 20:40 (`40 6,20 * * *`,
 `Asia/Seoul`, active deadline 900 seconds). It reads 청약홈 and 한국주택금융공사 data from data.go.kr
 with the key of Secret `blog-opendata` and stores four HTML blocks in WordPress through

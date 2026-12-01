@@ -509,16 +509,34 @@ add_action('generate_after_entry_content', function () {
 	<?php
 }, 4);
 
-// Subscribe block: full feed, the post's own category feed (calmer, the site posts several times a day),
-// and the /subscribe/ page that explains feed readers. Above the AI disclosure and the banner.
+// Digests carry their subscription links in the body, including in feeds.
+function bm_digest_subscription(string $content): string {
+	$legacy = '<p>매일 저녁 하루 정리를 받아 보고 싶다면 <a href="/subscribe/">구독 안내</a>를 확인해 보세요.</p>';
+	$content = str_replace($legacy, '', $content);
+	if (str_contains($content, '<p class="bm-digest-subscribe">')) {
+		return $content;
+	}
+	return rtrim($content) . "\n" . sprintf(
+		'<p class="bm-digest-subscribe">매일 아침 7시와 저녁 7시 무렵에 주제를 고릅니다. 그날 발행한 글이 3편 이상이면 저녁에 하루 정리를 올립니다. <a href="%s">하루 정리 RSS 구독</a> · <a href="%s">전체 글 RSS 구독</a> · <a href="%s">구독 방법 보기</a></p>',
+		esc_url(home_url('/category/digest/feed/')), esc_url(get_feed_link()), esc_url(home_url('/subscribe/'))
+	);
+}
+
+add_filter('the_content', function ($content) {
+	if (!is_singular('post') || !in_the_loop() || !is_main_query() || !has_category('digest') || post_password_required()) {
+		return $content;
+	}
+	return bm_digest_subscription($content);
+}, 20);
+
 add_action('generate_after_entry_content', function () {
-	if (!is_singular('post')) {
+	if (!is_singular('post') || has_category('digest')) {
 		return;
 	}
 	$categories = get_the_category();
 	$category = $categories ? $categories[0] : null;
 	echo '<aside class="bm-subscribe" aria-labelledby="bm-subscribe-title"><h2 id="bm-subscribe-title">구독하기</h2>',
-		'<p>새 글은 하루 여러 번 올라옵니다. 피드 리더(RSS)에 등록하면 새 글을 놓치지 않고 모아 볼 수 있습니다.</p><div class="bm-subscribe__links">',
+		'<p>매일 아침 7시와 저녁 7시 무렵에 주제를 고릅니다. 새 글이 나오면 RSS로 받아 볼 수 있습니다. 하루 정리는 그날 발행한 글이 3편 이상일 때 올립니다.</p><div class="bm-subscribe__links">',
 		'<a class="bm-subscribe__primary" href="', esc_url(get_feed_link()), '">전체 글 RSS 구독</a>';
 	if ($category instanceof WP_Term) {
 		printf(
@@ -640,17 +658,35 @@ add_action('generate_after_entry_content', function () {
 	echo '</div></aside>';
 }, 3);
 
-add_action('generate_after_entry_content', function () {
-	if (!is_singular('post')) {
-		return;
-	}
-	$about = get_page_by_path('about');
-	printf(
-		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요.%s <a href="%s">잘못된 내용 알리기</a></p>',
-		$about instanceof WP_Post ? ' <a href="' . esc_url(get_permalink($about)) . '">편집 원칙 보기</a>' : '',
-		esc_url(home_url('/contact/'))
+function bm_article_disclosure(): string {
+	return sprintf(
+		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
+		esc_url(home_url('/about/')), esc_url(home_url('/contact/'))
 	);
+}
+
+add_action('generate_after_entry_content', function () {
+	if (is_singular('post') && !has_category('digest') && !post_password_required()) {
+		echo bm_article_disclosure(); // phpcs:ignore -- URLs escaped in bm_article_disclosure().
+	}
 }, 5);
+
+function bm_feed_footer(string $content): string {
+	if (get_post_type() !== 'post' || post_password_required()) {
+		return $content;
+	}
+	if (has_category('digest')) {
+		// The worker stores category links relative to the site; readers open feeds on other hosts.
+		$content = str_replace('href="/category/', 'href="' . esc_url(home_url('/category/')), $content);
+		return bm_digest_subscription($content);
+	}
+	$disclosure = bm_article_disclosure();
+	return str_contains($content, $disclosure) ? $content : $content . "\n" . $disclosure;
+}
+add_filter('the_content_feed', 'bm_feed_footer');
+add_filter('the_excerpt_rss', function ($excerpt) {
+	return get_option('rss_use_excerpt') || is_feed('rss') ? bm_feed_footer($excerpt) : $excerpt;
+});
 
 // Coupang Partners dynamic banner (carousel, tracking code AF4097691) under each post, with the
 // disclosure the Fair Trade Commission requires next to affiliate links. Width 100% so the widget

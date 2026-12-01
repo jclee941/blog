@@ -103,6 +103,7 @@ configMapGenerator:
       - wordpress/blog-calculator.php
       - wordpress/blog-hardening.php
       - wordpress/blog-magazine.php
+      - wordpress/blog-followup.php
       - wordpress/blog-opendata.php
       - wordpress/blog-magazine.css
   - name: blog-wordpress-php
