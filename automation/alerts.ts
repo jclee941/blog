@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Settings } from "./config";
 import { kstDay } from "./digest";
-import { requestBytes } from "./http";
+import { request, WorkerError } from "./http";
 import { readRuns } from "./runlog";
 import type { Run } from "./runlog";
 
@@ -50,7 +50,7 @@ export async function reportOutcome(
     next = { ...state, [command]: { code: outcome.code, since } };
   }
   // Remember the alert only after Telegram took it, so a failed send is tried on the next run.
-  await send(chat, text, env);
+  await sendTelegram(chat, text, env);
   writeFileSync(`${path}.tmp`, JSON.stringify(next));
   renameSync(`${path}.tmp`, path);
 }
@@ -121,7 +121,7 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
       .map(([code, count]) => `${code} ${count}`)
       .join(", ");
   const rejected = Object.values(summary.rejections).reduce((sum, count) => sum + count, 0);
-  await send(
+  await sendTelegram(
     chat,
     [
       `[오늘의 온도] ${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 발행 실행 ${summary.runs}회: 성공 ${summary.succeeded}, 건너뜀 ${summary.skipped}, 실패 ${summary.failed}`,
@@ -135,8 +135,8 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
 
 type Chat = NonNullable<ReturnType<typeof telegramChat>>;
 
-async function send(chat: Chat, text: string, env: Settings): Promise<void> {
-  await requestBytes(
+export async function sendTelegram(chat: Chat, text: string, env: Settings): Promise<void> {
+  const reply = await request(
     `${env.TELEGRAM_API_URL.replace(/\/$/, "")}/bot${chat.token}/sendMessage`,
     { timeout: 10_000, maxBytes: 100_000, signal: AbortSignal.timeout(15_000) },
     {
@@ -150,9 +150,14 @@ async function send(chat: Chat, text: string, env: Settings): Promise<void> {
       }),
     },
   );
+  try {
+    z.object({ ok: z.literal(true) }).parse(JSON.parse(reply));
+  } catch {
+    throw new WorkerError("telegram-unconfirmed", true);
+  }
 }
 
-function telegramChat(dir: string) {
+export function telegramChat(dir: string) {
   const value = (name: string) => {
     const file = join(dir, name);
     return existsSync(file) ? readFileSync(file, "utf8").trim() : "";

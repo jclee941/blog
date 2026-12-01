@@ -5,6 +5,7 @@ import { kstDay } from "./digest";
 import { request, WorkerError } from "./http";
 import { many } from "./rss";
 import { connect } from "./wordpress";
+import { reportOpenDataOutcomes } from "./opendata-alerts";
 
 const DAY_MS = 86_400_000;
 // An announcement this recent still has its reception, its result or its contract ahead.
@@ -800,16 +801,30 @@ export async function publishOpenData(env: Settings, signal: AbortSignal) {
   };
   const published: string[] = [];
   const failed: { block: string; code: string }[] = [];
-  for (const [block, build] of Object.entries(blocks)) {
+  const observedAt = new Map<string, number>();
+  try {
+    for (const [block, build] of Object.entries(blocks)) {
+      try {
+        await call(`/data/${block}`, { html: await build() });
+        published.push(block);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof WorkerError) failed.push({ block, code: error.code });
+        else if (error instanceof z.ZodError || error instanceof SyntaxError)
+          failed.push({ block, code: "invalid-external-data" });
+        else throw error;
+      }
+      observedAt.set(block, Date.now());
+    }
+  } finally {
+    // Keep completed publications visible even if a later block is interrupted.
     try {
-      await call(`/data/${block}`, { html: await build() });
-      published.push(block);
+      await reportOpenDataOutcomes({ published, failed }, env, observedAt);
     } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof WorkerError) failed.push({ block, code: error.code });
-      else if (error instanceof z.ZodError || error instanceof SyntaxError)
-        failed.push({ block, code: "invalid-external-data" });
-      else throw error;
+      console.error(
+        "Public data alert failed:",
+        error instanceof WorkerError ? error.code : "alert-state-error",
+      );
     }
   }
   if (!published.length) throw new WorkerError("opendata-unavailable", true);

@@ -346,6 +346,8 @@ export async function fixture() {
   );
   const env = settings({
     BLOG_DATA_DIR: join(root, "data"),
+    TELEGRAM_DIR: join(root, "no-telegram"),
+    TELEGRAM_API_URL: server.url.toString(),
     SOURCE_CONFIG_PATH: config,
     LLM_BASE_URL: server.url.toString().replace(/\/$/, ""),
     LLM_API_KEY: "fixture-only-key",
