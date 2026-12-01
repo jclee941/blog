@@ -55,7 +55,8 @@ function blog_calculator(string $kind, string $content = ''): string {
 			. '<table><caption>같은 조건의 상환 방식 비교</caption><thead><tr><th scope="col">상환 방식</th><th scope="col">첫 달 상환액</th><th scope="col">마지막 달 상환액</th><th scope="col">총 이자</th></tr></thead><tbody data-out="comparison"></tbody></table>'
 			. '<p>실제 선택할 수 있는 상환 방식은 대출 상품에 따라 다릅니다.</p>'
 			. '<details data-out="details"><summary data-out="schedule-label">연차별 상환 내역</summary>'
-			. '<table><caption>연차별 상환 내역</caption><thead><tr><th scope="col">연차</th><th scope="col">갚은 원금</th><th scope="col">낸 이자</th><th scope="col">남은 원금</th></tr></thead><tbody data-out="schedule"></tbody></table></details></div></form>';
+			. '<table><caption>연차별 상환 내역</caption><thead><tr><th scope="col">연차</th><th scope="col">갚은 원금</th><th scope="col">낸 이자</th><th scope="col">남은 원금</th></tr></thead><tbody data-out="schedule"></tbody></table></details>'
+			. '<button type="button" data-print-loan>결과 인쇄</button></div></form>';
 	} else {
 		$homeless = [[0, '주택 소유 또는 만 30세 미만 미혼 (0점)'], [2, '1년 미만 (2점)']];
 		$account = [[1, '6개월 미만 (1점)'], [2, '6개월 이상 1년 미만 (2점)']];
@@ -82,7 +83,10 @@ function blog_calculator(string $kind, string $content = ''): string {
 			. '<div><dt>청약통장(17점)</dt><dd data-out="account">-</dd></div>'
 			. '</dl></div></form>';
 	}
-	return $bridge . $form . '<noscript><p>계산기는 자바스크립트를 켜야 동작합니다. 아래 표로 직접 계산할 수 있습니다.</p></noscript><script>' . BLOG_CALCULATOR_JS . '</script>';
+	$fallback = $kind === 'loan'
+		? '<style>.bm-calc[data-calc="loan"] { display: none; }</style><p>자바스크립트가 꺼져 있습니다. 아래 금리표에서 연 이자율을 확인한 뒤 <a href="#loan-manual">월 상환액을 직접 계산하는 방법</a>을 따라 해 보세요.</p>'
+		: '<p>계산기는 자바스크립트를 켜야 동작합니다. 아래 표로 직접 계산할 수 있습니다.</p>';
+	return $bridge . $form . '<noscript>' . $fallback . '</noscript><script>' . BLOG_CALCULATOR_JS . '</script>';
 }
 
 const BLOG_CALCULATOR_JS = <<<'JS'
@@ -124,6 +128,21 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		heading.textContent = label;
 		for (const amount of amounts) row.appendChild(document.createElement("td")).textContent = won(amount);
 		return row;
+	}
+	function printLoan(form, result) {
+		const tables = form.querySelector('[data-out="tables"]');
+		if (form.hidden || tables.hidden) return;
+		const sheet = document.createElement("article");
+		sheet.className = "bm-loan-print";
+		sheet.hidden = true;
+		sheet.appendChild(document.createElement("h1")).textContent = "대출 상환 계산 결과";
+		sheet.appendChild(document.createElement("p")).textContent = `대출 원금 ${won(form.elements.amount.valueAsNumber * 10000)}`;
+		sheet.appendChild(document.createElement("p")).textContent = result.getAttribute("aria-label");
+		sheet.append(tables.querySelector("table").cloneNode(true));
+		sheet.appendChild(document.createElement("p")).textContent = "같은 금리가 만기까지 유지된다고 가정한 추정액입니다. 실제 상환액은 우대금리, 납입일, 수수료에 따라 달라질 수 있습니다.";
+		document.body.append(sheet);
+		window.addEventListener("afterprint", () => sheet.remove(), { once: true });
+		window.print();
 	}
 	function scoreComparison(table) {
 		const rows = Array.from(table.querySelectorAll("tbody tr"), (row) => {
@@ -352,6 +371,10 @@ const BLOG_CALCULATOR_JS = <<<'JS'
 		});
 		if (form.dataset.calc === "loan") {
 			bindPlanPrice(form, run);
+			form.querySelector("[data-print-loan]").addEventListener("click", () => {
+				run();
+				printLoan(form, result);
+			});
 			// A rate in a data block fills the form when it is pressed.
 			document.addEventListener("click", (event) => {
 				const button = event.target instanceof Element ? event.target.closest("button[data-rate]") : null;
