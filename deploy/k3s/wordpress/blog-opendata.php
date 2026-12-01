@@ -152,6 +152,87 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	update();
 })();
 </script>
+<template><details class="bm-schedule-calendar">
+	<summary>달력에 저장</summary>
+	<fieldset><legend>저장할 일정 선택</legend></fieldset>
+	<button type="button" disabled>선택한 일정 다운로드 (.ics)</button>
+</details></template>
+<script>
+(() => {
+	const script = document.currentScript;
+	const template = script.previousElementSibling;
+	const encoder = new TextEncoder();
+
+	function escapeText(text) {
+		return text.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/[;,]/g, '\\$&');
+	}
+	// RFC 5545 counts UTF-8 octets, including the space at the start of each continuation.
+	function fold(line) {
+		let folded = '';
+		let width = 0;
+		for (const character of line) {
+			const bytes = encoder.encode(character).length;
+			if (width + bytes > 75) {
+				folded += '\r\n ';
+				width = 1;
+			}
+			folded += character;
+			width += bytes;
+		}
+		return folded;
+	}
+	function download(card, events) {
+		const {complexName, complexKey, asOf} = card.dataset;
+		const notice = card.querySelector('h3 a[href]');
+		const source = notice && /^https?:$/.test(notice.protocol) ? notice.href : '';
+		const description = '자료: 한국부동산원 청약홈 · ' + asOf + ' (KST) 기준'
+			+ (source ? '\n모집공고: ' + source : '\n청약홈에서 모집공고를 확인하세요.');
+		const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+		const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//오늘의 온도//청약 일정//KO'];
+		for (const {row, title} of events) {
+			const {eventKey, start, end} = row.dataset;
+			const exclusive = new Date(end + 'T00:00:00Z');
+			exclusive.setUTCDate(exclusive.getUTCDate() + 1);
+			lines.push('BEGIN:VEVENT', 'UID:' + complexKey + '.' + eventKey + '@blog.jclee.me',
+				'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + start.replaceAll('-', ''),
+				'DTEND;VALUE=DATE:' + exclusive.toISOString().slice(0, 10).replaceAll('-', ''),
+				'SUMMARY:' + escapeText(complexName + ' · ' + title),
+				'DESCRIPTION:' + escapeText(description));
+			if (source) lines.push('URL:' + source);
+			lines.push('END:VEVENT');
+		}
+		lines.push('END:VCALENDAR');
+		const file = new Blob([lines.map(fold).join('\r\n') + '\r\n'], {type: 'text/calendar;charset=utf-8'});
+		const link = document.createElement('a');
+		link.href = URL.createObjectURL(file);
+		link.download = complexName + ' 청약 일정.ics';
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+	}
+
+	for (const card of script.parentElement.querySelectorAll('.bm-apt[data-complex-key][data-complex-name][data-as-of]')) {
+		const rows = card.querySelectorAll('dl > div[data-event-key][data-start][data-end]');
+		if (!rows.length) continue;
+		const details = template.content.firstElementChild.cloneNode(true);
+		const fieldset = details.querySelector('fieldset');
+		const button = details.querySelector('button');
+		const events = Array.from(rows, row => {
+			const title = row.querySelector('dt').textContent;
+			const label = document.createElement('label');
+			const checkbox = document.createElement('input');
+			checkbox.type = 'checkbox';
+			label.append(checkbox, ' ' + title + ' · ' + row.querySelector('dd').textContent);
+			fieldset.append(label);
+			return {row, title, checkbox};
+		});
+		fieldset.addEventListener('change', () => {
+			button.disabled = !events.some(event => event.checkbox.checked);
+		});
+		button.addEventListener('click', () => download(card, events.filter(event => event.checkbox.checked)));
+		card.append(details);
+	}
+})();
+</script>
 HTML;
 
 function blog_data_search_page(string $slug): ?WP_Post {

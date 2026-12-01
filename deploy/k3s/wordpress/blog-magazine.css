@@ -1733,6 +1733,44 @@ body .grid-container {
   color: var(--bm-accent-ink);
   font-weight: 700;
 }
+.bm-schedule-calendar {
+  margin-top: var(--bm-s3);
+  border-top: 1px solid var(--bm-line);
+  font-size: var(--bm-fs-sm);
+}
+.bm-schedule-calendar summary {
+  padding-block: var(--bm-s3);
+  font-weight: 700;
+  color: var(--bm-accent-ink);
+  cursor: pointer;
+}
+.bm-schedule-calendar fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.bm-schedule-calendar label {
+  display: flex;
+  align-items: center;
+  gap: var(--bm-s2);
+  min-height: 44px;
+  cursor: pointer;
+}
+.bm-schedule-calendar button {
+  min-height: 44px;
+  margin-top: var(--bm-s2);
+  padding: var(--bm-s2) var(--bm-s4);
+  border-radius: var(--bm-r-sm);
+  background: var(--bm-accent-ink);
+  color: var(--bm-on-accent);
+  font: inherit;
+}
+.bm-schedule-calendar button:disabled {
+  background: var(--bm-surface);
+  color: var(--bm-ink-3);
+  cursor: default;
+}
 .bm-apt dl {
   display: grid;
   gap: var(--bm-s1);
