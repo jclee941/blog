@@ -308,8 +308,11 @@ matches. Previous and next article links use the same excluded categories as the
 The 22:00 KST visitor report tracks both pilot articles (Jamsil and Gochang), the three tool
 pages, and one eligible article per publication day. It checks the same URLs at 7 and 14 days,
 records the actual inspection date in WordPress, and reports Search Console visibility and GA4
-article-to-tool clicks by destination. The first full 28-day window starts the day after the pilot
-is enrolled and is evaluated after the search reporting delay.
+article-to-tool clicks by destination. Both the seven-day and 28-day search windows end on the
+latest confirmed Search Console reporting date. The first full 28-day pilot window starts the
+day after enrollment and can be saved once its last date is final. GA4 tool-click counts cover
+only dates on or after tracking began on December 1, 2026. Earlier windows show that measurement
+had not started.
 
 ## Exported storage interface
 
