@@ -4,6 +4,7 @@
  * Description: Keeps the HTML blocks the worker builds from data.go.kr (subscription schedule, winning scores, policy loan rates) and shows one where a page says [blog_data name="..."]. The worker stores a block with POST /wp-json/blog/v1/data/<name> (automation/opendata.ts); the page around it carries the explanation. Styles live in blog-magazine.css.
  */
 
+const BLOG_SUPPLY_REGIONS = ['서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
 // The blocks the worker sends; any other name is refused.
 const BLOG_DATA_BLOCKS = ['housing-schedule', 'housing-scores', 'loan-didimdol', 'loan-jeonse'];
 
@@ -30,7 +31,7 @@ function blog_data_search_key(string $text): string {
 }
 
 // The schedule puts this week's cards first. Keep its first destination for each notice.
-function blog_data_complex_index(string $html): array {
+function blog_data_complex_index(string $html, string $prefix = 'housing-'): array {
 	$tags = new WP_HTML_Tag_Processor($html);
 	$entries = [];
 	while ($tags->next_tag()) {
@@ -40,7 +41,7 @@ function blog_data_complex_index(string $html): array {
 		}
 		$id = $tags->get_attribute('id');
 		$key = $tags->get_attribute('data-complex-key');
-		if (is_string($key) && $key !== '' && is_string($id) && preg_match('/^housing-[a-z0-9-]+$/D', $id)) {
+		if (is_string($key) && $key !== '' && is_string($id) && str_starts_with($id, $prefix) && preg_match('/^housing-[a-z0-9-]+$/D', $id)) {
 			$entries[$key . ':' . blog_data_search_key($name)] ??= ['name' => $name, 'key' => $key, 'id' => $id];
 		}
 	}
@@ -80,8 +81,9 @@ add_shortcode('blog_data', static function ($atts): string {
 	$rateTarget = is_page('loan-calculator') && in_array($name, ['loan-didimdol', 'loan-jeonse'], true)
 		? ' id="' . esc_attr($name) . '"' : '';
 	return $block === null ? '' : sprintf(
-		'<div class="bm-data"%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
+		'<div class="bm-data"%s%s>%s<p class="bm-data__checked">%s 확인</p>%s</div>',
 		$rateTarget,
+		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', BLOG_SUPPLY_REGIONS)) . '"' : '',
 		$block['html'],
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
 		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
@@ -103,7 +105,11 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 
 	const cards = lists.map(list => [...list.querySelectorAll('.bm-apt')]);
 	const regions = new Set(cards.flat().map(card => card.dataset.supplyRegion));
-	if (!regions.size || [...regions].some(region => !region)) return;
+	if ([...regions].some(region => !region)) return;
+	const fromUrl = () => new URL(location.href).searchParams.get('region') || '';
+	const initial = fromUrl();
+	if (block.dataset.regions.split(' ').includes(initial)) regions.add(initial);
+	if (!regions.size) return;
 
 	const filter = script.previousElementSibling.content.firstElementChild;
 	const select = filter.querySelector('select');
@@ -141,15 +147,28 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		const target = document.getElementById(location.hash.slice(1));
 		if (target && target.hidden && cards.some(week => week.includes(target))) {
 			select.value = '';
+			writeRegion();
 			update();
 			target.scrollIntoView();
 		}
 	}
 	nav.after(filter);
-	select.addEventListener('change', update);
+	function writeRegion() {
+		const url = new URL(location.href);
+		if (select.value) url.searchParams.set('region', select.value);
+		else url.searchParams.delete('region');
+		history.replaceState(history.state, '', url);
+	}
+	function restore() {
+		select.value = regions.has(fromUrl()) ? fromUrl() : '';
+		update();
+		revealTarget();
+	}
+	select.addEventListener('change', () => { update(); writeRegion(); });
 	window.addEventListener('hashchange', revealTarget);
-	window.addEventListener('pageshow', () => { update(); revealTarget(); });
-	update();
+	window.addEventListener('pageshow', restore);
+	window.addEventListener('popstate', restore);
+	restore();
 })();
 </script>
 <template><details class="bm-schedule-calendar">
@@ -162,6 +181,7 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 	const script = document.currentScript;
 	const template = script.previousElementSibling;
 	const encoder = new TextEncoder();
+	const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Seoul'}).format(new Date());
 
 	function escapeText(text) {
 		return text.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/[;,]/g, '\\$&');
@@ -221,7 +241,8 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 			const label = document.createElement('label');
 			const checkbox = document.createElement('input');
 			checkbox.type = 'checkbox';
-			label.append(checkbox, ' ' + title + ' · ' + row.querySelector('dd').textContent);
+			const ended = row.dataset.end < today ? ' (종료)' : '';
+			label.append(checkbox, ' ' + title + ' · ' + row.querySelector('dd').textContent + ended);
 			fieldset.append(label);
 			return {row, title, checkbox};
 		});
@@ -240,14 +261,76 @@ function blog_data_search_page(string $slug): ?WP_Post {
 	return $page instanceof WP_Post && $page->post_status === 'publish' && $page->post_password === '' ? $page : null;
 }
 
+function blog_data_search_region(string $query): ?string {
+	foreach (BLOG_SUPPLY_REGIONS as $region) {
+		if ($query === $region . '청약일정' || $query === $region . '아파트청약일정') {
+			return $region;
+		}
+	}
+	return null;
+}
+
 function blog_data_search_tool(string $query): ?WP_Post {
 	$slug = match ($query) {
 		'청약일정', '아파트청약일정' => 'housing-subscription-schedule',
-		'청약가점계산기' => 'housing-subscription-score',
-		'대출이자계산기' => 'loan-calculator',
-		default => null,
+		'청약가점계산기', '청약점수계산기', '청약가점계산' => 'housing-subscription-score',
+		'대출이자계산기', '상환액계산기', '대출상환액계산기', '월상환액계산기' => 'loan-calculator',
+		default => blog_data_search_region($query) ? 'housing-subscription-schedule' : null,
 	};
 	return $slug === null ? null : blog_data_search_page($slug);
+}
+
+function blog_data_complex_results(string $query): array {
+	$sections = [
+		'housing-schedule' => ['housing-subscription-schedule', '청약 일정'],
+		'housing-scores' => ['housing-subscription-score', '당첨 가점'],
+	];
+	$prefix = '';
+	if (preg_match('/^(.+?)\s*(청약\s*일정|일정|당첨자\s*발표|당첨\s*발표|발표|당첨\s*가점|가점)$/u', $query, $parts)) {
+		$query = trim($parts[1]);
+		$intent = blog_data_search_key($parts[2]);
+		if (str_ends_with($intent, '가점')) {
+			unset($sections['housing-schedule']);
+		} else {
+			unset($sections['housing-scores']);
+			if (str_ends_with($intent, '발표')) {
+				$prefix = 'housing-winners-';
+				$sections['housing-schedule'][1] = '당첨자 발표';
+			} else {
+				$prefix = 'housing-week-';
+			}
+		}
+	}
+	$key = blog_data_search_key($query);
+	$tokens = preg_split('/\s+/u', strtolower($query), -1, PREG_SPLIT_NO_EMPTY);
+	$exact = $partial = [];
+	foreach ($sections as $block => [$slug, $label]) {
+		$page = blog_data_search_page($slug);
+		$data = blog_data_block($block);
+		if ($page === null || $data === null) {
+			continue;
+		}
+		// A notice can occur in several sections. Older stored indexes retain only the first row.
+		$entries = $prefix !== '' ? blog_data_complex_index($data['html'], $prefix)
+			: ($data['complexes'] ?? blog_data_complex_index($data['html']));
+		foreach ($entries as $entry) {
+			$name = blog_data_search_key($entry['name']);
+			if (ctype_digit($key)) {
+				if (!in_array($key, explode('-', $entry['key']), true)) {
+					continue;
+				}
+			} elseif (!$tokens || array_filter($tokens, static fn ($token) => !str_contains($name, $token))) {
+				continue;
+			}
+			$link = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . ' · ' . $label];
+			if ($name === $key) {
+				$exact[] = $link;
+			} else {
+				$partial[] = $link;
+			}
+		}
+	}
+	return array_merge($exact, $partial);
 }
 
 // Exclude the promoted page in SQL so later native pages and their counts stay consistent.
@@ -265,30 +348,18 @@ add_action('generate_before_main_content', static function () {
 	if (!is_main_query() || !is_search() || is_paged()) {
 		return;
 	}
-	$query = blog_data_search_key(get_search_query(false));
+	$raw = trim(get_search_query(false));
+	$query = blog_data_search_key($raw);
 	if ($query === '') {
 		return;
 	}
-	$links = [];
 	$tool = blog_data_search_tool($query);
 	if ($tool !== null) {
-		$links[] = [get_permalink($tool), get_the_title($tool)];
+		$region = blog_data_search_region($query);
+		$links = [[$region ? add_query_arg('region', rawurlencode($region), get_permalink($tool)) : get_permalink($tool),
+			($region ? $region . ' · ' : '') . get_the_title($tool)]];
 	} else {
-		foreach (['housing-schedule' => 'housing-subscription-schedule', 'housing-scores' => 'housing-subscription-score'] as $block => $slug) {
-			$page = blog_data_search_page($slug);
-			if ($page === null) {
-				continue;
-			}
-			foreach (blog_data_block($block)['complexes'] ?? [] as $entry) {
-				$matches = ctype_digit($query)
-					? in_array($query, explode('-', $entry['key']), true)
-					: str_contains(blog_data_search_key($entry['name']), $query);
-				if ($matches) {
-					$label = $block === 'housing-schedule' ? '청약 일정' : '당첨 가점';
-					$links[] = [get_permalink($page) . '#' . $entry['id'], $entry['name'] . ' · ' . $label];
-				}
-			}
-		}
+		$links = blog_data_complex_results($raw);
 	}
 	if (!$links) {
 		return;
@@ -302,6 +373,44 @@ add_action('generate_before_main_content', static function () {
 	echo '</ul></section>';
 	// GeneratePress invokes its empty-state template when only a data or promoted tool result exists.
 	add_filter('generate_do_template_part', static fn ($show, $template) => $show && $template !== 'none', 10, 2);
+});
+
+add_filter('generate_404_title', static fn () => '페이지를 찾을 수 없습니다');
+add_filter('generate_404_text', static fn () => '주소를 확인하거나 찾으려는 단지명이나 주제를 검색해 보세요.');
+
+add_action('generate_after_content', static function () {
+	global $wp_query;
+	$missing = is_404();
+	if (!$missing && !(is_search() && is_main_query() && $wp_query->post_count === 0)) {
+		return;
+	}
+	$query = $missing ? '' : blog_data_search_key(get_search_query(false));
+	$stock = str_contains($query, '공모주');
+	$housing = !$stock && (bool) preg_match('/청약|아파트|분양|단지|가점/u', $query);
+	$loan = (bool) preg_match('/대출|금리|상환|이자/u', $query);
+	echo '<nav aria-label="다른 페이지 찾기"><h2>', $housing ? '청약 정보를 찾으시나요?' : ($loan ? '대출 정보를 찾으시나요?' : '다른 페이지 둘러보기'), '</h2><ul>';
+	foreach (['housing-subscription-schedule', 'housing-subscription-score', 'loan-calculator'] as $slug) {
+		if ($stock || ($housing || $loan) && ($slug === 'loan-calculator' ? !$loan : !$housing)) {
+			continue;
+		}
+		$page = blog_data_search_page($slug);
+		if ($page !== null) {
+			echo '<li><a href="', esc_url(get_permalink($page)), '">', esc_html(get_the_title($page)), '</a></li>';
+		}
+	}
+	if ($missing) {
+		$latest = get_posts(['numberposts' => 1, 'post_status' => 'publish', 'has_password' => false]);
+		if ($latest) {
+			echo '<li>최신 글 · <a href="', esc_url(get_permalink($latest[0])), '">', esc_html(get_the_title($latest[0])), '</a></li>';
+		}
+	}
+	if ($stock) {
+		$category = get_category_by_slug('economy');
+		if ($category instanceof WP_Term) {
+			echo '<li><a href="', esc_url(get_category_link($category)), '">경제 기사 보기</a></li>';
+		}
+	}
+	echo '<li><a href="', esc_url(home_url('/')), '">홈에서 최신 글 보기</a></li></ul></nav>';
 });
 
 add_action('generate_before_main_content', static function () {

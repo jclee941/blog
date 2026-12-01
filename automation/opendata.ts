@@ -3,6 +3,7 @@ import { HttpUrlSchema } from "../src/core";
 import type { Settings } from "./config";
 import { kstDay } from "./digest";
 import { request, WorkerError } from "./http";
+import { record } from "./runlog";
 import { many } from "./rss";
 import { connect } from "./wordpress";
 import { reportOpenDataOutcomes } from "./opendata-alerts";
@@ -55,7 +56,8 @@ const dayOrNull = z
 const compactDay = z
   .string()
   .regex(/^\d{8}$/)
-  .transform((value) => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}`);
+  .transform((value) => `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}`)
+  .pipe(calendarDay);
 // The gateways write a number as a number, as digits in a string and as "-" for no value.
 const numberOrNull = z
   .union([z.number(), z.string()])
@@ -179,8 +181,16 @@ export type Complex = NonNullable<z.output<typeof AnnouncementSchema>>;
 // A floor plan: HOUSE_TY is the exclusive area and a plan letter ("084.9409A"), the amount its
 // highest sale price in units of 10,000 won.
 const ModelSchema = z
-  .object({ HOUSE_TY: z.string(), LTTOT_TOP_AMOUNT: numberOrNull })
-  .transform((row) => ({ type: row.HOUSE_TY.trim(), amount: row.LTTOT_TOP_AMOUNT }));
+  .object({ HOUSE_TY: z.string().trim().min(1), LTTOT_TOP_AMOUNT: numberOrNull })
+  .transform((row) => ({
+    type: row.HOUSE_TY,
+    amount:
+      row.LTTOT_TOP_AMOUNT !== null &&
+      Number.isSafeInteger(row.LTTOT_TOP_AMOUNT) &&
+      row.LTTOT_TOP_AMOUNT > 0
+        ? row.LTTOT_TOP_AMOUNT
+        : null,
+  }));
 const CompetitionSchema = z
   .object({
     HOUSE_TY: z.string(),
@@ -233,6 +243,8 @@ type RegionalScore = z.output<typeof RegionalScoreSchema>;
 const PageSchema = z.object({
   data: z.array(z.unknown()),
   matchCount: z.number().int().nonnegative(),
+  page: z.number().int().positive().optional(),
+  currentCount: z.number().int().nonnegative().optional(),
 });
 // apis.data.go.kr answers 200 with this document when it refuses a request (an unregistered key is
 // reason 30, a provider outage 04).
@@ -244,7 +256,7 @@ const RefusalSchema = z.object({
 // The newest applied rates: interest_<years>y_<income> per term and yearly income ceiling.
 const DidimdolSchema = z.object({
   response: z.object({
-    body: z.object({ item: many(z.object({ applyDy: compactDay }).catchall(z.string())) }),
+    body: z.object({ item: many(z.unknown()) }),
   }),
 });
 const LoanRateSchema = z.coerce.number().positive().max(30);
@@ -256,25 +268,40 @@ const JeonseSchema = z.object({
       items: z.preprocess(
         (value) => (value === "" ? {} : value),
         z.object({
-          item: many(
-            z
-              .object({
-                organId: z.string().trim().min(1),
-                bssYmdStart: compactDay,
-                bssYmdEnd: compactDay,
-                interest4_1: numberOrNull,
-              })
-              .transform((row) => ({
-                bank: row.organId,
-                week: { from: row.bssYmdStart, to: row.bssYmdEnd },
-                rate: row.interest4_1,
-              })),
-          ),
+          item: many(z.unknown()),
         }),
       ),
     }),
   }),
 });
+
+const JeonseRowSchema = z
+  .object({
+    organId: z.string().trim().min(1),
+    bssYmdStart: compactDay,
+    bssYmdEnd: compactDay,
+    interest4_1: numberOrNull,
+  })
+  .refine((row) => row.bssYmdStart <= row.bssYmdEnd);
+const DidimdolRowSchema = z
+  .object({ applyDy: compactDay })
+  .catchall(z.string())
+  .transform((row, ctx) => {
+    const rates = [];
+    for (const income of LOAN_INCOMES) {
+      const tier = [];
+      for (const years of LOAN_TERMS) {
+        const rate = LoanRateSchema.safeParse(row[`interest_${years}y_${income}`]);
+        if (!rate.success) {
+          ctx.addIssue({ code: "custom", message: "invalid tariff" });
+          return z.NEVER;
+        }
+        tier.push({ years, rate: rate.data });
+      }
+      rates.push({ income, tier });
+    }
+    return { applyDy: row.applyDy, rates };
+  });
 
 const html = Bun.escapeHTML;
 const utc = (day: Day) => Date.parse(`${day}T00:00:00Z`);
@@ -414,18 +441,21 @@ export function competition(rows: readonly CompetitionRow[]): Competition | null
 
 type Cutoffs = {
   readonly lowest: number;
-  readonly highest: number;
+  readonly highest: number | null;
   readonly plans: readonly { readonly plan: string; readonly lowest: number }[];
 };
 
 /** Winning scores for supply-area applicants, keeping distinct housing types separate. */
 export function cutoffs(rows: readonly ScoreRow[]): Cutoffs | null {
   const plans = new Map<string, number>();
-  let highest = 0;
+  let highest: number | null = 0;
   for (const row of rows) {
     if (row.residence !== "해당지역" || row.lowest === null || row.lowest <= 0) continue;
     plans.set(row.type, Math.min(plans.get(row.type) ?? row.lowest, row.lowest));
-    highest = Math.max(highest, row.highest ?? row.lowest);
+    highest =
+      highest !== null && row.highest !== null && row.highest >= row.lowest
+        ? Math.max(highest, row.highest)
+        : null;
   }
   if (!plans.size) return null;
   const labels = [...plans.keys()].map(planLabel);
@@ -441,15 +471,39 @@ export function cutoffs(rows: readonly ScoreRow[]): Cutoffs | null {
   };
 }
 
+function warnRejected(operation: string, received: number, used: number) {
+  if (used < received) {
+    record({
+      status: "warning",
+      code: "opendata-invalid-rows",
+      operation: operation.split("/").at(-1),
+      received,
+      used,
+      rejected: received - used,
+    });
+  }
+}
+
+function parsedRows<T extends z.ZodType>(
+  input: readonly unknown[],
+  schema: T,
+): NonNullable<z.output<T>>[] {
+  return input.flatMap((row) => {
+    const parsed = schema.safeParse(row);
+    return parsed.success && parsed.data != null ? [parsed.data] : [];
+  });
+}
+
 /** Every row of an odcloud operation that matches the conditions; a row that does not parse is skipped. */
 async function fetchRows<T extends z.ZodType>(
   operation: string,
   conditions: Readonly<Record<string, string>>,
   schema: T,
   { env, signal, key }: Context,
-): Promise<z.output<T>[]> {
-  const rows: z.output<T>[] = [];
+): Promise<NonNullable<z.output<T>>[]> {
+  const rows: NonNullable<z.output<T>>[] = [];
   let seen = 0;
+  let expected: number | undefined;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const query = new URLSearchParams({
       page: String(page),
@@ -462,14 +516,35 @@ async function fetchRows<T extends z.ZodType>(
       { headers: { Authorization: `Infuser ${key}` } },
     );
     const answer = PageSchema.parse(JSON.parse(body));
-    for (const row of answer.data) {
-      const parsed = schema.safeParse(row);
-      if (parsed.success) rows.push(parsed.data);
-    }
+    expected ??= answer.matchCount;
     seen += answer.data.length;
-    if (!answer.data.length || seen >= answer.matchCount) break;
+    rows.push(...parsedRows(answer.data, schema));
+    if (
+      (answer.page !== undefined && answer.page !== page) ||
+      (answer.currentCount !== undefined && answer.currentCount !== answer.data.length) ||
+      expected !== answer.matchCount ||
+      expected > PAGE_SIZE * MAX_PAGES ||
+      answer.data.length > PAGE_SIZE ||
+      seen > expected
+    )
+      break;
+    if (seen === expected) {
+      warnRejected(operation, seen, rows.length);
+      // Housing counts and competition totals depend on every component.
+      if (
+        rows.length < seen &&
+        (operation === APPLYHOME.announcements ||
+          operation === APPLYHOME.competition ||
+          !rows.length)
+      ) {
+        throw new WorkerError("opendata-invalid-rows", true);
+      }
+      return rows;
+    }
+    if (answer.data.length !== PAGE_SIZE) break;
   }
-  return rows;
+  warnRejected(operation, seen, rows.length);
+  throw new WorkerError("opendata-incomplete", true);
 }
 
 /**
@@ -503,13 +578,12 @@ async function fetchDocument(path: string, { env, signal, key }: Context): Promi
 const byComplex = (complex: Complex) => ({ "cond[HOUSE_MANAGE_NO::EQ]": complex.id });
 
 async function announcements(today: Day, context: Context): Promise<Complex[]> {
-  const rows = await fetchRows(
+  const complexes = await fetchRows(
     APPLYHOME.announcements,
     { "cond[RCRIT_PBLANC_DE::GTE]": addDays(today, -ANNOUNCED_WITHIN_DAYS) },
     AnnouncementSchema,
     context,
   );
-  const complexes = rows.filter((row) => row !== null);
   // Two months never pass without one announcement: an empty answer is a fault, not news.
   if (!complexes.length) throw new WorkerError("opendata-empty");
   return complexes;
@@ -555,7 +629,12 @@ function receptionStatus({ reception, phases }: Complex, today: Day) {
   return { state: "unknown", label: "세부 접수일 확인 필요" };
 }
 
-function complexCard(complex: Complex, price: string | null, today: Day, weekStart: Day): string {
+function complexCard(
+  complex: Complex,
+  models: readonly z.output<typeof ModelSchema>[],
+  today: Day,
+  weekStart: Day,
+): string {
   const events: ScheduleEvent[] = complex.phases.length
     ? [...complex.phases]
     : [{ key: "reception", label: "접수", ...complex.reception }];
@@ -572,12 +651,22 @@ function complexCard(complex: Complex, price: string | null, today: Day, weekSta
     (event) =>
       `<div data-event-key="${event.key}" data-start="${event.from}" data-end="${event.to}"><dt>${event.label}</dt><dd>${spanLabel(event, today)}</dd></div>`,
   );
+  const price = priceLabel(models);
   if (price) facts.push(`<div><dt>분양가</dt><dd>${html(price)}</dd></div>`);
   if (complex.moveIn && /^\d{6}$/.test(complex.moveIn)) {
     facts.push(
       `<div><dt>입주 예정</dt><dd>${complex.moveIn.slice(0, 4)}년 ${Number(complex.moveIn.slice(4))}월</dd></div>`,
     );
   }
+  const details = models.length
+    ? `<details><summary>주택형별 최고 분양가</summary><ul>${models
+        .map(({ type, amount }) => {
+          const label = html(planLabel(type));
+          const raw = html(type);
+          return `<li>${label}${raw === label ? "" : ` (${raw})`} · ${amount === null ? "미공개" : `${amountLabel(amount)} 원 <a href="/loan-calculator/#plan-price=${amount}" data-plan-price="${amount}" data-plan="${label}">이 분양가로 대출 계산</a>`}</li>`;
+        })
+        .join("")}</ul></details>`
+    : "";
   const meta = [
     complex.region,
     complex.kind ? `${complex.kind}주택` : "",
@@ -587,7 +676,7 @@ function complexCard(complex: Complex, price: string | null, today: Day, weekSta
   const status = receptionStatus(complex, today);
   return `<article class="bm-apt" ${complexAttributes(complex, `week-${weekStart}`)} data-supply-region="${html(complex.supplyRegion)}" data-as-of="${today}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
-  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl></article>`;
+  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl>${details}</article>`;
 }
 
 function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
@@ -599,20 +688,21 @@ function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
     return `이번 주(${week})에는 청약을 받는 아파트 분양 단지가 없습니다.${ahead}`;
   }
   const areas = new Map<string, number>();
-  let households = 0;
+  const households = completeSum(thisWeek.complexes.map((complex) => complex.households));
   for (const complex of thisWeek.complexes) {
     const area = complex.supplyRegion;
     areas.set(area, (areas.get(area) ?? 0) + 1);
-    households += complex.households ?? 0;
   }
   const ranked = [...areas].toSorted(([, a], [, b]) => b - a);
   const named = ranked
     .slice(0, 3)
     .map(([area, complexes]) => `${area} ${count(complexes)}곳`)
     .join(", ");
-  return `이번 주(${week})에는 전국 ${count(thisWeek.complexes.length)}개 단지에서 ${count(
-    households,
-  )}세대의 청약을 받습니다. 지역별로는 ${named}${ranked.length > 3 ? " 등" : ""}입니다.${ahead}`;
+  const supply =
+    households === null
+      ? "청약을 받습니다. 총 공급 세대수는 미집계입니다"
+      : `${count(households)}세대의 청약을 받습니다`;
+  return `이번 주(${week})에는 전국 ${count(thisWeek.complexes.length)}개 단지에서 ${supply}. 지역별로는 ${named}${ranked.length > 3 ? " 등" : ""}입니다.${ahead}`;
 }
 
 async function scheduleBlock(
@@ -621,11 +711,11 @@ async function scheduleBlock(
   context: Context,
 ): Promise<string> {
   const view = schedule(complexes, today);
-  const prices = new Map<string, string | null>();
+  const prices = new Map<string, z.output<typeof ModelSchema>[]>();
   for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
     if (prices.has(complex.id)) continue;
     const models = await fetchRows(APPLYHOME.models, byComplex(complex), ModelSchema, context);
-    prices.set(complex.id, priceLabel(models));
+    prices.set(complex.id, models);
   }
   const rated: { complex: Complex; result: Competition | null }[] = [];
   for (const complex of view.closed) {
@@ -642,9 +732,7 @@ async function scheduleBlock(
     `<div class="bm-apt-list" data-schedule-week="${period}">${
       listed.length
         ? listed
-            .map((complex) =>
-              complexCard(complex, prices.get(complex.id) ?? null, today, week.from),
-            )
+            .map((complex) => complexCard(complex, prices.get(complex.id) ?? [], today, week.from))
             .join("")
         : `<p>${none}</p>`
     }</div>`;
@@ -751,6 +839,9 @@ async function scoresBlock(
       ? [
           "<h2>최근 당첨 가점</h2>",
           "<p>최근 한 달 동안 당첨자를 발표한 민영주택의 가점제 당첨 가점입니다. 공급 지역에 사는 신청자(해당지역) 기준이며, 가점이 공개되지 않은 주택형과 단지는 빠져 있습니다.</p>",
+          ...(scored.length === MAX_SCORED
+            ? [`<p>가점이 공개된 단지 중 발표일 기준 최근 ${MAX_SCORED}개 단지를 표시합니다.</p>`]
+            : []),
           renderTable(
             ["단지", "주택형별 최저 가점", "최고 가점"],
             scored.map(({ complex, result }) =>
@@ -766,7 +857,7 @@ async function scoresBlock(
                         `<span data-cutoff="${lowest}" data-plan="${html(plan)}">${html(plan)} ${lowest}점</span>`,
                     )
                     .join(", "),
-                  `${result.highest}점`,
+                  result.highest !== null ? `${result.highest}점` : "미집계",
                 ],
                 complexAttributes(complex, "scores"),
               ),
@@ -801,23 +892,25 @@ async function scoresBlock(
 }
 
 /** A rate the loan calculator on the page takes over when it is pressed. */
-const rateButton = (rate: number, years: number, method?: string) =>
+const rateButton = (rate: number, years: number, origin: string, method?: string) =>
   `<button type="button" data-rate="${rate}" data-years="${years}"${
     method ? ` data-method="${method}"` : ""
-  }>${rate.toFixed(2)}%</button>`;
+  } data-rate-source="${html(origin)}">${rate.toFixed(2)}%</button>`;
 
-async function didimdolBlock(context: Context): Promise<string> {
+async function didimdolBlock(today: Day, context: Context): Promise<string> {
   const { item } = DidimdolSchema.parse(await fetchDocument(HOUSING_FINANCE.didimdol, context))
     .response.body;
-  const [newest] = item.toSorted((a, b) => b.applyDy.localeCompare(a.applyDy));
+  const valid = parsedRows(item, DidimdolRowSchema);
+  warnRejected(HOUSING_FINANCE.didimdol, item.length, valid.length);
+  const [newest] = valid
+    .filter((row) => row.applyDy <= today)
+    .toSorted((a, b) => b.applyDy.localeCompare(a.applyDy));
   if (!newest) throw new WorkerError("opendata-empty");
-  const rows = LOAN_INCOMES.map((income, index) => {
+  const origin = `디딤돌 · 적용일 ${dayLabel(newest.applyDy, "", false)}`;
+  const rows = newest.rates.map(({ income, tier }, index) => {
     const lower = LOAN_INCOMES[index - 1];
     const interval = `${lower === undefined ? "" : `${count(lower)}만 원 초과<br> `}${count(income)}만 원 이하`;
-    const cells = LOAN_TERMS.map(
-      (years) =>
-        `<td>${rateButton(LoanRateSchema.parse(newest[`interest_${years}y_${income}`]), years)}</td>`,
-    );
+    const cells = tier.map(({ rate, years }) => `<td>${rateButton(rate, years, origin)}</td>`);
     return `<tr><th scope="row">${interval}</th>${cells.join("")}</tr>`;
   });
   return [
@@ -831,20 +924,36 @@ async function didimdolBlock(context: Context): Promise<string> {
   ].join("");
 }
 
-async function jeonseBlock(context: Context): Promise<string> {
+async function jeonseBlock(today: Day, context: Context): Promise<string> {
   const { item } = JeonseSchema.parse(await fetchDocument(HOUSING_FINANCE.jeonse, context)).response
     .body.items;
-  const banks = item
-    .flatMap((row) => (row.rate !== null && row.rate > 0 ? [{ ...row, rate: row.rate }] : []))
-    .toSorted((a, b) => a.rate - b.rate || a.bank.localeCompare(b.bank));
-  const [first] = banks;
-  if (!first) throw new WorkerError("opendata-empty");
+  const valid = parsedRows(item, JeonseRowSchema);
+  warnRejected(HOUSING_FINANCE.jeonse, item.length, valid.length);
+  const eligible = valid.flatMap((row) => {
+    const rate = row.interest4_1;
+    return row.bssYmdEnd <= today && rate !== null && rate > 0 && rate <= 30
+      ? [{ ...row, rate }]
+      : [];
+  });
+  const [latest] = eligible.toSorted(
+    (a, b) => b.bssYmdEnd.localeCompare(a.bssYmdEnd) || b.bssYmdStart.localeCompare(a.bssYmdStart),
+  );
+  if (!latest) throw new WorkerError("opendata-empty");
+  const period = spanLabel({ from: latest.bssYmdStart, to: latest.bssYmdEnd }, "", false);
+  const banks = eligible
+    .filter((row) => row.bssYmdStart === latest.bssYmdStart && row.bssYmdEnd === latest.bssYmdEnd)
+    .toSorted((a, b) => a.rate - b.rate || a.organId.localeCompare(b.organId));
   return [
     "<h2>은행별 전세자금대출 금리</h2>",
-    `<p>${spanLabel(first.week, "", false)} 기준, 한국주택금융공사가 보증하는 전세자금대출의 은행별 적용금리입니다. 금리를 누르면 2년 만기일시 조건으로 계산합니다.</p>`,
+    `<p>${period} 기준, 한국주택금융공사가 보증하는 전세자금대출의 은행별 적용금리입니다. 금리를 누르면 2년 만기일시 조건으로 계산합니다.</p>`,
     renderTable(
       ["은행", "금리"],
-      banks.map((row) => tableRow([html(row.bank), rateButton(row.rate, 2, "bullet")])),
+      banks.map((row) =>
+        tableRow([
+          html(row.organId),
+          rateButton(row.rate, 2, `${row.organId} · ${period}`, "bullet"),
+        ]),
+      ),
       { className: "bm-rates" },
     ),
     "<p>금리 값이 없는 은행은 빠져 있습니다. 신용도와 우대 조건에 따라 실제 금리는 달라집니다.</p>",
@@ -866,8 +975,8 @@ export async function publishOpenData(env: Settings, signal: AbortSignal) {
   const blocks: Readonly<Record<string, () => Promise<string>>> = {
     "housing-schedule": async () => scheduleBlock(await complexes(), today, context),
     "housing-scores": async () => scoresBlock(await complexes(), today, context),
-    "loan-didimdol": () => didimdolBlock(context),
-    "loan-jeonse": () => jeonseBlock(context),
+    "loan-didimdol": () => didimdolBlock(today, context),
+    "loan-jeonse": () => jeonseBlock(today, context),
   };
   const published: string[] = [];
   const failed: { block: string; code: string }[] = [];
