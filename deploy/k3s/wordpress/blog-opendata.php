@@ -31,8 +31,8 @@ function blog_data_block(string $name): ?array {
 	return is_array($block) && isset($block['html'], $block['checked'], $block['changed']) ? $block : null;
 }
 
-function blog_current_schedule_lead(): ?string {
-	$block = blog_data_block('housing-schedule');
+function blog_current_schedule_lead(?array $block = null): ?string {
+	$block ??= blog_data_block('housing-schedule');
 	$now = new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul'));
 	if ($block === null || (int) $block['checked'] < $now->getTimestamp() - DAY_IN_SECONDS
 		|| (int) $block['checked'] > $now->getTimestamp()
@@ -64,6 +64,52 @@ function blog_data_complex_index(string $html, string $prefix = 'housing-'): arr
 		}
 	}
 	return array_values($entries);
+}
+
+function blog_article_schedule_notices(string $subject): array {
+	$block = blog_data_block('housing-schedule');
+	if ($block === null || blog_current_schedule_lead($block) === null) {
+		return [];
+	}
+	$notices = [];
+	$lot = '[a-z]?\d+(?:-\d+)?(?:블록|단지|BL)';
+	$type = '공공분양|민영';
+	foreach (blog_data_complex_index($block['html']) as $entry) {
+		// A story can name a development without specifying its block or supply type.
+		preg_match("/^(.+?)(?:\s+($lot))?(?:\s*\(($type)\))?$/iuD", $entry['name'], $name);
+		$base = $name[1] ?? '';
+		if (mb_strlen(blog_data_search_key($base)) < 4) {
+			continue;
+		}
+		$words = preg_split('/\s+/u', $base);
+		$pattern = implode('\s*', array_map(static fn ($word) => preg_quote($word, '/'), $words));
+		// Allow ordinary Korean particles after the name, but no substring of another name.
+		if (!preg_match_all("/(?<![\pL\pN])$pattern(?:\s*($lot))?(?:\s*\(?($type)\)?)?(?:에서|으로|은|는|이|가|을|를|의|에|도)?(?![\pL\pN])/iu", $subject, $mentions, PREG_SET_ORDER)) {
+			continue;
+		}
+		// Every explicit qualifier in the headline and summary must agree with this notice.
+		$qualified = false;
+		foreach ($mentions as $mention) {
+			if ((!empty($mention[1]) && strcasecmp($mention[1], $name[2] ?? '') !== 0)
+				|| (!empty($mention[2]) && $mention[2] !== ($name[3] ?? ''))) {
+				continue 2;
+			}
+			$qualified = $qualified || !empty($mention[1]) || !empty($mention[2]);
+		}
+		if (count($words) === 1 && count($name) > 2 && !$qualified) {
+			continue;
+		}
+		$label = match (true) {
+			str_starts_with($entry['id'], 'housing-week-') => '청약 일정',
+			str_starts_with($entry['id'], 'housing-winners-') => '당첨자 발표',
+			str_starts_with($entry['id'], 'housing-closed-') => '마감 경쟁률',
+			default => null,
+		};
+		if ($label !== null) {
+			$notices[] = ['#' . $entry['id'], $entry['name'] . ' · ' . $label . ' 보기'];
+		}
+	}
+	return $notices;
 }
 
 add_action('rest_api_init', function () {

@@ -460,8 +460,7 @@ add_filter('the_content', function ($content) {
 
 // Link a story to one current tool using its own headline and summary. "청약" alone also describes
 // IPO subscriptions; require a housing signal before offering the apartment schedule.
-function bm_article_tool(WP_Post $post): ?array {
-	$subject = blog_plain_text($post->post_title . ' ' . $post->post_excerpt);
+function bm_article_tool(string $subject): ?array {
 	if (preg_match('/(?:청약|당첨)\s*가점/u', $subject)) {
 		return ['housing-subscription-score', 'article_tool_score_click', '내 청약 가점 계산하고 최근 당첨 가점과 비교하기'];
 	}
@@ -483,7 +482,8 @@ add_filter('the_content', function ($content) {
 	if (!$post instanceof WP_Post || post_password_required($post) || blog_is_unindexed_post($post)) {
 		return $content;
 	}
-	$tool = bm_article_tool($post);
+	$subject = blog_plain_text($post->post_title . '. ' . $post->post_excerpt);
+	$tool = bm_article_tool($subject);
 	if ($tool === null) {
 		return $content;
 	}
@@ -492,7 +492,13 @@ add_filter('the_content', function ($content) {
 	if (!$page instanceof WP_Post || $page->post_status !== 'publish' || $page->post_password !== '') {
 		return $content;
 	}
-	return $content . sprintf('<p><a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a></p>', esc_attr($slug), esc_attr($event), esc_url(get_permalink($page)), esc_html($label));
+	$choices = $slug === 'housing-subscription-schedule' ? blog_article_schedule_notices($subject) : [];
+	$links = [];
+	$url = get_permalink($page);
+	foreach ($choices ?: [['', $label]] as [$fragment, $text]) {
+		$links[] = sprintf('<a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a>', esc_attr($slug), esc_attr($event), esc_url($url . $fragment), esc_html($text));
+	}
+	return $content . (count($links) === 1 ? '<p>' . $links[0] . '</p>' : '<ul><li>' . implode('</li><li>', $links) . '</li></ul>');
 }, 25);
 
 // CSS tracks the article body for the reading progress bar.
@@ -502,14 +508,13 @@ add_action('wp_footer', function () {
 		?>
 <script>
 (function () {
-	var link = document.querySelector('.entry-content a[data-blog-tool]');
-	if (link) {
+	document.querySelectorAll('.entry-content a[data-blog-tool]').forEach(function (link) {
 		link.addEventListener('click', function () {
 			if (typeof window.gtag === 'function') {
 				window.gtag('event', link.dataset.blogEvent, { tool_slug: link.dataset.blogTool, link_url: link.href });
 			}
 		});
-	}
+	});
 })();
 </script>
 		<?php
