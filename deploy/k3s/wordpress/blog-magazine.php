@@ -37,6 +37,16 @@ add_filter('generate_footer_entry_meta_items', function () {
 	return is_singular('post') ? ['post-navigation'] : [];
 });
 
+// GeneratePress uses adjacent queries both to decide whether to show the nav and to build its links.
+function bm_adjacent_excluded_terms($excluded) {
+	if (!is_singular('post')) {
+		return $excluded;
+	}
+	return array_merge(wp_parse_id_list($excluded), blog_unindexed_exclusion()['category__not_in'] ?? []);
+}
+add_filter('get_previous_post_excluded_terms', 'bm_adjacent_excluded_terms');
+add_filter('get_next_post_excluded_terms', 'bm_adjacent_excluded_terms');
+
 // Front page leaves out the unindexed categories (BLOG_UNINDEXED_CATEGORIES: the roundups and the
 // sections the worker no longer writes) and shows 1 lead + 15 cards = 5 neat 3-column rows.
 // Archives and search show 15 cards per page for shallow crawl depth.
