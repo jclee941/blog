@@ -80,7 +80,7 @@ function renderDigest(day: string, entries: readonly Entry[]): PostBody {
   return {
     title: Bun.escapeHTML(`오늘의 온도 하루 정리 - ${label}`),
     excerpt: Bun.escapeHTML(`${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다.`),
-    content: `<p>${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다. 놓친 소식이 있다면 제목을 눌러 이어 읽어 보세요.</p>\n${ranking}${sections.join("\n")}\n<p>매일 저녁 하루 정리를 받아 보고 싶다면 <a href="/subscribe/">구독 안내</a>를 확인해 보세요.</p>\n`,
+    content: `<p>${label}에 실린 글 ${entries.length}편을 분야별로 모았습니다. 놓친 소식이 있다면 제목을 눌러 이어 읽어 보세요.</p>\n${ranking}${sections.join("\n")}\n`,
     ...(cover ? { featured_media: cover.media } : {}),
   };
 }
