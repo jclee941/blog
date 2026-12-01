@@ -1875,6 +1875,41 @@ body .grid-container {
 }
 
 @media print {
+  [data-print-loan],
+  body:has(> .bm-loan-print) > :not(.bm-loan-print) {
+    display: none !important;
+  }
+  .bm-loan-print[hidden] {
+    display: block;
+    margin: 0;
+    padding: 0;
+    background: white;
+    color: black;
+    font-size: 11pt;
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+  }
+  .bm-loan-print h1 {
+    font-size: 20pt;
+  }
+  .bm-loan-print table {
+    width: 100%;
+    border-collapse: collapse;
+    break-inside: avoid;
+  }
+  .bm-loan-print caption {
+    font-weight: 700;
+    text-align: left;
+  }
+  .bm-loan-print :is(th, td) {
+    padding: 5pt;
+    border: 1px solid #888;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .bm-loan-print th:first-child {
+    text-align: left;
+  }
   body.single-post > :not(#page),
   .single-post #content > :not(#primary),
   .single-post #main > :not(article.post),
