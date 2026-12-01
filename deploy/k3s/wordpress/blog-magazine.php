@@ -482,7 +482,8 @@ add_action('generate_after_entry_content', function () {
 	foreach ($links as $label => $href) {
 		printf('<a class="bm-share__btn" href="%s" target="_blank" rel="noopener noreferrer">%s</a>', esc_url($href), esc_html($label));
 	}
-	echo '<button type="button" class="bm-share__btn bm-share__copy">링크 복사</button></div></div>';
+	echo '<button type="button" class="bm-share__btn bm-share__copy" aria-live="polite">링크 복사</button></div>',
+		'<div class="bm-share__manual" hidden><label>이 주소를 복사하세요 <input type="text" readonly value="', esc_attr($url), '"></label></div></div>';
 	?>
 <script>
 (function () {
@@ -497,12 +498,19 @@ add_action('generate_after_entry_content', function () {
 		});
 	}
 	var copy = bar.querySelector('.bm-share__copy');
-	copy.addEventListener('click', function () {
-		navigator.clipboard.writeText(data.url).then(function () {
+	var manual = bar.querySelector('.bm-share__manual');
+	copy.addEventListener('click', async function () {
+		try {
+			await navigator.clipboard.writeText(data.url);
+			manual.hidden = true;
 			copy.textContent = '복사했습니다';
-		}, function () {
-			window.prompt('이 주소를 복사하세요', data.url);
-		});
+		} catch {
+			copy.textContent = '링크 복사';
+			manual.hidden = false;
+			var input = manual.querySelector('input');
+			input.focus();
+			input.select();
+		}
 	});
 })();
 </script>
@@ -661,7 +669,7 @@ add_action('generate_after_entry_content', function () {
 function bm_article_disclosure(): string {
 	return sprintf(
 		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
-		esc_url(home_url('/about/')), esc_url(home_url('/contact/'))
+		esc_url(home_url('/about/')), esc_url(add_query_arg('article', get_the_ID(), home_url('/contact/')) . '#respond')
 	);
 }
 
