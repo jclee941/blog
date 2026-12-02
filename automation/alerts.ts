@@ -11,7 +11,7 @@ import { CATEGORY_NAMES } from "./wordpress";
 
 // Scheduled commands report their outcome to the operator's Telegram chat (Secret blog-telegram,
 // the same chat as the visitor report). An outage is told once when it starts, again only when
-// its code changes, and once when a run succeeds; alerts.json on the data volume remembers it.
+// its code changes, and once when a run succeeds; each command keeps its own state on the data volume.
 export type Outcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: string; readonly detail?: string };
@@ -21,13 +21,23 @@ const QUIET_CODES: ReadonlySet<string> = new Set(["storage-busy"]);
 
 const OpenFailureSchema = z.strictObject({ code: z.string(), since: z.string() });
 const StateSchema = z.record(z.string(), OpenFailureSchema);
-type State = z.infer<typeof StateSchema>;
+type OpenFailure = z.infer<typeof OpenFailureSchema>;
 
 const jobLabels: Readonly<Record<string, string>> = {
   daily: "정기 발행",
   digest: "하루 정리",
   "daily-model": "주 모델 요청",
 };
+
+function openFailure(path: string, dir: string, command: string): OpenFailure | null {
+  if (existsSync(path)) {
+    return OpenFailureSchema.nullable().parse(JSON.parse(readFileSync(path, "utf8")));
+  }
+  // Older workers kept every command in one file. A saved null masks a recovered legacy outage.
+  const legacy = join(dir, "alerts.json");
+  if (!existsSync(legacy)) return null;
+  return StateSchema.parse(JSON.parse(readFileSync(legacy, "utf8")))[command] ?? null;
+}
 
 export async function reportOutcome(
   command: string,
@@ -36,15 +46,12 @@ export async function reportOutcome(
 ): Promise<void> {
   const chat = telegramChat(env.TELEGRAM_DIR);
   if (!chat) return;
-  const path = join(env.BLOG_DATA_DIR, "alerts.json");
-  const state: State = existsSync(path)
-    ? StateSchema.parse(JSON.parse(readFileSync(path, "utf8")))
-    : {};
-  const open = state[command];
+  const path = join(env.BLOG_DATA_DIR, `alerts-${encodeURIComponent(command)}.json`);
+  const open = openFailure(path, env.BLOG_DATA_DIR, command);
   const label = jobLabels[command] ?? command;
   const now = koreanTime(Date.now());
   let text: string;
-  let next: State;
+  let next: OpenFailure | null;
   if (outcome.ok) {
     if (!open) return;
     text = [
@@ -53,7 +60,7 @@ export async function reportOutcome(
       `발생  ${open.since}`,
       `이전 오류  ${open.code}`,
     ].join("\n");
-    next = Object.fromEntries(Object.entries(state).filter(([name]) => name !== command));
+    next = null;
   } else {
     if (QUIET_CODES.has(outcome.code) || open?.code === outcome.code) return;
     const since = open?.since ?? now;
@@ -67,12 +74,13 @@ export async function reportOutcome(
         ? "확인  주 모델 설정과 제공 중인 모델 목록"
         : `확인  blog-${command} 작업 로그`,
     ].join("\n");
-    next = { ...state, [command]: { code: outcome.code, since } };
+    next = { code: outcome.code, since };
   }
   // Remember the alert only after Telegram took it, so a failed send is tried on the next run.
   await sendTelegram(chat, text, env);
-  writeFileSync(`${path}.tmp`, JSON.stringify(next));
-  renameSync(`${path}.tmp`, path);
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  writeFileSync(temp, JSON.stringify(next));
+  renameSync(temp, path);
 }
 
 const imageRoles = {
