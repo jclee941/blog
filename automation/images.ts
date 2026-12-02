@@ -127,6 +127,7 @@ type ImageContext = {
   readonly env: Settings;
   readonly signal: AbortSignal;
   readonly call: WordPressCall;
+  readonly updating: boolean;
 };
 
 /**
@@ -188,8 +189,8 @@ async function articleImage(
       caption: uploaded.caption || copy.caption,
     };
   } catch (error) {
-    // Image publication is an optional external boundary. Article publication still succeeds.
-    if (context.signal.aborted) throw error;
+    // A failed lookup leaves existing attachments unknown. Preserve the published post on update.
+    if (context.signal.aborted || (context.updating && stage === "lookup")) throw error;
     record({
       status: "warning",
       code: `article-image-${stage}-failed`,

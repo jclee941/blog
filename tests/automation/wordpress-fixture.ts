@@ -63,6 +63,7 @@ export function wordpressFixture(credentials: {
     forbidCategoryCreate: false,
     // Store the next created post, then answer 500 as if the response were lost.
     loseNextCreateResponse: false,
+    failMediaLookup: false,
     failMediaUpload: false,
     loseNextMediaResponse: false,
     media: [] as Media[],
@@ -90,6 +91,7 @@ export function wordpressFixture(credentials: {
     }
     if (path === "/users/me") return json({ id: WRITER_ID });
     if (path === "/media" && req.method === "GET") {
+      if (state.failMediaLookup) return json({ code: "unavailable" }, 503);
       return json(state.media.filter((m) => m.slug === url.searchParams.get("slug")));
     }
     if (path === "/media" && req.method === "POST") {

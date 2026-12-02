@@ -59,11 +59,12 @@ test("a post with four sections spaces two body figures before sections two and 
   expect(post?.content.match(/<figure /g)?.length).toBe(2);
 });
 
-test.each(["generation", "upload"] as const)(
+test.each(["lookup", "generation", "upload"] as const)(
   "image %s failure publishes text and records a distinct warning",
   async (stage) => {
     const f = await fixture();
     f.state.image = stage === "generation" ? "rate" : "valid";
+    f.wp.failMediaLookup = stage === "lookup";
     f.wp.failMediaUpload = stage === "upload";
     const warning = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -77,7 +78,7 @@ test.each(["generation", "upload"] as const)(
           code: `article-image-${stage}-failed`,
           articleId: dailyId(),
           role: "featured",
-          cause: stage === "generation" ? "http-429" : "http-500",
+          cause: { lookup: "http-503", generation: "http-429", upload: "http-500" }[stage],
         },
       ]);
     } finally {
@@ -250,3 +251,39 @@ test("a lost upload response is recovered by attachment slug on refresh", async 
   });
   expect(f.wp.posts[0]?.featured_media).toBe(f.wp.media[0]?.id);
 });
+
+test.each(["refresh", "adopt"] as const)(
+  "a media lookup outage leaves the published figures intact until %s can retry",
+  async (mode) => {
+    const f = await fixture();
+    const daily = { command: "daily" } as const;
+    f.wp.loseNextCreateResponse = mode === "adopt";
+    if (mode === "adopt") {
+      expect(await run(daily, f.env).catch((error: unknown) => error)).toMatchObject({
+        code: "http-500",
+      });
+    } else {
+      await run(daily, f.env);
+    }
+    const post = f.wp.posts[0];
+    const content = post?.content;
+    expect(content).toContain("<figure");
+    f.state.revision = "second";
+    const update =
+      mode === "adopt"
+        ? daily
+        : ({ command: "refresh", articleId: dailyId(), key: "lookup-retry" } as const);
+    f.wp.failMediaLookup = true;
+    expect(await run(update, f.env).catch((error: unknown) => error)).toMatchObject({
+      code: "http-503",
+      transient: true,
+    });
+    expect(post?.content).toBe(content);
+    f.wp.failMediaLookup = false;
+    expect(await run(update, f.env)).toBe(String(post?.id));
+    expect(post?.content).toContain(`src="${f.wp.media[1]?.source_url}"`);
+    if (mode === "refresh") expect(post?.title).toContain("second");
+    expect(f.wp.posts).toHaveLength(1);
+    expect(f.wp.media).toHaveLength(2);
+  },
+);
