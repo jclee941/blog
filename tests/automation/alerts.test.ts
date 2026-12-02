@@ -37,7 +37,40 @@ test("an outage alerts once per code, stays quiet on repeats and alerts its reco
   expect(first.some((line) => line.startsWith("발생  "))).toBe(true);
   expect(t.messages[2]?.text).toContain("이전 오류  http-500");
   expect(new Set(t.paths)).toEqual(new Set(["/botfixture-token/sendMessage"]));
-  expect(await Bun.file(t.state).json()).toEqual({});
+  expect(await Bun.file(t.dailyState).json()).toBeNull();
+});
+
+test("overlapping daily and digest outages each report their own recovery once", async () => {
+  const t = await telegram({ files: true });
+  const commands = ["daily", "digest"];
+  await Promise.all(commands.map((name) => reportOutcome(name, { ok: false, code: name }, t.env)));
+  for (let i = 0; i < 2; i++) {
+    await Promise.all(commands.map((name) => reportOutcome(name, { ok: true }, t.env)));
+  }
+  expect(t.messages).toHaveLength(4);
+  expect(
+    t.messages
+      .slice(2)
+      .map(({ text }) => text.split("\n").at(-1) ?? "")
+      .toSorted((a, b) => a.localeCompare(b)),
+  ).toEqual(["이전 오류  daily", "이전 오류  digest"]);
+});
+
+test("outages from the shared legacy state recover once across command transitions", async () => {
+  const t = await telegram({ files: true });
+  const prior = { code: "http-500", since: "2026-12-01 09:00 KST" };
+  await Bun.write(
+    join(t.env.BLOG_DATA_DIR, "alerts.json"),
+    JSON.stringify({ daily: prior, digest: prior }),
+  );
+  await reportOutcome("daily", { ok: false, code: prior.code }, t.env);
+  await reportOutcome("daily", { ok: true }, t.env);
+  await reportOutcome("daily", { ok: true }, t.env);
+  await reportOutcome("digest", { ok: true }, t.env);
+  expect(t.messages).toHaveLength(2);
+  expect(t.messages[0]?.text).toContain("정기 발행 복구");
+  expect(t.messages[1]?.text).toContain("하루 정리 복구");
+  expect(t.messages.every(({ text }) => text.includes(prior.since))).toBe(true);
 });
 
 test("a send Telegram refuses is not remembered, so the next run alerts again", async () => {
@@ -50,7 +83,7 @@ test("a send Telegram refuses is not remembered, so the next run alerts again", 
     );
   expect([await send(), await send()]).toMatchObject([{ code: "http-500" }, { code: "http-500" }]);
   expect(t.messages).toHaveLength(2);
-  expect(existsSync(t.state)).toBe(false);
+  expect(existsSync(t.dailyState)).toBe(false);
 });
 
 function cli(command: string, env: object) {
@@ -203,12 +236,12 @@ test("a post written by a fallback because the gateway refused LLM_MODEL alerts 
   f.state.slug = "cron-concurrency-second";
   expect(await cli("daily", { ...env, PUBLISH_PERIOD: "hour" }).exited).toBe(0);
   expect(t.messages).toHaveLength(2);
-  expect(await Bun.file(join(f.env.BLOG_DATA_DIR, "alerts.json")).json()).toEqual({});
+  expect(await Bun.file(join(f.env.BLOG_DATA_DIR, "alerts-daily-model.json")).json()).toBeNull();
 });
 
 test("without the Telegram Secret files nothing is sent or stored", async () => {
   const t = await telegram({ files: false });
   await reportOutcome("daily", { ok: false, code: "http-network-or-redirect" }, t.env);
   expect(t.messages).toHaveLength(0);
-  expect(existsSync(t.state)).toBe(false);
+  expect(existsSync(t.dailyState)).toBe(false);
 });

@@ -223,3 +223,42 @@ test("an unknown household count and a missing highest score stay unknown while 
   expect(scores).toContain("<td>미집계</td>");
   expect(scores).not.toContain("<td>64점</td>");
 });
+
+test("notices sharing a management number publish separate competition rates and winning scores", async () => {
+  const f = await stocked();
+  const notices = [
+    { notice: "101", requests: 10, lowest: 35 },
+    { notice: "102", requests: 50, lowest: 65 },
+  ];
+  f.opendata.tables["getAPTLttotPblancDetail"] = notices.map(({ notice }) =>
+    announcement("2", "단지", "2026-11-23", "2026-11-25", {
+      PBLANC_NO: notice,
+      PRZWNER_PRESNATN_DE: "2026-11-27",
+    }),
+  );
+  f.opendata.tables["getAPTLttotPblancCmpet"] = notices.map(({ notice, requests }) => ({
+    HOUSE_MANAGE_NO: "2",
+    PBLANC_NO: notice,
+    HOUSE_TY: "084A",
+    SUBSCRPT_RANK_CODE: 1,
+    SUPLY_HSHLDCO: 10,
+    REQ_CNT: requests,
+  }));
+  f.opendata.tables["getAptLttotPblancScore"] = notices.map(({ notice, lowest }) => ({
+    HOUSE_MANAGE_NO: "2",
+    PBLANC_NO: notice,
+    HOUSE_TY: "084A",
+    RESIDE_SENM: "해당지역",
+    LWET_SCORE: lowest,
+    TOP_SCORE: lowest + 5,
+  }));
+
+  await refresh(f);
+
+  const row = (block: string, id: string) =>
+    f.wp.data[block]?.match(new RegExp(`<tr id="${id}"[^>]*>(.*?)</tr>`))?.[1];
+  expect(row("housing-schedule", "housing-closed-2-101")).toContain("1.00 대 1");
+  expect(row("housing-schedule", "housing-closed-2-102")).toContain("5.00 대 1");
+  expect(row("housing-scores", "housing-scores-2-101")).toContain('data-cutoff="35"');
+  expect(row("housing-scores", "housing-scores-2-102")).toContain('data-cutoff="65"');
+});

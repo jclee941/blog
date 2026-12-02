@@ -272,8 +272,10 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   The cover becomes `featured_media`; body figures are spaced across sections from the second
   on, with a visible AI disclosure caption and specific Korean alt text.
 - Stable attachment slugs recover uploads and reuse them across refreshes.
-  Image generation, lookup or upload failure emits a distinct sanitized warning
-  and allows publication without the new images.
+  On first publication, an image generation, lookup or upload failure emits a distinct
+  sanitized warning and allows publication without the new images. When updating an
+  existing post, a transient media lookup failure leaves the published content intact
+  for the next attempt.
 - 401/403 fail as `wordpress-auth-failed`; 429, 5xx and timeouts are retryable under the same key.
 
 The `wp-setup` PostSync Job (`deploy/k3s/wordpress/wp-setup.sh`) creates the `publisher` user, its

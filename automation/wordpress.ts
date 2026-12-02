@@ -98,11 +98,11 @@ export function publishedPost(store: BlogStore, id: ArticleId): number | null {
 export async function publishPost(article: Article, context: PublishContext): Promise<number> {
   const { call } = context;
   const target = { key: postKey(article.id), slug: article.slug, date: article.publishedAt };
-  return savePost(context, target, async () => {
+  return savePost(context, target, async (updating) => {
     const tags: number[] = [];
     for (const tag of article.tags) tags.push(await tagId(call, tag));
     return {
-      ...renderPost(article, await articleImages(article, context)),
+      ...renderPost(article, await articleImages(article, { ...context, updating })),
       status: "publish",
       categories: [
         await categoryId(call, { name: CATEGORY_NAMES[article.category], slug: article.category }),
@@ -144,7 +144,7 @@ export async function postLink(call: WordPressCall, id: number) {
 async function savePost(
   context: PublishContext,
   target: PostTarget,
-  build: () => Promise<PostFields>,
+  build: (updating: boolean) => Promise<PostFields>,
 ): Promise<number> {
   const { store, lease, call } = context;
   const { key, slug } = target;
@@ -163,7 +163,7 @@ async function savePost(
         );
       if (existing && existing.author !== me) throw new WorkerError("wordpress-slug-conflict");
     }
-    const fields = await build();
+    const fields = await build(recorded !== null || existing !== undefined);
     if (recorded) {
       CreatedSchema.parse(await call(`/posts/${recorded}`, fields));
       return recorded;

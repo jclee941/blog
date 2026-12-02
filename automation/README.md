@@ -98,7 +98,7 @@ The cover is `featured_media`. The single-post view displays its saved attachmen
 photo. One to two body figures follow, spaced across sections from the
 second on (at the end when the body has a single section), each carrying an AI image disclosure caption.
 
-Image failures do not block text publication. A sanitized JSON warning reports
+On first publication, an image failure still allows the text to be published. A sanitized JSON warning reports
 `article-image-lookup-failed`, `article-image-generation-failed` or
 `article-image-upload-failed`, with the article id, the image role and underlying failure code.
 For successful daily publications, `runs` groups final image warnings by role, failed step and cause.
@@ -106,7 +106,9 @@ The 21:30 publication report includes those counts when at least one image was o
 A failed featured image leaves the post without images; a failed body figure keeps the featured
 image and the figures before it.
 Stable per-article attachment slugs reuse media on refresh and recover a lost
-upload response. A succeeded job replay performs no new image calls or uploads.
+upload response. If a media lookup fails during an update, the published content stays intact.
+After a transient failure the same job key can retry the update.
+A succeeded job replay performs no new image calls or uploads.
 
 Trend generation chooses exactly one topic category: `entertainment` (연예),
 `sports` (스포츠), `economy` (경제), `society` (사회), `tech` (IT·과학),

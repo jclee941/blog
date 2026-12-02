@@ -576,7 +576,10 @@ async function fetchDocument(path: string, { env, signal, key }: Context): Promi
   }
 }
 
-const byComplex = (complex: Complex) => ({ "cond[HOUSE_MANAGE_NO::EQ]": complex.id });
+const byNotice = (complex: Complex) => ({
+  "cond[HOUSE_MANAGE_NO::EQ]": complex.id,
+  ...(complex.notice ? { "cond[PBLANC_NO::EQ]": complex.notice } : {}),
+});
 
 async function announcements(today: Day, context: Context): Promise<Complex[]> {
   const complexes = await fetchRows(
@@ -728,21 +731,13 @@ async function scheduleBlock(
   const prices = new Map<string, z.output<typeof ModelSchema>[]>();
   for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
     if (prices.has(complex.key)) continue;
-    const models = await fetchRows(
-      APPLYHOME.models,
-      {
-        ...byComplex(complex),
-        ...(complex.notice ? { "cond[PBLANC_NO::EQ]": complex.notice } : {}),
-      },
-      ModelSchema,
-      context,
-    );
+    const models = await fetchRows(APPLYHOME.models, byNotice(complex), ModelSchema, context);
     prices.set(complex.key, models);
   }
   const rated: { complex: Complex; result: Competition | null }[] = [];
   for (const complex of view.closed) {
     const result = competition(
-      await fetchRows(APPLYHOME.competition, byComplex(complex), CompetitionSchema, context),
+      await fetchRows(APPLYHOME.competition, byNotice(complex), CompetitionSchema, context),
     );
     rated.push({ complex, result });
   }
@@ -857,7 +852,7 @@ async function scoresBlock(
   for (const complex of announced) {
     if (scored.length === MAX_SCORED) break;
     const result = cutoffs(
-      await fetchRows(APPLYHOME.scores, byComplex(complex), ScoreSchema, context),
+      await fetchRows(APPLYHOME.scores, byNotice(complex), ScoreSchema, context),
     );
     if (result) scored.push({ complex, result });
   }

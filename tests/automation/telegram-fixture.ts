@@ -39,5 +39,5 @@ export async function telegram(options: { files: boolean; status?: number; ok?: 
     TELEGRAM_DIR: secrets,
     TELEGRAM_API_URL: server.url.href,
   });
-  return { env, messages, paths, state: join(root, "alerts.json") };
+  return { env, messages, paths, dailyState: join(root, "alerts-daily.json") };
 }
