@@ -11,6 +11,18 @@ TypeScript worker that writes grounded Korean articles twice a day via an LLM, w
 generated featured image and 1-2 in-body illustrations, and publishes through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
+## Code Review Rules
+
+- For publishing changes, trace a retry after WordPress creates a post but before the worker
+  records its ID. A retry must recover the same post by slug and verify its owner. Flag paths
+  that could publish a duplicate or overwrite another author's post.
+- For article generation and refresh, trace a citation from the public post back to its fetched
+  source. Source IDs and URLs come from stored snapshots, and each evidence quote must occur in
+  its own source. Flag changes that let model output bypass either check.
+- For pull request automation, trace which revision supplies executable code and which
+  credentials the job receives. Flag paths that could execute contributor-controlled code on
+  the deployment runner or with repository write credentials.
+
 ## STRUCTURE
 
 ```
