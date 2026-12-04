@@ -47,11 +47,11 @@ The `CLOUDFLARE_API_TOKEN` in `blog-cloudflare-credentials` needs these permissi
 ## Runner image
 
 `deploy/k3s/runner.yaml` uses
-`ghcr.io/jclee941/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f`
-(tag from the sources in `.cicd/runner`, index digest from the one-time push on 2026-11-14; the same
-index was copied to GHCR on 2026-12-04). When the runner sources change, rebuild and push the new tag
-to that private package with an owner token (`write:packages`), then replace both tag and digest on
-that image line. The runner keeps its identity on the
+`ghcr.io/jclee941/blog/github-runner:src-81f04665c6085fa2@sha256:560b706b43d7a23dcf9d3460666e60b42b90143b200402a2ccfb9fa81e84e733`
+(tag from the sources in `.cicd/runner`, digest from the push on 2026-12-04). When the runner sources
+change, rebuild and push the new tag to that private package with an owner token (`write:packages`):
+`docker buildx build --platform linux/amd64 --push -t <image>:<tag> .cicd/runner`. Then replace both
+tag and digest on that image line. The runner keeps its identity on the
 `runner-state` PVC (local-path, 64Mi, `/runner-state`); the registration Secret is only read on the first start.
 
 ## Rollout order (not done yet)
