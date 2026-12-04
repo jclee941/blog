@@ -58,10 +58,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: github-runner
-          # Built from .cicd/runner, pushed once (2026-11-14) and copied unchanged to GHCR (2026-12-04);
-          # pinned by index digest (see ops/README.md).
+          # Built from .cicd/runner and pushed to GHCR on 2026-12-04; pinned by digest
+          # (see ops/README.md).
           # The tag is the first 16 hex of `sha256sum Dockerfile entrypoint.sh | sha256sum` run in .cicd/runner.
-          image: ghcr.io/jclee941/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f
+          image: ghcr.io/jclee941/blog/github-runner:src-81f04665c6085fa2@sha256:560b706b43d7a23dcf9d3460666e60b42b90143b200402a2ccfb9fa81e84e733
           env:
             - { name: GITHUB_REPOSITORY, value: jclee941/blog }
             - name: RUNNER_NAME
