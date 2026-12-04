@@ -12,7 +12,7 @@
 # The pin never changes an image input (.dockerignore), so the next build has the same tag and the
 # pin commit cannot start a different release.
 set -euo pipefail
-repo="${BLOG_IMAGE_REPO:-registry.jclee.me/blog/app}"
+repo="${BLOG_IMAGE_REPO:-ghcr.io/jclee941/blog/app}"
 dir="deploy/k3s"
 commit=false
 ref=""

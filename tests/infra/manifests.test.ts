@@ -69,6 +69,7 @@ const Pod = z.looseObject({
   serviceAccountName: z.string().optional(),
   automountServiceAccountToken: z.boolean().optional(),
   nodeSelector: z.record(z.string(), z.string()).default({}),
+  imagePullSecrets: z.array(z.looseObject({ name: z.string() })).default([]),
   securityContext: z
     .looseObject({
       runAsNonRoot: z.boolean().optional(),
@@ -362,10 +363,17 @@ describe("blog runtime", () => {
         expect(c.resources.limits?.["memory"], id).toBeDefined();
         expect(c.image, id).not.toMatch(/:latest($|@)/);
         // The worker image is pinned by the kustomization images entry; every other one by digest.
-        if (c.image.startsWith("registry.jclee.me/"))
+        if (c.image.startsWith("ghcr.io/jclee941/"))
           expect(c.image, id).toMatch(/@sha256:[0-9a-f]{64}$/);
         else expect(c.image, id).toMatch(/^[a-z0-9./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/);
       }
+    }
+  });
+
+  test("every pod that pulls this repository's private GHCR images names the pull secret", () => {
+    for (const { name, pod } of podSpecs(blog)) {
+      if (!allContainers(pod).some((c) => c.image.startsWith("ghcr.io/jclee941/"))) continue;
+      expect(pod.imagePullSecrets, name).toEqual([{ name: "blog-registry-auth" }]);
     }
   });
 
@@ -713,7 +721,7 @@ describe("blog runner", () => {
     expect(env["RUNNER_LABELS"]).toBe("self-hosted,blog,k3s,docker");
     // The digest is appended after the authorized push (ops/README.md); until then the tag is the identity.
     expect(c.image).toMatch(
-      /^registry\.jclee\.me\/blog\/github-runner:src-[0-9a-f]{16}(@sha256:[0-9a-f]{64})?$/,
+      /^ghcr\.io\/jclee941\/blog\/github-runner:src-[0-9a-f]{16}(@sha256:[0-9a-f]{64})?$/,
     );
     expect(c.securityContext.privileged).toBeUndefined();
     expect(c.resources.limits?.["memory"]).toBeDefined();
@@ -740,10 +748,12 @@ describe("blog runner", () => {
     expect(claim.spec.resources.requests.storage).toBe("64Mi");
   });
 
-  test("keeps registry auth and the docker socket", () => {
+  test("uses the node's docker socket and mounts no registry credential", () => {
     expect(volumeNamed(pod.volumes, "docker-socket").hostPath?.path).toBe("/var/run/docker.sock");
-    expect(volumeNamed(pod.volumes, "registry-auth").secret?.secretName).toBe("blog-registry-auth");
-    expect(c.volumeMounts.map((m) => m.mountPath)).toContain("/root/.docker/config.json");
+    // release.yml logs in to ghcr.io with its job token; the registration token is the only Secret.
+    expect(pod.volumes.flatMap((v) => v.secret?.secretName ?? [])).toEqual([
+      "blog-runner-registration",
+    ]);
   });
 
   test("only the default deny, shared DNS and runner policy select the runner", () => {

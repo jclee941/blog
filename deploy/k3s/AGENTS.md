@@ -43,6 +43,9 @@ CronJobs, GitHub Actions runner and Terraform state RBAC.
 - Every container: requests + limits, pinned image, non-root, read-only rootfs, no default SA
   token (runner pod is the one documented security exception). Namespace admission enforces
   `privileged` for the runner; manifest tests assert restricted settings for the other pods.
+- The worker and runner images are private GHCR packages (`ghcr.io/jclee941/blog/app`,
+  `ghcr.io/jclee941/blog/github-runner`): a pod that runs one names
+  `imagePullSecrets: blog-registry-auth`, or it stays in ImagePullBackOff. A manifest test asserts this.
 - Every CronJob: `concurrencyPolicy: Forbid` + `kubernetes.io/hostname: jclee-prd`. Worker
   CronJobs wait in a bounded `wait-network` init container.
 - Worker egress to the model proxy is selector-based (namespace `youtube`: `cpa-core` 8316/8317,

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Self-hosted GitHub Actions runner for jclee941/blog ONLY (registry.jclee.me/blog/github-runner).
+# Self-hosted GitHub Actions runner for jclee941/blog ONLY (ghcr.io/jclee941/blog/github-runner).
 # Base: GitHub's official runner image (Ubuntu 24.04; ships the runner, docker CLI + buildx, git, jq,
 # curl, unzip, base64). Added, each checksum-verified or digest-pinned:
 #   terraform  >= 1.14 for .cicd/cloudflare/run.sh (same 1.15.8 the domain tests were proven with)

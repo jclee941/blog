@@ -21,7 +21,7 @@ Target: k3s node `jclee-prd` (192.168.50.220), reached with `ssh youtube kubectl
 | `argocd`  | `repo-blog` (label `argocd.argoproj.io/secret-type=repository`) | `type=git`, `url=git@github.com:jclee941/blog.git`, `sshPrivateKey` (new read-only deploy key)                                                                     | Argo CD                                                 |
 | `blog`    | `blog-runner-registration` (optional)                           | `registration_token` (1-hour token from `gh api -X POST repos/jclee941/blog/actions/runners/registration-token --jq .token`; first start only, delete afterwards)  | runner                                                  |
 | `blog`    | `blog-cloudflare-credentials`                                   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`                                                                                              | domain workflow (`.cicd/cloudflare/run.sh`)             |
-| `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` (blog registry account)                                                                                                                        | runner                                                  |
+| `blog`    | `blog-registry-auth`                                            | `.dockerconfigjson` with a `ghcr.io` entry: the account's GHCR token, copied from `youtube/ytauto-registry-auth` (the kubelet's pull credential)                   | daily, digest, feeds, opendata, runner                  |
 | `blog`    | `tfstate-default-cloudflare`                                    | `tfstate` (written by Terraform; preserve the data, labels and annotations during migration)                                                                       | Terraform Kubernetes backend                            |
 | `blog`    | `blog-llm`                                                      | `LLM_API_KEY`                                                                                                                                                      | daily (required)                                        |
 | `blog`    | `blog-cloudflared-token`                                        | `TUNNEL_TOKEN` (written by infra/cloudflare)                                                                                                                       | connector                                               |
@@ -47,9 +47,11 @@ The `CLOUDFLARE_API_TOKEN` in `blog-cloudflare-credentials` needs these permissi
 ## Runner image
 
 `deploy/k3s/runner.yaml` uses
-`registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f`
-(tag from the sources in `.cicd/runner`, index digest from the one-time push on 2026-11-14). When the runner
-sources change, rebuild and push the new tag, then replace both tag and digest on that image line. The runner keeps its identity on the
+`ghcr.io/jclee941/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f`
+(tag from the sources in `.cicd/runner`, index digest from the one-time push on 2026-11-14; the same
+index was copied to GHCR on 2026-12-04). When the runner sources change, rebuild and push the new tag
+to that private package with an owner token (`write:packages`), then replace both tag and digest on
+that image line. The runner keeps its identity on the
 `runner-state` PVC (local-path, 64Mi, `/runner-state`); the registration Secret is only read on the first start.
 
 ## Rollout order (not done yet)
@@ -82,9 +84,12 @@ sources change, rebuild and push the new tag, then replace both tag and digest o
 
 `main` is protected by the GitHub ruleset `main` (no direct push, force push or deletion; PR with
 checks `check` and `image`, squash merge). After `ci` succeeds on main, `release.yml` builds the
-image on the runner and pins it in `deploy/k3s/kustomization.yaml` with the `blog-release` deploy key
+image on the runner, pushes it to the private package `ghcr.io/jclee941/blog/app` with its job token
+(`packages: write`; the runner stores no registry credential) and pins it in
+`deploy/k3s/kustomization.yaml` with the `blog-release` deploy key
 (repository secret `RELEASE_DEPLOY_KEY`) over `ssh.github.com:443`, because runner egress is 443
-only. A later PR may need its branch updated after a pin commit. Rollback is a revert PR of the pin.
+only. The kubelet pulls the worker and runner images with `blog-registry-auth`. A later PR may need
+its branch updated after a pin commit. Rollback is a revert PR of the pin.
 
 ## Known limits
 

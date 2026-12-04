@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { must, root, sh } from "./sh";
 
 const script = join(root, ".cicd/release.sh");
-const repo = "registry.jclee.me/blog/app";
+const repo = "ghcr.io/jclee941/blog/app";
 const digest = `sha256:${"ab".repeat(32)}`;
 const ref = `${repo}:src-0123456789abcdef@${digest}`;
 const git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"];
@@ -61,7 +61,7 @@ describe("pin", () => {
   test.each([
     [`${repo}:src-0123456789abcdef`],
     [`${repo}:latest@${digest}`],
-    [`registry.jclee.me/other/app:src-0123456789abcdef@${digest}`],
+    [`ghcr.io/jclee941/other/app:src-0123456789abcdef@${digest}`],
     [`${repo}:src-0123456789abcdef@sha256:${"AB".repeat(32)}`],
     [`${repo}:src-0123@${digest}`],
   ])("rejects a reference that is not immutable or not the app: %s", async (bad) => {
@@ -75,7 +75,7 @@ describe("pin", () => {
   test("refuses a manifest without exactly one app image entry", async () => {
     const dir = join(tmp, "k");
     mkdirSync(dir);
-    const body = "resources: []\nimages:\n  - name: registry.jclee.me/blog/other\n    newTag: x\n";
+    const body = "resources: []\nimages:\n  - name: ghcr.io/jclee941/blog/other\n    newTag: x\n";
     writeFileSync(join(dir, "kustomization.yaml"), body);
     expect((await sh(["bash", script, "--dir", dir, ref])).code).toBe(65);
     expect(readFileSync(join(dir, "kustomization.yaml"), "utf8")).toBe(body);

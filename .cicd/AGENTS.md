@@ -28,6 +28,9 @@ train. Job failures are deliberately not filed as GitHub issues (job-watch/job-f
   conflicting, failing or fork PR loses auto-merge and gets a PR comment.
 - Trust split: pull requests run `ci.yml` on GitHub-hosted runners without secrets; `release.yml`,
   `domain.yml` and `merge-train.yml` run on the self-hosted runner for `main` only.
+- The worker image is the private GHCR package `ghcr.io/jclee941/blog/app`. `release.yml` logs in
+  with its job token (`packages: write`) in a per-job `DOCKER_CONFIG`; the runner stores no registry
+  credential.
 - `cloudflare/run.sh` refuses a plan that deletes or touches a resource outside its allow-list.
 
 ## ANTI-PATTERNS
