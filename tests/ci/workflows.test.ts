@@ -84,6 +84,10 @@ test("ci has a read-only token", () => {
   expect(byName.get("ci.yml")?.permissions).toEqual({ contents: "read" });
 });
 
+test("release may write only repository contents and packages", () => {
+  expect(byName.get("release.yml")?.permissions).toEqual({ contents: "write", packages: "write" });
+});
+
 test("release runs only after a successful push run of ci on main", () => {
   const wf = byName.get("release.yml");
   expect(wf?.on["workflow_run"]).toEqual({

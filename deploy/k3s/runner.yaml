@@ -1,9 +1,12 @@
 # Self-hosted GitHub Actions runner for jclee941/blog only (labels self-hosted,blog,k3s,docker).
-# Secrets are created by the operator outside Git and are blog-specific (never copied from sns/youtube):
+# Secrets are created by the operator outside Git and are blog-specific (never copied from sns/youtube),
+# except the ghcr.io entry of blog-registry-auth:
 #   blog-runner-registration  key registration_token  one-time (1 hour) runner registration token,
 #                                optional: only the first start reads it; delete the Secret afterwards.
 #                                Later starts restore the identity persisted on the runner-state volume.
-#   blog-registry-auth  key .dockerconfigjson    docker auth for registry.jclee.me (blog account)
+#   blog-registry-auth  key .dockerconfigjson    ghcr.io pull credential for imagePullSecrets:
+#                       the account's GHCR token, copied from youtube/ytauto-registry-auth
+# The runner itself stores no registry credential: release.yml logs in to ghcr.io with its job token.
 #
 # DOCUMENTED EXCEPTION to the workload baseline: image builds use the node's Docker daemon, so this pod
 # mounts the host Docker socket and runs as root. That is host-root-equivalent for anything the
@@ -46,15 +49,19 @@ spec:
       serviceAccountName: blog-runner
       automountServiceAccountToken: true
       enableServiceLinks: false
+      # The runner image is a private GHCR package; the kubelet pulls it with this Secret.
+      imagePullSecrets:
+        - name: blog-registry-auth
       terminationGracePeriodSeconds: 60
       securityContext:
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: github-runner
-          # Built from .cicd/runner and pushed once (2026-11-14); pinned by index digest (see ops/README.md).
+          # Built from .cicd/runner, pushed once (2026-11-14) and copied unchanged to GHCR (2026-12-04);
+          # pinned by index digest (see ops/README.md).
           # The tag is the first 16 hex of `sha256sum Dockerfile entrypoint.sh | sha256sum` run in .cicd/runner.
-          image: registry.jclee.me/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f
+          image: ghcr.io/jclee941/blog/github-runner:src-c993ca83f9da40cb@sha256:7ad873f1d5be76cb0945789c36af1a72ed99bf8f8c4beb583f3262eb8817971f
           env:
             - { name: GITHUB_REPOSITORY, value: jclee941/blog }
             - name: RUNNER_NAME
@@ -76,12 +83,6 @@ spec:
             - { name: docker-socket, mountPath: /var/run/docker.sock }
             - { name: runner-state, mountPath: /runner-state }
             - { name: registration, mountPath: /var/run/secrets/github-runner, readOnly: true }
-            - {
-                name: registry-auth,
-                mountPath: /root/.docker/config.json,
-                subPath: .dockerconfigjson,
-                readOnly: true,
-              }
       volumes:
         - name: work
           emptyDir: {}
@@ -89,8 +90,6 @@ spec:
           hostPath: { path: /var/run/docker.sock, type: Socket }
         - name: registration
           secret: { secretName: blog-runner-registration, defaultMode: 0400, optional: true }
-        - name: registry-auth
-          secret: { secretName: blog-registry-auth, defaultMode: 0400 }
   volumeClaimTemplates:
     - metadata:
         name: runner-state

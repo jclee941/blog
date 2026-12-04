@@ -2,6 +2,9 @@ name: release
 
 # Publishes the image of a commit that already passed ci.yml on main, then pins that exact
 # reference in deploy/k3s/kustomization.yaml; Argo CD (application "blog") rolls it out.
+# The image is the private package ghcr.io/jclee941/blog/app, pushed with this job's own token
+# (packages: write). The runner stores no registry credential: the login lives in a per-job
+# DOCKER_CONFIG that is removed when the step ends.
 # Trusted only: workflow_run always runs this file from the default branch, and the job requires a
 # successful *push* run of ci on main in this repository, so pull request code never gets here.
 # main is protected by a ruleset (pull request + green ci, squash only); the only bypass actor is the
@@ -19,6 +22,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: blog-release
@@ -44,7 +48,13 @@ jobs:
         id: image
         env:
           BLOG_REVISION: ${{ github.event.workflow_run.head_sha }}
-        run: .cicd/build.sh --push
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          .cicd/build.sh --push
       - name: Pin the published reference for Argo CD
         env:
           IMAGE: ${{ steps.image.outputs.image }}

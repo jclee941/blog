@@ -106,6 +106,9 @@ Refs: whole-word matches under `automation/`, `src/`, `tests/` (2026-11-29).
 
 - Image tag = `src-` + 16 hex of sha256 over files admitted by `.dockerignore` (`!` lines). A
   commit that touches no image input reuses the tag; existing tags are never overwritten.
+- Images are private GHCR packages: `ghcr.io/jclee941/blog/app` (pushed by `release.yml` with its
+  job token) and `ghcr.io/jclee941/blog/github-runner` (pushed by hand). Pods pull them with the
+  operator Secret `blog-registry-auth` (`imagePullSecrets`).
 - `main` is protected by the GitHub ruleset `main`: no direct push, force push or deletion; PR
   with required checks `check` + `image` (up to date), squash merge only, linear history. Only the
   `blog-release` deploy key (`secrets.RELEASE_DEPLOY_KEY`) bypasses it.

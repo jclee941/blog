@@ -46,6 +46,9 @@ spec:
           serviceAccountName: blog-worker
           automountServiceAccountToken: false
           enableServiceLinks: false
+          # The worker image is a private GHCR package; the kubelet pulls it with this Secret.
+          imagePullSecrets:
+            - name: blog-registry-auth
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -57,7 +60,7 @@ spec:
           # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
           initContainers:
             - name: wait-network
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command:
                 - bun
                 - -e
@@ -93,7 +96,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: daily
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command: ["bun", "automation/cli.ts", "daily"]
               envFrom:
                 - configMapRef:
@@ -189,6 +192,9 @@ spec:
           serviceAccountName: blog-worker
           automountServiceAccountToken: false
           enableServiceLinks: false
+          # The worker image is a private GHCR package; the kubelet pulls it with this Secret.
+          imagePullSecrets:
+            - name: blog-registry-auth
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -200,7 +206,7 @@ spec:
           # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
           initContainers:
             - name: wait-network
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command:
                 - bun
                 - -e
@@ -236,7 +242,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: feeds
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command: ["bun", "automation/cli.ts", "feeds"]
               envFrom:
                 - configMapRef:
@@ -315,6 +321,9 @@ spec:
           serviceAccountName: blog-worker
           automountServiceAccountToken: false
           enableServiceLinks: false
+          # The worker image is a private GHCR package; the kubelet pulls it with this Secret.
+          imagePullSecrets:
+            - name: blog-registry-auth
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -326,7 +335,7 @@ spec:
           # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
           initContainers:
             - name: wait-network
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command:
                 - bun
                 - -e
@@ -362,7 +371,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: digest
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command: ["bun", "automation/cli.ts", "digest"]
               envFrom:
                 - configMapRef:
@@ -589,6 +598,9 @@ spec:
           serviceAccountName: blog-worker
           automountServiceAccountToken: false
           enableServiceLinks: false
+          # The worker image is a private GHCR package; the kubelet pulls it with this Secret.
+          imagePullSecrets:
+            - name: blog-registry-auth
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
@@ -600,7 +612,7 @@ spec:
           # every connection is refused (ECONNREFUSED). Wait, bounded, for any HTTP answer from WordPress.
           initContainers:
             - name: wait-network
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command:
                 - bun
                 - -e
@@ -636,7 +648,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: opendata
-              image: registry.jclee.me/blog/app
+              image: ghcr.io/jclee941/blog/app
               command: ["bun", "automation/cli.ts", "opendata"]
               envFrom:
                 - configMapRef:

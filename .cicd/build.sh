@@ -12,7 +12,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-repo="${BLOG_IMAGE_REPO:-registry.jclee.me/blog/app}"
+repo="${BLOG_IMAGE_REPO:-ghcr.io/jclee941/blog/app}"
 
 die() {
   echo "build: $*" >&2

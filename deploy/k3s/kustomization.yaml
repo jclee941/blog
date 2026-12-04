@@ -25,7 +25,8 @@ labels:
 # Until an image is published the tag below does not exist, so pods stay in ImagePullBackOff
 # instead of running something unintended.
 images:
-  - name: registry.jclee.me/blog/app
+  - name: ghcr.io/jclee941/blog/app
+    newName: registry.jclee.me/blog/app
     newTag: src-ff3d88e4f7cf1ea6
     digest: sha256:966261e277ccae09a74104a497972e672e5f14d71fac5df6bbdf6c7c9186fb33
 configMapGenerator:
