@@ -557,3 +557,65 @@ test("a retirement talks recap matches the failed talks, but the phase-in explai
   expect(retellsStory(recap, failedTalks)).toBe(true);
   expect(retellsStory(phaseIn, failedTalks)).toBe(false);
 });
+
+test("skips standalone news outlet keywords in Google Trends before classification", async () => {
+  const f = await fixture();
+  const url = (path: string) => `${f.server.url}news/${path}`;
+  const items = [
+    { keyword: "서울경제", traffic: "5K+", source: "뉴스", ids: ["s1", "s2"] },
+    { keyword: "중앙일보", traffic: "3K+", source: "뉴스", ids: ["j1", "j2"] },
+    { keyword: "지역일보", traffic: "2K+", source: "지역일보", ids: ["r1", "r2"] },
+    { keyword: "주택 청약 일정", traffic: "500+", source: "연합뉴스", ids: ["h1", "h2"] },
+  ];
+  f.state.feed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel><title>Daily Search Trends</title>
+${items
+  .map(
+    (t) => `<item><title>${t.keyword}</title><ht:approx_traffic>${t.traffic}</ht:approx_traffic>
+${t.ids.map((n) => `<ht:news_item><ht:news_item_title>${t.keyword} 소식 ${n}</ht:news_item_title><ht:news_item_snippet/><ht:news_item_url>${url(n)}</ht:news_item_url><ht:news_item_source>${t.source}</ht:news_item_source></ht:news_item>`).join("")}</item>`,
+  )
+  .join("\n")}
+</channel></rss>`;
+  f.state.news = Object.fromEntries(
+    items.flatMap((t) => t.ids.map((n) => [n, article(t.keyword)])),
+  );
+  await run({ command: "daily" }, { ...f.env, TOPIC_MODE: "trends", TRENDS_MAX_CANDIDATES: 1 });
+  expect(f.state.classifyCount).toBe(1);
+  expect(runEvents()).toContainEqual({ status: "pick", keyword: "주택 청약 일정" });
+});
+
+test.each([
+  ["서울경제 신년 포럼", "서울경제", false],
+  ["보건복지부", "연합뉴스", true],
+])("keeps non-outlet Trends keyword %s eligible", async (keyword, source, officialConfig) => {
+  const f = await fixture();
+  const url = (path: string) => `${f.server.url}news/${path}`;
+  f.state.feed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel><title>Daily Search Trends</title>
+<item><title>${keyword}</title><ht:approx_traffic>1000+</ht:approx_traffic>
+${["k1", "k2"]
+  .map(
+    (n) =>
+      `<ht:news_item><ht:news_item_title>${keyword} 소식 ${n}</ht:news_item_title><ht:news_item_snippet/><ht:news_item_url>${url(n)}</ht:news_item_url><ht:news_item_source>${source}</ht:news_item_source></ht:news_item>`,
+  )
+  .join("")}</item>
+</channel></rss>`;
+  f.state.news = { k1: article(keyword), k2: article(keyword) };
+  let feedConfigPath = f.env.FEED_CONFIG_PATH;
+  if (officialConfig) {
+    feedConfigPath = join(f.root, "official-feeds.json");
+    await Bun.write(
+      feedConfigPath,
+      JSON.stringify({
+        feeds: [
+          { url: url("official-rss"), category: "society", outlet: "보건복지부", official: true },
+        ],
+      }),
+    );
+  }
+  await run(
+    { command: "daily" },
+    { ...f.env, TOPIC_MODE: "trends", FEED_TOPICS: false, FEED_CONFIG_PATH: feedConfigPath },
+  );
+  expect(runEvents()).toContainEqual({ status: "pick", keyword });
+});
