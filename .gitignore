@@ -13,3 +13,5 @@ coverage/
 *.tfplan
 *.pem
 *.key
+
+evals/promptfoo/results/
