@@ -106,6 +106,10 @@ const Deployment = Doc.extend({
 });
 const StatefulSet = Doc.extend({
   spec: z.looseObject({
+    replicas: z.number(),
+    serviceName: z.string(),
+    podManagementPolicy: z.string().optional(),
+    updateStrategy: z.looseObject({ type: z.string() }).optional(),
     template: Template,
     persistentVolumeClaimRetentionPolicy: z.record(z.string(), z.string()).optional(),
     volumeClaimTemplates: z
@@ -331,10 +335,12 @@ describe("every root", () => {
 
 describe("blog runtime", () => {
   const deployments = select(blog, "Deployment", Deployment);
+  const statefulSets = select(blog, "StatefulSet", StatefulSet);
   const cronJobs = select(blog, "CronJob", CronJob);
   const policies = select(blog, "NetworkPolicy", NetworkPolicy);
-  const db = named(select(blog, "StatefulSet", StatefulSet), "blog-db");
-  const wordpress = named(deployments, "blog-wordpress");
+  const db = named(statefulSets, "blog-db");
+  const wordpress = named(statefulSets, "blog-wordpress");
+  const cloudflared = named(statefulSets, "blog-cloudflared");
   const setup = only(select(blog, "Job", Job), "Job");
   const cronPod = (n: string) => named(cronJobs, n).spec.jobTemplate.spec.template.spec;
   const configMap = (prefix: string) =>
@@ -397,17 +403,22 @@ describe("blog runtime", () => {
     }
   });
 
-  test("the retired static web server and rebuild hook are gone", () => {
-    expect(deployments.map((d) => d.metadata.name).toSorted()).toEqual([
+  test("every always-on workload is a StatefulSet and the retired static web server is gone", () => {
+    expect(deployments).toEqual([]);
+    expect(statefulSets.map((s) => s.metadata.name).toSorted()).toEqual([
       "blog-cloudflared",
+      "blog-db",
+      "blog-runner",
       "blog-wordpress",
     ]);
     expect(setup.metadata.name).toBe("blog-wp-setup");
   });
 
-  test("WordPress is one surge-rolled replica on port 80 with probes and only the port sysctl", () => {
+  test("WordPress is a single-pod StatefulSet on port 80 with probes and only the port sysctl", () => {
     expect(wordpress.spec.replicas).toBe(1);
-    expect(wordpress.spec.strategy?.type).toBe("RollingUpdate");
+    expect(wordpress.spec.serviceName).toBe("blog-wordpress");
+    expect(wordpress.spec.podManagementPolicy).toBe("Parallel");
+    expect(wordpress.spec.updateStrategy?.type).toBe("RollingUpdate");
     const pod = wordpress.spec.template.spec;
     const c = only(pod.containers, "wordpress container");
     expect(c.image).toStartWith("docker.io/library/wordpress:");
@@ -422,6 +433,16 @@ describe("blog runtime", () => {
       "wp-content",
     );
     expect(only(pod.initContainers, "core init").image).toBe(c.image);
+  });
+
+  test("Cloudflared is a single-pod StatefulSet on metrics port 2000", () => {
+    expect(cloudflared.spec.replicas).toBe(1);
+    expect(cloudflared.spec.serviceName).toBe("blog-cloudflared");
+    expect(cloudflared.spec.podManagementPolicy).toBe("Parallel");
+    expect(cloudflared.spec.updateStrategy?.type).toBe("RollingUpdate");
+    const pod = cloudflared.spec.template.spec;
+    const c = only(pod.containers, "cloudflared container");
+    expect(c.ports).toEqual([{ name: "metrics", containerPort: 2000 }]);
   });
 
   test("Service blog keeps the tunnel origin port 8080 and targets WordPress", () => {

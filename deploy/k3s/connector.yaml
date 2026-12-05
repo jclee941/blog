@@ -3,7 +3,7 @@
 # Until that Secret exists the pod stays in CreateContainerConfigError and retries by itself, and
 # blog.jclee.me is simply not routed; the web Service and NodePort are unaffected.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: blog-cloudflared
   namespace: blog
@@ -11,9 +11,11 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: cloudflared
 spec:
+  serviceName: blog-cloudflared
   replicas: 1
-  strategy:
-    type: Recreate
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
   revisionHistoryLimit: 2
   selector:
     matchLabels:
