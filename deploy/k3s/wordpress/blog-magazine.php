@@ -474,7 +474,7 @@ function bm_article_tool(string $subject): ?array {
 		|| (preg_match('/청약|분양/u', $subject) && preg_match('/아파트|입주자\s*모집|무주택|특별\s*공급|분양가\s*상한제/u', $subject))) {
 		return ['housing-subscription-schedule', 'article_tool_schedule_click', '이번 주 아파트 청약 일정과 모집공고 보기'];
 	}
-	if (preg_match('/주담대|주택\s*담보\s*대출|전세\s*(?:자금\s*)?대출|디딤돌\s*대출|대출\s*(?:금리|이자|상환)/u', $subject)) {
+	if (preg_match('/주담대|(?:주택\s*(?:담보\s*)?|전세\s*(?:자금\s*)?|디딤돌\s*|버팀목\s*|신생아\s*특례\s*|사잇돌\s*|신용\s*|가계\s*)대출|보금자리론|햇살론|대출\s*(?:금리|이자|상환|원리금|부담)|(?:월|추가)\s*상환액/u', $subject)) {
 		return ['loan-calculator', 'article_tool_loan_click', '대출 금리로 월 상환액 계산하기'];
 	}
 	return null;

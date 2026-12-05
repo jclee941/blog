@@ -9,7 +9,7 @@ import { classify } from "./model";
 import { decodePublisher, googleNews, MAX_GOOGLE_NEWS_CLUSTERS } from "./google-news";
 import type { GoogleNewsCluster } from "./google-news";
 import { many } from "./rss";
-import { feedClusters, officialOutlets, storyTokens } from "./feeds";
+import { feedClusters, newsOutlets, officialOutlets, storyTokens } from "./feeds";
 import type { FeedCluster } from "./feeds";
 import { matchingPolicyRelease } from "./policy-release";
 import { record as recordRunEvent } from "./runlog";
@@ -91,12 +91,45 @@ const TrafficSchema = z.string().transform((value, context) => {
   }
   return count * multiplier;
 });
+// Major domestic news outlets absent from feeds.json (plus short aliases) that occasionally
+// surface as standalone Google Trends keywords instead of an actual story topic.
+const KNOWN_NEWS_OUTLETS = [
+  "중앙일보",
+  "한겨레",
+  "국민일보",
+  "문화일보",
+  "한국일보",
+  "서울신문",
+  "이데일리",
+  "뉴스1",
+  "노컷뉴스",
+  "KBS",
+  "MBC",
+  "YTN",
+  "MBN",
+  "채널A",
+  "TV조선",
+  "EBS",
+  "디지털타임스",
+  "조선비즈",
+  "비즈워치",
+  "매경",
+  "한경",
+  "서경",
+  "연합",
+] as const;
+
 const NewsSchema = z
   .object({
     "ht:news_item_title": z.string().trim().min(1).max(300),
     "ht:news_item_url": HttpUrlSchema,
+    "ht:news_item_source": z.string().trim().max(120).optional(),
   })
-  .transform((n) => ({ title: n["ht:news_item_title"], url: n["ht:news_item_url"] }));
+  .transform((n) => ({
+    title: n["ht:news_item_title"],
+    url: n["ht:news_item_url"],
+    ...(n["ht:news_item_source"] ? { source: n["ht:news_item_source"] } : {}),
+  }));
 const TrendSchema = z
   .object({
     title: z.string().trim().min(1).max(200),
@@ -135,6 +168,25 @@ const normalize = (text: string) =>
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/**
+ * Whether a Google Trends keyword is just a news outlet's own name (matching a configured news
+ * outlet, a known Korean media brand, or any linked item's `ht:news_item_source`), not a topic.
+ */
+export function isNewsOutletKeyword(
+  topic: {
+    readonly keyword: string;
+    readonly news: readonly { readonly source?: string }[];
+  },
+  outlets: ReadonlySet<string>,
+): boolean {
+  const key = normalize(topic.keyword);
+  return (
+    key !== "" &&
+    (outlets.has(key) ||
+      topic.news.some((item) => item.source !== undefined && normalize(item.source) === key))
+  );
+}
 
 /**
  * Whether a candidate re-tells the story of an article published within STORY_WINDOW_MS: it links
@@ -200,6 +252,7 @@ export async function* chooseTopics(
     try {
       let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
       let limit: number;
+      const outlets = new Set([...KNOWN_NEWS_OUTLETS].map(normalize));
       switch (phase) {
         case "trends": {
           const body = await request(env.TRENDS_RSS_URL, {
@@ -208,6 +261,18 @@ export async function* chooseTopics(
             signal,
           });
           const feed = FeedSchema.parse(Bun.XML.parse(body));
+          if (await Bun.file(env.FEED_CONFIG_PATH).exists()) {
+            try {
+              for (const outlet of await newsOutlets(env)) outlets.add(normalize(outlet));
+            } catch (error) {
+              signal.throwIfAborted();
+              recordRunEvent({
+                status: "warning",
+                code: "feed-config-unavailable",
+                cause: error instanceof Error ? error.message : String(error),
+              });
+            }
+          }
           topics = feed.rss.channel.item.toSorted((a, b) => b.traffic - a.traffic);
           limit = env.TRENDS_MAX_CANDIDATES;
           break;
@@ -234,6 +299,7 @@ export async function* chooseTopics(
         if (
           topic.news.length < MIN_SOURCES ||
           keyword === "" ||
+          (topic.kind === "trends" && isNewsOutletKeyword(topic, outlets)) ||
           seen.has(keyword) ||
           candidates.has(keyword) ||
           covered(store, approved, topic) ||

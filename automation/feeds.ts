@@ -51,12 +51,21 @@ export const FeedListSchema = z
   })
   .readonly();
 
-const officialOf = (list: z.infer<typeof FeedListSchema>): ReadonlySet<string> =>
-  new Set(list.feeds.filter((feed) => feed.official).map((feed) => feed.outlet));
+async function outletsByOfficial(env: Settings, official: boolean): Promise<ReadonlySet<string>> {
+  const list = FeedListSchema.parse(await Bun.file(env.FEED_CONFIG_PATH).json());
+  return new Set(
+    list.feeds.filter((feed) => Boolean(feed.official) === official).map((feed) => feed.outlet),
+  );
+}
 
 /** Outlets of the feed list that publish their own press releases (`official`). */
-export async function officialOutlets(env: Settings): Promise<ReadonlySet<string>> {
-  return officialOf(FeedListSchema.parse(await Bun.file(env.FEED_CONFIG_PATH).json()));
+export function officialOutlets(env: Settings): Promise<ReadonlySet<string>> {
+  return outletsByOfficial(env, true);
+}
+
+/** Outlets of the feed list that publish regular news rather than official press releases. */
+export function newsOutlets(env: Settings): Promise<ReadonlySet<string>> {
+  return outletsByOfficial(env, false);
 }
 
 // Bun.XML gives an element with attributes as { "#text", "@attr" } and plain text as a string.
