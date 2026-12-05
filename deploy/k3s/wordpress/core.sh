@@ -1,5 +1,5 @@
 #!/bin/sh
-# Init step (WordPress image, UID 33) for the wordpress Deployment and the wp-setup Job: copies core
+# Init step (WordPress image, UID 33) for the wordpress StatefulSet and the wp-setup Job: copies core
 # from the pinned image into the docroot emptyDir and seeds wp-content without overwriting anything.
 # The image entrypoint would do the same, but as non-root its tar tries to chmod the volume roots it
 # does not own and fails; copying entry by entry never touches the mount points themselves.

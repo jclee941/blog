@@ -74,7 +74,7 @@ configMapGenerator:
       - LLM_STRICT_JSON=true
       # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).
       - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080
-  # WordPress configuration shared by the Deployment and the setup Job. wp-config.php reads every
+  # WordPress configuration shared by the StatefulSet and the setup Job. wp-config.php reads every
   # WORDPRESS_* value at runtime; *_FILE values point at mounted Secret files, never values.
   - name: blog-wordpress-env
     namespace: blog
