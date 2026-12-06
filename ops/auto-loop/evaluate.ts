@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type {
   Anomaly,
+  AnomalySeverity,
   ExperimentRecord,
   IncidentEntry,
   IncidentState,
@@ -13,6 +14,15 @@ export const HOUR_MS = 3_600_000;
 export const INCIDENT_RETENTION_MS = 24 * HOUR_MS;
 export const INCIDENT_COOLDOWN_MS = 6 * HOUR_MS;
 export const INCIDENT_REOPEN_QUIET_MS = 2 * HOUR_MS;
+export const SUSTAINED_WARNING_POLLS = 3;
+export const WIDESPREAD_FEED_FAILURE_THRESHOLD = 5;
+
+function requiredConsecutivePolls(anomaly: Anomaly): number {
+  if (anomaly.severity === "warning" && anomaly.key === "cron:feeds-failed") {
+    return SUSTAINED_WARNING_POLLS;
+  }
+  return 1;
+}
 
 const METRIC_GETTERS: Readonly<Record<MetricKey, (s: MetricSnapshot) => number | null>> = {
   "cron.feedsStaleCount": (s) => s.cluster?.cron.feedsStaleCount ?? null,
@@ -323,12 +333,18 @@ export function detectAnomalies(
         evidence: "dailyLatestFailed=true",
       });
     }
-    if (c.cron.feedsLatestFailed || (c.cron.feedsFailedCount ?? 0) > 0) {
+    const feedsFailedCount = c.cron.feedsFailedCount ?? 0;
+    if (c.cron.feedsLatestFailed || feedsFailedCount > 0) {
+      const critical =
+        c.cron.feedsLatestFailed || feedsFailedCount >= WIDESPREAD_FEED_FAILURE_THRESHOLD;
+      const jobName = c.cron.feedsJobName ?? undefined;
+      const jobPart = jobName ? `, job=${jobName}` : "";
       anomalies.push({
         key: "cron:feeds-failed",
-        severity: c.cron.feedsLatestFailed ? "critical" : "warning",
-        summary: "blog-feeds 수집 실패 감지",
-        evidence: `latestFailed=${String(c.cron.feedsLatestFailed)}, failedCount=${String(c.cron.feedsFailedCount)}`,
+        severity: critical ? "critical" : "warning",
+        summary: critical ? "blog-feeds 수집 장애 감지" : "blog-feeds 일부 피드 수집 실패 감지",
+        evidence: `latestFailed=${String(c.cron.feedsLatestFailed)}, failedCount=${String(c.cron.feedsFailedCount)}${jobPart}`,
+        ...(jobName ? { observationId: jobName } : {}),
       });
     }
     if ((c.cron.feedsStaleCount ?? 0) > 0) {
@@ -407,16 +423,34 @@ export function shouldTriggerIncident(
   for (const [key, entry] of Object.entries(state.entries)) {
     const age = nowMs - entry.lastSeenAt;
     if (age <= INCIDENT_RETENTION_MS) {
-      retained[key] =
-        !activeKeys.has(key) && entry.resolvedAt === null ? { ...entry, resolvedAt: nowMs } : entry;
+      if (!activeKeys.has(key)) {
+        retained[key] =
+          entry.resolvedAt === null
+            ? { ...entry, resolvedAt: nowMs, consecutive: 0, recentObservationIds: [] }
+            : entry.consecutive === 0 && (entry.recentObservationIds?.length ?? 0) === 0
+              ? entry
+              : { ...entry, consecutive: 0, recentObservationIds: [] };
+      } else {
+        retained[key] = entry;
+      }
     }
   }
 
   const trigger: Anomaly[] = [];
   for (const anomaly of anomalies) {
+    const minConsecutive = requiredConsecutivePolls(anomaly);
     const prior = retained[anomaly.key];
     if (!prior) {
-      trigger.push(anomaly);
+      const recentObservationIds =
+        anomaly.observationId !== undefined ? [anomaly.observationId] : [];
+      const confirmed =
+        minConsecutive === 1 ||
+        (anomaly.observationId !== undefined && recentObservationIds.length >= minConsecutive);
+      const consecutive =
+        minConsecutive > 1 || anomaly.observationId !== undefined ? recentObservationIds.length : 1;
+      if (confirmed) {
+        trigger.push(anomaly);
+      }
       retained[anomaly.key] = {
         key: anomaly.key,
         severity: anomaly.severity,
@@ -424,9 +458,12 @@ export function shouldTriggerIncident(
         evidence: anomaly.evidence,
         firstSeenAt: nowMs,
         lastSeenAt: nowMs,
-        lastNotifiedAt: recordNotifications ? nowMs : null,
+        lastNotifiedAt: confirmed && recordNotifications ? nowMs : null,
+        lastNotifiedSeverity: confirmed && recordNotifications ? anomaly.severity : null,
         resolvedAt: null,
         count: 1,
+        consecutive,
+        recentObservationIds,
       };
       continue;
     }
@@ -438,12 +475,46 @@ export function shouldTriggerIncident(
         : nowMs < prior.lastNotifiedAt
           ? Number.POSITIVE_INFINITY
           : nowMs - prior.lastNotifiedAt;
-    const severityEscalated = prior.severity === "warning" && anomaly.severity === "critical";
+    const priorNotifiedSeverity: AnomalySeverity | null =
+      prior.lastNotifiedSeverity !== undefined
+        ? prior.lastNotifiedSeverity
+        : prior.lastNotifiedAt !== null && prior.lastSeenAt === prior.lastNotifiedAt
+          ? prior.severity
+          : null;
+    const severityEscalated =
+      anomaly.severity === "critical" &&
+      prior.lastNotifiedAt !== null &&
+      priorNotifiedSeverity !== "critical";
     const reopened = prior.resolvedAt !== null && quietGap >= INCIDENT_REOPEN_QUIET_MS;
     const silentReopen =
       prior.resolvedAt === null && nowMs - prior.lastSeenAt >= INCIDENT_REOPEN_QUIET_MS;
+    const resetStreak = prior.resolvedAt !== null || silentReopen;
+    const baseObservations = resetStreak ? [] : (prior.recentObservationIds ?? []);
+    const recentObservationIds =
+      anomaly.observationId === undefined
+        ? baseObservations
+        : baseObservations.includes(anomaly.observationId)
+          ? baseObservations
+          : [...baseObservations, anomaly.observationId].slice(-SUSTAINED_WARNING_POLLS);
+    const consecutive =
+      minConsecutive > 1 || anomaly.observationId !== undefined || recentObservationIds.length > 0
+        ? recentObservationIds.length
+        : resetStreak
+          ? 1
+          : (prior.consecutive ?? 0) + 1;
+    const episodeStart =
+      reopened || silentReopen || nowMs < prior.firstSeenAt ? nowMs : prior.firstSeenAt;
+    const episodeUnnotified = prior.lastNotifiedAt === null || prior.lastNotifiedAt < episodeStart;
+    const confirmed =
+      minConsecutive === 1 ||
+      (anomaly.observationId !== undefined && recentObservationIds.length >= minConsecutive);
     const notify =
-      reopened || silentReopen || sinceNotify >= INCIDENT_COOLDOWN_MS || severityEscalated;
+      confirmed &&
+      (reopened ||
+        silentReopen ||
+        episodeUnnotified ||
+        sinceNotify >= INCIDENT_COOLDOWN_MS ||
+        severityEscalated);
     if (notify) {
       trigger.push(anomaly);
     }
@@ -452,11 +523,15 @@ export function shouldTriggerIncident(
       severity: anomaly.severity,
       summary: anomaly.summary,
       evidence: anomaly.evidence,
-      firstSeenAt: reopened || silentReopen ? nowMs : prior.firstSeenAt,
+      firstSeenAt: episodeStart,
       lastSeenAt: nowMs,
       lastNotifiedAt: notify && recordNotifications ? nowMs : prior.lastNotifiedAt,
+      lastNotifiedSeverity:
+        notify && recordNotifications ? anomaly.severity : priorNotifiedSeverity,
       resolvedAt: null,
       count: prior.count + 1,
+      consecutive,
+      recentObservationIds,
     };
   }
 

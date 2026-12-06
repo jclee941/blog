@@ -53,6 +53,7 @@ export const CronMetricsSchema = z
     digestLatestFailed: z.boolean(),
     feedsLatestFailed: z.boolean(),
     opendataLatestFailed: z.boolean(),
+    feedsJobName: z.string().min(1).max(120).nullable().optional(),
     feedsStaleCount: z.number().int().nonnegative().nullable(),
     feedsFailedCount: z.number().int().nonnegative().nullable(),
     opendataFailedCount: z.number().int().nonnegative().nullable(),
@@ -197,6 +198,7 @@ export const AnomalySchema = z
     severity: AnomalySeveritySchema,
     summary: z.string().min(1).max(200),
     evidence: z.string().min(1).max(400),
+    observationId: z.string().min(1).max(120).optional(),
   })
   .readonly();
 export type Anomaly = z.infer<typeof AnomalySchema>;
@@ -210,8 +212,11 @@ export const IncidentEntrySchema = z
     firstSeenAt: z.number().int().nonnegative(),
     lastSeenAt: z.number().int().nonnegative(),
     lastNotifiedAt: z.number().int().nonnegative().nullable(),
+    lastNotifiedSeverity: AnomalySeveritySchema.nullable().optional(),
     resolvedAt: z.number().int().nonnegative().nullable(),
     count: z.number().int().positive(),
+    consecutive: z.number().int().nonnegative().optional(),
+    recentObservationIds: z.array(z.string().min(1).max(120)).max(10).readonly().optional(),
   })
   .readonly();
 export type IncidentEntry = z.infer<typeof IncidentEntrySchema>;

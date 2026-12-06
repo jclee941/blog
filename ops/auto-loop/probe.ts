@@ -214,6 +214,7 @@ print(json.dumps({
         "digestLatestFailed": digest_state == "Failed",
         "feedsLatestFailed": feeds_state == "Failed",
         "opendataLatestFailed": opendata_state == "Failed",
+        "feedsJobName": feeds_name,
         "feedsStaleCount": len(feeds_res.get("stale", [])) if isinstance(feeds_res, dict) else None,
         "feedsFailedCount": len(feeds_res.get("failed", [])) if isinstance(feeds_res, dict) else None,
         "opendataFailedCount": len(opendata_res.get("failed", [])) if isinstance(opendata_res, dict) else None,
