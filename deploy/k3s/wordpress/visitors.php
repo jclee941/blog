@@ -1,14 +1,14 @@
 <?php
-// Visitor report to the blog's Telegram topic (CronJob "blog-visitors", deploy/k3s/jobs.yaml).
+// Visitor report to the blog's Slack channel (CronJob "blog-visitors", deploy/k3s/jobs.yaml).
 // Reads GA4 through blog_visitor_stats() (mu-plugin blog-analytics.php, Site Kit inside WordPress),
 // so it needs no Google credential of its own. Site Kit checks capabilities while plugins load, so
-// the admin user is set on plugins_loaded before wp-load.php runs. Telegram settings come from Secret "blog-telegram" mounted as files; the
+// the admin user is set on plugins_loaded before wp-load.php runs. Slack settings come from Secret "blog-slack" mounted as files; the
 // token is never printed. A GA4 visitor failure exits non-zero so the job retries.
 // Search figures include fixed URL inspection checkpoints and search and tool-click metrics.
 // Inspect at most ten URLs per run; fixed checkpoints take priority over the rotating sample.
 declare(strict_types=1);
 
-$secrets = '/run/secrets/blog-telegram';
+$secrets = '/run/secrets/blog-slack';
 $read = static function (string $key) use ($secrets): string {
 	$value = @file_get_contents("$secrets/$key");
 	if ($value === false || trim($value) === '') {
@@ -17,11 +17,10 @@ $read = static function (string $key) use ($secrets): string {
 	}
 	return trim($value);
 };
-$token = $read('TELEGRAM_BOT_TOKEN');
-$chat = $read('TELEGRAM_CHAT_ID');
-// A forum topic is optional: without TELEGRAM_THREAD_ID the report goes to the chat itself (a direct
-// chat with the bot, or a group without topics).
-$thread = trim((string) @file_get_contents("$secrets/TELEGRAM_THREAD_ID"));
+$token = $read('SLACK_BOT_TOKEN');
+$channel = $read('SLACK_CHANNEL_ID');
+// A thread timestamp is optional: without SLACK_THREAD_TS the report posts directly to the channel.
+$thread = trim((string) @file_get_contents("$secrets/SLACK_THREAD_TS"));
 
 $GLOBALS['wp_filter'] = ['plugins_loaded' => [0 => [[
 	'function' => static function (): void {
@@ -44,7 +43,7 @@ $before = blog_visitor_stats($dayBefore, $dayBefore);
 $sofar = blog_visitor_stats($today, $today);
 $gaError = is_wp_error($stats) || is_wp_error($before) || is_wp_error($sofar);
 // Keep external titles and queries on a single line. Shorten labels only if the whole report
-// needs it, leaving dates, counts and coverage qualifiers intact in the same Telegram message.
+// needs it, leaving dates, counts and coverage qualifiers intact in the same Slack message.
 $labels = [];
 $label = static function (string $value) use (&$labels): string {
 	$key = "\x1f" . count($labels) . "\x1f";
@@ -167,28 +166,47 @@ foreach ($windows as $period => $window) {
 
 $summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals']);
 if ($gaError) {
-	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Telegram.
+	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Slack.
 	echo wp_json_encode($summary), "\n";
 	exit(3);
 }
+$escapeSlack = static fn (string $value): string => str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $value);
 $template = implode("\n", $lines);
-$text = strtr($template, $labels);
-// Count UTF-16 units conservatively for labels containing emoji. Only label text is shortened.
-for ($width = 100; strlen(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')) > 8192 && $width >= 1; $width = intdiv($width, 2)) {
-	$text = strtr($template, array_map(static fn ($value): string => mb_strimwidth($value, 0, $width, '…', 'UTF-8'), $labels));
+$text = $escapeSlack(strtr($template, $labels));
+// Shorten only label text until the escaped payload fits comfortably inside Slack's 4,000-char limit.
+for ($width = 100; mb_strlen($text, 'UTF-8') > 3900 && $width >= 1; $width = intdiv($width, 2)) {
+	$text = $escapeSlack(strtr($template, array_map(static fn ($value): string => mb_strimwidth($value, 0, $width, '…', 'UTF-8'), $labels)));
 }
-$response = wp_remote_post("https://api.telegram.org/bot$token/sendMessage", [
+$payload = wp_json_encode([
+	'channel' => $channel,
+	'text' => $text,
+	'mrkdwn' => false,
+	'unfurl_links' => false,
+	'unfurl_media' => false,
+] + ($thread !== '' ? ['thread_ts' => $thread] : []));
+if (!is_string($payload)) {
+	fwrite(STDERR, "visitors: Slack payload encoding failed\n");
+	exit(4);
+}
+$response = wp_remote_post('https://slack.com/api/chat.postMessage', [
 	'timeout' => 20,
-	'body' => [
-		'chat_id' => $chat,
-		'text' => $text,
-		'disable_web_page_preview' => 'true',
-	] + ($thread !== '' ? ['message_thread_id' => $thread] : []),
+	'redirection' => 0,
+	'headers' => [
+		'Authorization' => "Bearer $token",
+		'Content-Type' => 'application/json; charset=utf-8',
+	],
+	'body' => $payload,
 ]);
+$status = is_wp_error($response) ? 0 : (int) wp_remote_retrieve_response_code($response);
 $body = is_wp_error($response) ? null : json_decode((string) wp_remote_retrieve_body($response), true);
-if (!is_array($body) || ($body['ok'] ?? false) !== true) {
-	$reason = is_wp_error($response) ? $response->get_error_code() : (string) ($body['description'] ?? wp_remote_retrieve_response_code($response));
-	fwrite(STDERR, "visitors: Telegram send failed: $reason\n");
+if ($status < 200 || $status >= 300 || !is_array($body) || ($body['ok'] ?? false) !== true) {
+	$error = is_array($body) && is_string($body['error'] ?? null) && preg_match('/^[a-z0-9_]{1,64}$/', $body['error']) === 1
+		? $body['error']
+		: null;
+	$reason = is_wp_error($response)
+		? $response->get_error_code()
+		: ($error ?? ($status > 0 ? "http-$status" : 'invalid-response'));
+	fwrite(STDERR, "visitors: Slack send failed: $reason\n");
 	exit(4);
 }
 if (isset($fixed) && $fixed['received']) {

@@ -143,17 +143,17 @@ spec:
                   mountPath: /data
                 - name: tmp
                   mountPath: /tmp
-                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's chat.
-                - name: telegram
-                  mountPath: /run/secrets/blog-telegram
+                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's channel.
+                - name: slack
+                  mountPath: /run/secrets/blog-slack
                   readOnly: true
           volumes:
             - name: data
               persistentVolumeClaim:
                 claimName: blog-data
-            - name: telegram
+            - name: slack
               secret:
-                secretName: blog-telegram
+                secretName: blog-slack
             - name: tmp
               emptyDir:
                 sizeLimit: 1Gi
@@ -409,26 +409,26 @@ spec:
                   mountPath: /data
                 - name: tmp
                   mountPath: /tmp
-                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's chat.
-                - name: telegram
-                  mountPath: /run/secrets/blog-telegram
+                # Failure and recovery alerts (automation/alerts.ts) go to the visitor report's channel.
+                - name: slack
+                  mountPath: /run/secrets/blog-slack
                   readOnly: true
           volumes:
             - name: data
               persistentVolumeClaim:
                 claimName: blog-data
-            - name: telegram
+            - name: slack
               secret:
-                secretName: blog-telegram
+                secretName: blog-slack
             - name: tmp
               emptyDir:
                 sizeLimit: 128Mi
 ---
-# Visitor report to the blog's Telegram topic (script: wordpress/visitors.php). Same pod shape as the
+# Visitor report to the blog's Slack channel (script: wordpress/visitors.php). Same pod shape as the
 # wp-setup hook: init "core" copies the pinned WordPress core and wp-config into an emptyDir, then the
 # pinned WP-CLI image runs PHP against it, so Site Kit reads GA4 with the site's own Google connection.
-# Telegram settings are the operator-created Secret "blog-telegram" (TELEGRAM_BOT_TOKEN,
-# TELEGRAM_CHAT_ID, optional TELEGRAM_THREAD_ID), mounted as files.
+# Slack settings are the operator-created Secret "blog-slack" (SLACK_BOT_TOKEN,
+# SLACK_CHANNEL_ID, optional SLACK_THREAD_TS), mounted as files.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -527,8 +527,8 @@ spec:
                 - name: wp-keys
                   mountPath: /run/secrets/blog-wp-keys
                   readOnly: true
-                - name: telegram
-                  mountPath: /run/secrets/blog-telegram
+                - name: slack
+                  mountPath: /run/secrets/blog-slack
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
@@ -556,9 +556,9 @@ spec:
               secret:
                 secretName: blog-wp-keys
                 defaultMode: 0440
-            - name: telegram
+            - name: slack
               secret:
-                secretName: blog-telegram
+                secretName: blog-slack
                 defaultMode: 0440
             - name: tmp
               emptyDir:
@@ -686,8 +686,8 @@ spec:
               volumeMounts:
                 - name: data
                   mountPath: /data
-                - name: telegram
-                  mountPath: /run/secrets/blog-telegram
+                - name: slack
+                  mountPath: /run/secrets/blog-slack
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
@@ -695,9 +695,9 @@ spec:
             - name: data
               persistentVolumeClaim:
                 claimName: blog-data
-            - name: telegram
+            - name: slack
               secret:
-                secretName: blog-telegram
+                secretName: blog-slack
                 optional: true
             - name: tmp
               emptyDir:

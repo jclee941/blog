@@ -435,6 +435,55 @@ describe("blog runtime", () => {
     expect(only(pod.initContainers, "core init").image).toBe(c.image);
   });
 
+  test("Apache refuses dotfile probes and direct access to WordPress internal PHP files", () => {
+    const conf = configMap("blog-wordpress-apache").data["apache-blog.conf"] ?? "";
+    const denied = [
+      ...conf.matchAll(/<LocationMatch\s+"([^"]+)">\s*Require all denied\s*<\/LocationMatch>/g),
+    ].map((m) => new RegExp(m[1] ?? ""));
+    expect(denied.length).toBeGreaterThanOrEqual(2);
+    const isDenied = (path: string) => denied.some((re) => re.test(path));
+    for (const path of [
+      "/.env",
+      "/api/.env",
+      "/.git/config",
+      "/wp-config.php",
+      "/wp-config-sample.php",
+      "/wp-config-docker.php",
+      "/wp-settings.php",
+      "/wp-settings.php/extra",
+      "/wp-load.php",
+      "/wp-blog-header.php",
+    ]) {
+      expect(isDenied(path), path).toBe(true);
+    }
+    for (const path of [
+      "/",
+      "/.well-known/acme-challenge/token",
+      "/index.php",
+      "/wp-login.php",
+      "/wp-cron.php",
+      "/wp-admin/admin-ajax.php",
+      "/wp-includes/images/blank.gif",
+      "/housing-subscription-schedule/",
+    ]) {
+      expect(isDenied(path), path).toBe(false);
+    }
+  });
+
+  test("configured feeds omit every category excluded by TOPIC_EXCLUDE", () => {
+    const excluded = new Set(
+      (configMap("blog-env").data["TOPIC_EXCLUDE"] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    expect(excluded.size).toBeGreaterThan(0);
+    const { feeds } = z
+      .object({ feeds: z.array(z.object({ url: z.string(), category: z.string() })) })
+      .parse(JSON.parse(readFileSync(`${root}config/feeds.json`, "utf8")));
+    expect(feeds.filter((feed) => excluded.has(feed.category))).toEqual([]);
+  });
+
   test("Cloudflared is a single-pod StatefulSet on metrics port 2000", () => {
     expect(cloudflared.spec.replicas).toBe(1);
     expect(cloudflared.spec.serviceName).toBe("blog-cloudflared");
@@ -628,7 +677,7 @@ describe("blog runtime", () => {
     expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
     expect(volumeNamed(pod.volumes, "data").persistentVolumeClaim?.claimName).toBe("blog-data");
     expect(c.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
-    expect(volumeNamed(pod.volumes, "telegram").secret?.optional).toBe(true);
+    expect(volumeNamed(pod.volumes, "slack").secret?.optional).toBe(true);
     const blogEnv = configMap("blog-env").data;
     expect([blogEnv["DATA_GO_KR_BASE_URL"], blogEnv["ODCLOUD_BASE_URL"]]).toEqual([
       "https://apis.data.go.kr",
@@ -641,31 +690,31 @@ describe("blog runtime", () => {
     ).toContain('[blog_data name="housing-schedule"]');
   });
 
-  test("the visitor report runs PHP against WordPress and reads Telegram settings from files", () => {
+  test("the visitor report runs PHP against WordPress and reads Slack settings from files", () => {
     const pod = cronPod("blog-visitors");
     const c = only(pod.containers, "visitors container");
     expect(c.command).toEqual(["php", "/scripts/visitors.php"]);
     expect(only(pod.initContainers, "core").command).toEqual(["/bin/sh", "/scripts/core.sh"]);
-    expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
-    expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
-    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("blog-telegram");
+    expect(volumeNamed(pod.volumes, "slack").secret?.secretName).toBe("blog-slack");
+    expect(c.env.some((e) => e.name.startsWith("SLACK"))).toBe(false);
+    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("blog-slack");
     // The report's GA4 query and the admin REST route live in a mu-plugin the job also mounts.
     expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
       "blog/v1",
     );
   });
 
-  test("scheduled workers read the Telegram Secret as files where they send alerts", () => {
+  test("scheduled workers read the Slack Secret as files where they send alerts", () => {
     for (const name of ["daily", "digest", "opendata"]) {
       const pod = cronPod(`blog-${name}`);
       const c = only(pod.containers, `${name} container`);
-      expect(volumeNamed(pod.volumes, "telegram").secret?.secretName).toBe("blog-telegram");
-      expect(c.volumeMounts.find((m) => m.name === "telegram")).toEqual({
-        name: "telegram",
-        mountPath: "/run/secrets/blog-telegram",
+      expect(volumeNamed(pod.volumes, "slack").secret?.secretName).toBe("blog-slack");
+      expect(c.volumeMounts.find((m) => m.name === "slack")).toEqual({
+        name: "slack",
+        mountPath: "/run/secrets/blog-slack",
         readOnly: true,
       });
-      expect(c.env.some((e) => e.name.startsWith("TELEGRAM"))).toBe(false);
+      expect(c.env.some((e) => e.name.startsWith("SLACK"))).toBe(false);
     }
   });
 

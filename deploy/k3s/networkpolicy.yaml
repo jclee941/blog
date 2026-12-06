@@ -216,7 +216,7 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
 ---
-# The visitor report reads WordPress's database and calls Google (Site Kit) and Telegram over HTTPS.
+# The visitor report reads WordPress's database and calls Google (Site Kit) and Slack over HTTPS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

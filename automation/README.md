@@ -38,8 +38,8 @@ bun test --timeout 30000 ./tests/automation
 | `TOPIC_EXCLUDE`                                                                                                        | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                     |
 | `MIN_ARTICLE_CHARS`, `NEWS_MAX_BYTES`                                                                                  | minimum visible body length (1500); news page size bound (3000000)                                                                |
 | `NEWS_MAX_AGE_HOURS`                                                                                                   | `72`; maximum age of dated news pages during trend selection; undated pages remain eligible                                       |
-| `TELEGRAM_DIR`                                                                                                         | `/run/secrets/blog-telegram`; Secret `blog-telegram` files for daily, digest and public-data alerts                               |
-| `TELEGRAM_API_URL`                                                                                                     | `https://api.telegram.org`                                                                                                        |
+| `SLACK_DIR`                                                                                                            | `/run/secrets/blog-slack`; Secret `blog-slack` files for daily, digest and public-data alerts                                     |
+| `SLACK_API_URL`                                                                                                        | `https://slack.com/api`                                                                                                           |
 | `GOOGLE_NEWS_FALLBACK`                                                                                                 | `true`; use Google News clusters when Trends has no eligible topic; accepts `true` or `false`                                     |
 | `FEED_CONFIG_PATH`                                                                                                     | `config/feeds.json`; feed list (url, outlet, category, `official`) for the feed database                                          |
 | `FEED_RETENTION_HOURS`                                                                                                 | `168`; items older than this are deleted from `feeds.sqlite` (max 720)                                                            |
@@ -245,5 +245,5 @@ The worker records the latest successful publication and outstanding notificatio
 block in `BLOG_DATA_DIR/opendata-alerts.sqlite`. The first failure alerts the operator with the
 block name and last known success. Further failures in that outage stay quiet. A successful
 publication closes that block's outage and queues a recovery. Undelivered notifications are
-retried on later runs in order. If Telegram accepts a message but its acknowledgement is lost,
+retried on later runs in order. If Slack accepts a message but its acknowledgement is lost,
 a retry can deliver a duplicate.

@@ -30,7 +30,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list, feeds.json (51 feeds: 24 Korean outlets + 1 ministry press-release feed)
+├── config/          # sources.json allow-list, feeds.json (38 feeds: 23 Korean outlets + 2 official feeds)
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
@@ -47,7 +47,7 @@ blog/
 | ---------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Change worker behavior       | `automation/worker.ts`                                                                         | see `automation/AGENTS.md`                                                                                                                                                         |
 | Model output repair          | `automation/model.ts` `generate()` (private; `generateLongEnough` is the export)               | sources restored from template; quotes filtered (see NOTES)                                                                                                                        |
-| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Telegram                                                                                                      |
+| Run records, day summary     | `automation/runlog.ts`, `alerts.ts`                                                            | `/data/runs.jsonl`; `worker runs [day]`; digest sends the summary to Slack                                                                                                         |
 | Article images               | `automation/images.ts`, `prompts/article-image.md`                                             | `IMAGE_MODEL` (`gemini-nano-banana-2.1`), WebP, featured + 1-2 in-body figures; failures non-fatal                                                                                 |
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                               |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                            |
@@ -60,6 +60,7 @@ blog/
 | WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                            |
 | Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                                |
 | CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                              |
+| Autonomous ops loop (T3)     | `.agents/skills/blog-auto-loop/SKILL.md`, `ops/auto-loop/`                                     | T3 Code self-evolving loop: snapshot -> hypothesis -> implement -> Codex/Claude review -> PR/deploy -> evaluate/rollback -> knowledge; 15m zero-LLM watch -> webhook               |
 | DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                                    |
 
 ## CODE MAP
@@ -153,7 +154,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   of every ministry through its data.go.kr service) gives its clusters every other screening slot
   next to practical headlines and puts its link first among a cluster's links, so the post cites the
   primary source. Two posts a day (07:10, 19:10) are below the three
-  a digest needs: `blog-digest` still runs for the Telegram day summary but publishes nothing.
+  a digest needs: `blog-digest` still runs for the Slack day summary but publishes nothing.
 - data.go.kr: one key per account (Secret `blog-opendata`, `DATA_GO_KR_SERVICE_KEY`), valid only for
   the APIs the account applied for on the portal; any other answers 401 (api.odcloud.kr) or 403
   (apis.data.go.kr). In use: 청약홈 분양정보, 경쟁률, 신청·당첨자 통계 and 주택금융공사 디딤돌,
@@ -161,7 +162,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
   `/loan-calculator/`), 정책브리핑 정책뉴스 (`blog-feeds`). Applied for and unused (2026-11-30):
   재정경제부 보도자료 (a one-sentence body, malformed JSON), 보조금24, 아파트 매매 실거래가.
 - Cluster access is `ssh youtube kubectl ...` (node `jclee-prd`). `daily`/`digest` failures alert the
-  `blog-telegram` chat once per outage and again on recovery (`automation/alerts.ts`); details:
+  `blog-slack` channel once per outage and again on recovery (`automation/alerts.ts`); details:
   `kubectl -n blog get jobs`, the pod log's `Worker error:` line, and `worker runs` for the day.
 - Categories: entertainment, sports, economy, society, tech, life (`trends` kept for old URLs).
 - LLM: `LLM_MODEL=gemini-4-neon` via ytauto-cpa `http://192.168.50.220:8317/v1` (Service externalIP,

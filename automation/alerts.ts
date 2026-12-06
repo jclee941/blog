@@ -9,8 +9,8 @@ import { readRuns, record } from "./runlog";
 import type { Run, RunEvent } from "./runlog";
 import { CATEGORY_NAMES } from "./wordpress";
 
-// Scheduled commands report their outcome to the operator's Telegram chat (Secret blog-telegram,
-// the same chat as the visitor report). An outage is told once when it starts, again only when
+// Scheduled commands report their outcome to the operator's Slack channel (Secret blog-slack,
+// the same channel as the visitor report). An outage is told once when it starts, again only when
 // its code changes, and once when a run succeeds; each command keeps its own state on the data volume.
 export type Outcome =
   | { readonly ok: true }
@@ -44,8 +44,8 @@ export async function reportOutcome(
   outcome: Outcome,
   env: Settings,
 ): Promise<void> {
-  const chat = telegramChat(env.TELEGRAM_DIR);
-  if (!chat) return;
+  const target = slackChannel(env.SLACK_DIR);
+  if (!target) return;
   const path = join(env.BLOG_DATA_DIR, `alerts-${encodeURIComponent(command)}.json`);
   const open = openFailure(path, env.BLOG_DATA_DIR, command);
   const label = jobLabels[command] ?? command;
@@ -76,8 +76,8 @@ export async function reportOutcome(
     ].join("\n");
     next = { code: outcome.code, since };
   }
-  // Remember the alert only after Telegram took it, so a failed send is tried on the next run.
-  await sendTelegram(chat, text, env);
+  // Remember the alert only after Slack took it, so a failed send is tried on the next run.
+  await sendSlack(target, text, env);
   const temp = `${path}.${crypto.randomUUID()}.tmp`;
   writeFileSync(temp, JSON.stringify(next));
   renameSync(temp, path);
@@ -174,10 +174,10 @@ function tally(codes: readonly (string | undefined)[]): Record<string, number> {
   return counts;
 }
 
-/** Sends the day's run summary to the operator's chat; a day without recorded runs sends nothing. */
+/** Sends the day's run summary to the operator's channel; a day without recorded runs sends nothing. */
 export async function reportRuns(day: string, env: Settings): Promise<void> {
-  const chat = telegramChat(env.TELEGRAM_DIR);
-  if (!chat) return;
+  const target = slackChannel(env.SLACK_DIR);
+  if (!target) return;
   const summary = summarizeRuns(readRuns(env.BLOG_DATA_DIR), day);
   if (!summary.runs) return;
   const causes = (counts: Readonly<Record<string, number>>, unit: string) =>
@@ -203,8 +203,8 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
       ({ id, outlet, category, code, streak }) =>
         `• ${outlet} · ${categoryLabels[category] ?? category} (${id.slice(0, 8)})\n  ${code === "stale" ? "기사 갱신 지연" : code} · ${streak}회 연속`,
     );
-  await sendTelegram(
-    chat,
+  await sendSlack(
+    target,
     [
       `오늘의 온도 · ${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 발행 요약`,
       `발행 실행 ${summary.runs}회`,
@@ -227,38 +227,47 @@ export async function reportRuns(day: string, env: Settings): Promise<void> {
   );
 }
 
-type Chat = NonNullable<ReturnType<typeof telegramChat>>;
+type Channel = NonNullable<ReturnType<typeof slackChannel>>;
 
-export async function sendTelegram(chat: Chat, text: string, env: Settings): Promise<void> {
+function escapeSlackText(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+export async function sendSlack(target: Channel, text: string, env: Settings): Promise<void> {
   const reply = await request(
-    `${env.TELEGRAM_API_URL.replace(/\/$/, "")}/bot${chat.token}/sendMessage`,
+    `${env.SLACK_API_URL.replace(/\/$/, "")}/chat.postMessage`,
     { timeout: 10_000, maxBytes: 100_000, signal: AbortSignal.timeout(15_000) },
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${target.token}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
       body: JSON.stringify({
-        chat_id: chat.id,
-        text,
-        disable_web_page_preview: true,
-        ...(chat.thread ? { message_thread_id: Number(chat.thread) } : {}),
+        channel: target.channel,
+        text: escapeSlackText(text),
+        mrkdwn: false,
+        unfurl_links: false,
+        unfurl_media: false,
+        ...(target.thread ? { thread_ts: target.thread } : {}),
       }),
     },
   );
   try {
     z.object({ ok: z.literal(true) }).parse(JSON.parse(reply));
   } catch {
-    throw new WorkerError("telegram-unconfirmed", true);
+    throw new WorkerError("slack-unconfirmed", true);
   }
 }
 
-export function telegramChat(dir: string) {
+export function slackChannel(dir: string) {
   const value = (name: string) => {
     const file = join(dir, name);
     return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
   };
-  const token = value("TELEGRAM_BOT_TOKEN");
-  const id = value("TELEGRAM_CHAT_ID");
-  return token && id ? { token, id, thread: value("TELEGRAM_THREAD_ID") } : null;
+  const token = value("SLACK_BOT_TOKEN");
+  const channel = value("SLACK_CHANNEL_ID");
+  return token && channel ? { token, channel, thread: value("SLACK_THREAD_TS") } : null;
 }
 
 export const koreanTime = (ms: number) =>

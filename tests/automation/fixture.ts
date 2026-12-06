@@ -360,8 +360,8 @@ export async function fixture() {
   );
   const env = settings({
     BLOG_DATA_DIR: join(root, "data"),
-    TELEGRAM_DIR: join(root, "no-telegram"),
-    TELEGRAM_API_URL: server.url.toString(),
+    SLACK_DIR: join(root, "no-slack"),
+    SLACK_API_URL: server.url.toString(),
     SOURCE_CONFIG_PATH: config,
     LLM_BASE_URL: `${server.url}gateway/v1`,
     IMAGE_MODEL: "gemini-nano-banana-2.1",
