@@ -2,15 +2,15 @@ import { expect, setSystemTime, test } from "bun:test";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
 import { DIDIMDOL, JEONSE, didimdol, jeonse, refusal, stocked } from "./opendata-samples";
-import { telegram } from "./telegram-fixture";
+import { slack } from "./slack-fixture";
 
 test("a block alerts once per outage and reports its own last successful WordPress publication", async () => {
   const f = await stocked();
-  const t = await telegram({ files: true });
+  const s = await slack({ files: true });
   const env = {
     ...f.env,
-    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
-    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+    SLACK_DIR: s.env.SLACK_DIR,
+    SLACK_API_URL: s.env.SLACK_API_URL,
   };
   const publish = () => run({ command: "opendata" }, env);
   const at = (hour: number) => new Date(Date.UTC(2026, 11, 2, hour));
@@ -18,10 +18,10 @@ test("a block alerts once per outage and reports its own last successful WordPre
   setSystemTime(at(1));
   f.opendata.documents[DIDIMDOL] = refusal("30");
   await publish();
-  expect(t.messages).toHaveLength(1);
-  expect(t.messages[0]?.text).toContain("loan-didimdol");
-  expect(t.messages[0]?.text).toContain("data-go-kr-refused-30");
-  expect(t.messages[0]?.text).toContain("기록 없음");
+  expect(s.messages).toHaveLength(1);
+  expect(s.messages[0]?.text).toContain("loan-didimdol");
+  expect(s.messages[0]?.text).toContain("data-go-kr-refused-30");
+  expect(s.messages[0]?.text).toContain("기록 없음");
   const stored = f.wp.data["loan-jeonse"];
   expect(stored).toContain('data-rate="4.44"');
 
@@ -29,29 +29,29 @@ test("a block alerts once per outage and reports its own last successful WordPre
   f.opendata.documents[DIDIMDOL] = refusal("31");
   f.opendata.documents[JEONSE] = refusal("30");
   await publish();
-  expect(t.messages).toHaveLength(2);
-  expect(t.messages[1]?.text).toContain("loan-jeonse");
-  expect(t.messages[1]?.text).toContain("data-go-kr-refused-30");
-  expect(t.messages[1]?.text).toContain("마지막 성공  2026-12-02 10:00:00 KST");
-  expect(t.messages[1]?.text).toContain("발생  2026-12-02 11:00:00 KST");
+  expect(s.messages).toHaveLength(2);
+  expect(s.messages[1]?.text).toContain("loan-jeonse");
+  expect(s.messages[1]?.text).toContain("data-go-kr-refused-30");
+  expect(s.messages[1]?.text).toContain("마지막 성공  2026-12-02 10:00:00 KST");
+  expect(s.messages[1]?.text).toContain("발생  2026-12-02 11:00:00 KST");
   expect(f.wp.data["loan-jeonse"]).toBe(stored);
 
   setSystemTime(at(3));
   f.opendata.documents[DIDIMDOL] = didimdol;
   await publish();
-  expect(t.messages).toHaveLength(3);
-  expect(t.messages[2]?.text).toContain("loan-didimdol");
-  expect(t.messages[2]?.text).toContain("복구");
+  expect(s.messages).toHaveLength(3);
+  expect(s.messages[2]?.text).toContain("loan-didimdol");
+  expect(s.messages[2]?.text).toContain("복구");
 
   setSystemTime(at(4));
   f.opendata.documents[JEONSE] = jeonse({ 광주은행: "4.73" });
   await publish();
   await publish();
-  expect(t.messages).toHaveLength(4);
-  expect(t.messages[3]?.text).toContain("loan-jeonse");
-  expect(t.messages[3]?.text).toContain("복구");
-  expect(t.messages[3]?.text).toContain("갱신 성공  2026-12-02 13:00:00 KST");
-  expect(t.messages[3]?.text).toContain("이전 오류  data-go-kr-refused-30");
+  expect(s.messages).toHaveLength(4);
+  expect(s.messages[3]?.text).toContain("loan-jeonse");
+  expect(s.messages[3]?.text).toContain("복구");
+  expect(s.messages[3]?.text).toContain("갱신 성공  2026-12-02 13:00:00 KST");
+  expect(s.messages[3]?.text).toContain("이전 오류  data-go-kr-refused-30");
   expect(f.wp.data["loan-jeonse"]).toContain('data-rate="4.73"');
 
   setSystemTime(at(5));
@@ -61,24 +61,24 @@ test("a block alerts once per outage and reports its own last successful WordPre
     (error: unknown) => error,
   );
   expect(total).toMatchObject({ code: "opendata-unavailable" });
-  expect(t.messages.slice(4)).toHaveLength(4);
-  for (const message of t.messages.slice(4)) {
+  expect(s.messages.slice(4)).toHaveLength(4);
+  for (const message of s.messages.slice(4)) {
     expect(message.text).toContain("wordpress-auth-failed");
     expect(message.text).toContain("2026-12-02 13:00:00 KST");
   }
 });
 
-test("the opendata CLI retries rejected Telegram alerts across runs, even when the block has already recovered", async () => {
+test("the opendata CLI retries rejected Slack alerts across runs, even when the block has already recovered", async () => {
   const f = await fixture();
   const response = { files: true, status: 200, ok: false };
-  const t = await telegram(response);
+  const s = await slack(response);
   const cli = async () => {
     const child = Bun.spawn([process.execPath, "automation/cli.ts", "opendata"], {
       env: {
         ...process.env,
         ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-        TELEGRAM_DIR: t.env.TELEGRAM_DIR,
-        TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
+        SLACK_DIR: s.env.SLACK_DIR,
+        SLACK_API_URL: s.env.SLACK_API_URL,
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -92,7 +92,7 @@ test("the opendata CLI retries rejected Telegram alerts across runs, even when t
     return { exit, stderr };
   };
   const forBlock = (block: string) =>
-    t.messages.filter(({ text }) => text.includes(block)).map(({ text }) => text);
+    s.messages.filter(({ text }) => text.includes(block)).map(({ text }) => text);
 
   f.opendata.documents[DIDIMDOL] = refusal("31");
   f.opendata.documents[JEONSE] = refusal("30");

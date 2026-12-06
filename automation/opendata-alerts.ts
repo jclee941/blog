@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { koreanTime, sendTelegram, telegramChat } from "./alerts";
+import { koreanTime, sendSlack, slackChannel } from "./alerts";
 import type { Settings } from "./config";
 import { WorkerError } from "./http";
 
@@ -83,8 +83,8 @@ export async function reportOpenDataOutcomes(
     for (const { block, code } of results.failed) observe(block, code);
   }).immediate();
 
-  const chat = telegramChat(env.TELEGRAM_DIR);
-  if (!chat) return;
+  const target = slackChannel(env.SLACK_DIR);
+  if (!target) return;
   const first = db.query<{ id: number; message: string }, [string]>(
     "SELECT id, message FROM pending_alert WHERE block=? ORDER BY id LIMIT 1",
   );
@@ -107,11 +107,11 @@ export async function reportOpenDataOutcomes(
       const start = Date.now();
       if (!claim.run(token, start + 60_000, next.id, start).changes) break;
       try {
-        await sendTelegram(chat, next.message, env);
+        await sendSlack(target, next.message, env);
       } catch (error) {
         release.run(next.id, token);
         console.error(
-          `Public data alert not sent: ${block} ${error instanceof WorkerError ? error.code : "telegram-error"}`,
+          `Public data alert not sent: ${block} ${error instanceof WorkerError ? error.code : "slack-error"}`,
         );
         break;
       }

@@ -11,7 +11,7 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Task                                  | File             | Notes                                                                                    |
 | ------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
 | CLI args, SIGTERM, exit code          | `cli.ts`         | Last line is the `{"status":...}` result; exit 42 = permanent failure                    |
-| Outage alerts (Telegram)              | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts-<command>.json`           |
+| Outage alerts (Slack)                 | `alerts.ts`      | daily/digest: once per failing code, once on recovery; `alerts-<command>.json`           |
 | Run records, day summary              | `runlog.ts`      | `record()` -> pod log + `runs.jsonl`; `summarizeRuns` is in `alerts.ts`                  |
 | Orchestration, job keys, retry policy | `worker.ts`      | `run()`, `CommandSchema`, `failureCode()`, `OUTPUT_FAILURES`                             |
 | Env contract                          | `config.ts`      | `EnvSchema` (all vars + defaults), `SourcesSchema`                                       |
