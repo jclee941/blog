@@ -11,6 +11,8 @@ import {
   INCIDENT_RETENTION_MS,
   shouldTriggerIncident,
   signWebhookBody,
+  SUSTAINED_WARNING_POLLS,
+  WIDESPREAD_FEED_FAILURE_THRESHOLD,
 } from "../../ops/auto-loop/evaluate";
 import {
   appendKnowledgeLesson,
@@ -390,6 +392,370 @@ describe("detectAnomalies and incident cooldown state machine", () => {
     );
     expect(Object.keys(pruned.nextState.entries)).toEqual([]);
   });
+
+  test("debounces transient partial cron:feeds-failed warnings across distinct jobs while alerting immediately on widespread or fatal failures", () => {
+    const t0 = Date.parse("2026-12-06T17:15:00.000Z");
+    const pollMs = 15 * 60_000;
+    const feedSnap = (feedsJobName: string, feedsFailedCount: number, feedsLatestFailed = false) =>
+      baseSnapshot({
+        cluster: baseCluster({
+          cron: {
+            ...baseCluster().cron,
+            feedsJobName,
+            feedsFailedCount,
+            feedsLatestFailed,
+          },
+        }),
+      });
+
+    // 1. Single transient 1-of-38 failure is detected as warning with observationId but suppressed.
+    const a1 = detectAnomalies(feedSnap("blog-feeds-29942955", 1));
+    expect(a1).toHaveLength(1);
+    expect(a1[0]).toMatchObject({
+      key: "cron:feeds-failed",
+      severity: "warning",
+      observationId: "blog-feeds-29942955",
+    });
+    const step1 = shouldTriggerIncident(a1, { entries: {} }, t0);
+    expect(step1.trigger).toEqual([]);
+    expect(step1.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(1);
+    expect(step1.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBeNull();
+
+    // 2. Repeated polls seeing the exact same CronJob do not advance consecutive count.
+    const sameJob = shouldTriggerIncident(a1, step1.nextState, t0 + 60_000);
+    expect(sameJob.trigger).toEqual([]);
+    expect(sameJob.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(1);
+
+    // 3. Recovery resets consecutive streak so intermittent 1-poll glitches never trigger.
+    const recovered = shouldTriggerIncident([], sameJob.nextState, t0 + pollMs);
+    expect(recovered.nextState.entries["cron:feeds-failed"]?.resolvedAt).toBe(t0 + pollMs);
+    expect(recovered.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(0);
+
+    const laterBlip = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29942985", 1)),
+      recovered.nextState,
+      t0 + 2 * pollMs,
+    );
+    expect(laterBlip.trigger).toEqual([]);
+    expect(laterBlip.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(1);
+
+    // 4. Three consecutive distinct failing jobs confirm a sustained outage and trigger once.
+    const s2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943000", 1)),
+      laterBlip.nextState,
+      t0 + 3 * pollMs,
+    );
+    expect(s2.trigger).toEqual([]);
+    expect(s2.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(2);
+
+    const s3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943015", 1)),
+      s2.nextState,
+      t0 + 4 * pollMs,
+    );
+    expect(s3.trigger).toHaveLength(1);
+    expect(s3.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(SUSTAINED_WARNING_POLLS);
+    expect(s3.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBe(t0 + 4 * pollMs);
+
+    // 5. 4th consecutive job stays suppressed during 6h cooldown.
+    const s4 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943030", 1)),
+      s3.nextState,
+      t0 + 5 * pollMs,
+    );
+    expect(s4.trigger).toEqual([]);
+
+    // 6. After 2h+ quiet reopen (still < 6h since last notify), a single blip stays quiet,
+    //    while 3 consecutive distinct failing jobs re-trigger on the 3rd job.
+    const resolvedAfterNotify = shouldTriggerIncident([], s4.nextState, t0 + 6 * pollMs);
+    const reopenTime = t0 + 6 * pollMs + INCIDENT_REOPEN_QUIET_MS;
+    const r1 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943120", 1)),
+      resolvedAfterNotify.nextState,
+      reopenTime,
+    );
+    expect(r1.trigger).toEqual([]);
+    const r2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943135", 1)),
+      r1.nextState,
+      reopenTime + pollMs,
+    );
+    expect(r2.trigger).toEqual([]);
+    const r3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943150", 1)),
+      r2.nextState,
+      reopenTime + 2 * pollMs,
+    );
+    expect(r3.trigger).toHaveLength(1);
+    expect(r3.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBe(reopenTime + 2 * pollMs);
+
+    // 7. Widespread failure (>=5 feeds) or job crash is critical and alerts immediately,
+    //    including escalating an unconfirmed warning immediately.
+    const widespread = detectAnomalies(
+      feedSnap("blog-feeds-29943200", WIDESPREAD_FEED_FAILURE_THRESHOLD),
+    );
+    expect(widespread[0]?.severity).toBe("critical");
+    const escalatedFromPending = shouldTriggerIncident(widespread, step1.nextState, t0 + pollMs);
+    expect(escalatedFromPending.trigger).toHaveLength(1);
+
+    const jobCrashed = detectAnomalies(feedSnap("blog-feeds-29943215", 0, true));
+    expect(jobCrashed[0]?.severity).toBe("critical");
+    const immediateCrash = shouldTriggerIncident(jobCrashed, { entries: {} }, t0);
+    expect(immediateCrash.trigger).toHaveLength(1);
+
+    // 8. Short flap (< 2h quiet) after notification resets consecutive streak and stays
+    //    suppressed inside the 6h cooldown even after 3 consecutive failing jobs.
+    const shortResolved = shouldTriggerIncident([], s4.nextState, t0 + 6 * pollMs);
+    let flapState = shortResolved.nextState;
+    for (const [idx, job] of [
+      "blog-feeds-29943060",
+      "blog-feeds-29943075",
+      "blog-feeds-29943090",
+    ].entries()) {
+      const step = shouldTriggerIncident(
+        detectAnomalies(feedSnap(job, 1)),
+        flapState,
+        t0 + (7 + idx) * pollMs,
+      );
+      expect(step.trigger).toEqual([]);
+      flapState = step.nextState;
+    }
+
+    // 9. Unidentifiable partial warning (legacy snapshot without feedsJobName) never triggers
+    //    even if replayed 3 times, while critical without feedsJobName still alerts immediately.
+    const unidentifiableSnap = baseSnapshot({
+      cluster: baseCluster({ cron: { ...baseCluster().cron, feedsFailedCount: 1 } }),
+    });
+    let legacySnapState = { entries: {} } as ReturnType<typeof shouldTriggerIncident>["nextState"];
+    for (let i = 0; i < SUSTAINED_WARNING_POLLS + 1; i++) {
+      const step = shouldTriggerIncident(
+        detectAnomalies(unidentifiableSnap),
+        legacySnapState,
+        t0 + i * pollMs,
+      );
+      expect(step.trigger).toEqual([]);
+      expect(step.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(0);
+      legacySnapState = step.nextState;
+    }
+    const criticalWithoutJob = detectAnomalies(
+      baseSnapshot({
+        cluster: baseCluster({
+          cron: { ...baseCluster().cron, feedsFailedCount: WIDESPREAD_FEED_FAILURE_THRESHOLD },
+        }),
+      }),
+    );
+    expect(shouldTriggerIncident(criticalWithoutJob, { entries: {} }, t0).trigger).toHaveLength(1);
+
+    // 10. Legacy incidents.json entry (no consecutive/lastObservationId/lastNotifiedSeverity)
+    //     does NOT inherit count as consecutive; requires 3 distinct post-upgrade jobs.
+    const legacyDir = makeTempDir();
+    writeFileSync(
+      join(legacyDir, "incidents.json"),
+      JSON.stringify({
+        entries: {
+          "cron:feeds-failed": {
+            key: "cron:feeds-failed",
+            severity: "warning",
+            summary: "blog-feeds 수집 실패 감지",
+            evidence: "latestFailed=false, failedCount=1",
+            firstSeenAt: t0 - pollMs,
+            lastSeenAt: t0 - pollMs,
+            lastNotifiedAt: null,
+            resolvedAt: null,
+            count: 2,
+          },
+        },
+      }),
+      "utf8",
+    );
+    const loadedLegacy = loadIncidentState(legacyDir);
+    const afterLegacy1 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943300", 1)),
+      loadedLegacy,
+      t0,
+    );
+    expect(afterLegacy1.trigger).toEqual([]);
+    expect(afterLegacy1.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(1);
+    const afterLegacy2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943315", 1)),
+      afterLegacy1.nextState,
+      t0 + pollMs,
+    );
+    expect(afterLegacy2.trigger).toEqual([]);
+    const afterLegacy3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943330", 1)),
+      afterLegacy2.nextState,
+      t0 + 2 * pollMs,
+    );
+    expect(afterLegacy3.trigger).toHaveLength(1);
+
+    // 11. Non-notifying escalation does not swallow the next real critical notification,
+    //     and critical -> warning -> critical stays within cooldown once critical was notified.
+    const dryEscalate = shouldTriggerIncident(widespread, s3.nextState, t0 + 5 * pollMs, {
+      recordNotifications: false,
+    });
+    expect(dryEscalate.trigger).toHaveLength(1);
+    expect(dryEscalate.nextState.entries["cron:feeds-failed"]?.lastNotifiedSeverity).toBe(
+      "warning",
+    );
+    const realEscalate = shouldTriggerIncident(widespread, dryEscalate.nextState, t0 + 6 * pollMs, {
+      recordNotifications: true,
+    });
+    expect(realEscalate.trigger).toHaveLength(1);
+    expect(realEscalate.nextState.entries["cron:feeds-failed"]?.lastNotifiedSeverity).toBe(
+      "critical",
+    );
+    const downgradeToWarn = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943230", 1)),
+      realEscalate.nextState,
+      t0 + 7 * pollMs,
+    );
+    expect(downgradeToWarn.trigger).toEqual([]);
+    const backToCriticalInCooldown = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943245", WIDESPREAD_FEED_FAILURE_THRESHOLD)),
+      downgradeToWarn.nextState,
+      t0 + 8 * pollMs,
+    );
+    expect(backToCriticalInCooldown.trigger).toEqual([]);
+
+    // 12. Non-notifying runs up to poll 3 still notify when the real notifying poll sees job 3.
+    const d1 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943400", 1)),
+      { entries: {} },
+      t0,
+      {
+        recordNotifications: false,
+      },
+    );
+    const d2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943415", 1)),
+      d1.nextState,
+      t0 + pollMs,
+      { recordNotifications: false },
+    );
+    const d3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943430", 1)),
+      d2.nextState,
+      t0 + 2 * pollMs,
+      { recordNotifications: false },
+    );
+    expect(d3.trigger).toHaveLength(1);
+    expect(d3.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBeNull();
+    const realNotifySameJob3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943430", 1)),
+      d3.nextState,
+      t0 + 2 * pollMs + 30_000,
+      { recordNotifications: true },
+    );
+    expect(realNotifySameJob3.trigger).toHaveLength(1);
+    expect(realNotifySameJob3.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBe(
+      t0 + 2 * pollMs + 30_000,
+    );
+
+    // 13. Backward clock skew re-notifies once and re-establishes cooldown immediately
+    //     (firstSeenAt clamps so lastNotifiedAt < episodeStart does not re-fire every poll).
+    const skewed1 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943500", 1)),
+      s3.nextState,
+      t0 - HOUR_MS,
+    );
+    expect(skewed1.trigger).toHaveLength(1);
+    expect(skewed1.nextState.entries["cron:feeds-failed"]?.firstSeenAt).toBe(t0 - HOUR_MS);
+    expect(skewed1.nextState.entries["cron:feeds-failed"]?.lastNotifiedAt).toBe(t0 - HOUR_MS);
+    const skewed2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943515", 1)),
+      skewed1.nextState,
+      t0 - HOUR_MS + pollMs,
+    );
+    expect(skewed2.trigger).toEqual([]);
+    const skewed3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943530", 1)),
+      skewed2.nextState,
+      t0 - HOUR_MS + 2 * pollMs,
+    );
+    expect(skewed3.trigger).toEqual([]);
+
+    // 14. Alternating replay of only 2 distinct jobs (A -> B -> A) stays at 2 distinct jobs
+    //     and does not falsely trigger on the 3rd observation.
+    const aba1 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943600", 1)),
+      { entries: {} },
+      t0,
+    );
+    const aba2 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943615", 1)),
+      aba1.nextState,
+      t0 + pollMs,
+    );
+    const aba3 = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943600", 1)),
+      aba2.nextState,
+      t0 + 2 * pollMs,
+    );
+    expect(aba3.trigger).toEqual([]);
+    expect(aba3.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(2);
+
+    // 15. Unnamed critical replays with recordNotifications: false do NOT advance distinct
+    //     job count for a subsequent named partial warning.
+    const unnamedCrit1 = shouldTriggerIncident(criticalWithoutJob, { entries: {} }, t0, {
+      recordNotifications: false,
+    });
+    const unnamedCrit2 = shouldTriggerIncident(
+      criticalWithoutJob,
+      unnamedCrit1.nextState,
+      t0 + pollMs,
+      { recordNotifications: false },
+    );
+    const namedWarnAfterCrit = shouldTriggerIncident(
+      detectAnomalies(feedSnap("blog-feeds-29943700", 1)),
+      unnamedCrit2.nextState,
+      t0 + 2 * pollMs,
+      { recordNotifications: true },
+    );
+    expect(namedWarnAfterCrit.trigger).toEqual([]);
+    expect(namedWarnAfterCrit.nextState.entries["cron:feeds-failed"]?.consecutive).toBe(1);
+
+    // 16. Legacy upgrade migration: when lastNotifiedSeverity is absent and lastSeenAt > lastNotifiedAt
+    //     (a pre-upgrade non-notifying run overwrote severity to critical), the first post-upgrade
+    //     notifying critical observation fires once and then enters cooldown.
+    const legacyUncertainState = {
+      entries: {
+        "http:public-degraded": {
+          key: "http:public-degraded",
+          severity: "critical" as const,
+          summary: "total",
+          evidence: "0/7",
+          firstSeenAt: t0,
+          lastSeenAt: t0 + 10 * 60_000,
+          lastNotifiedAt: t0,
+          resolvedAt: null,
+          count: 2,
+        },
+      },
+    };
+    const critHttp = [
+      {
+        key: "http:public-degraded",
+        severity: "critical" as const,
+        summary: "total",
+        evidence: "0/7",
+      },
+    ];
+    const upgradedFirstCrit = shouldTriggerIncident(critHttp, legacyUncertainState, t0 + pollMs, {
+      recordNotifications: true,
+    });
+    expect(upgradedFirstCrit.trigger).toHaveLength(1);
+    expect(upgradedFirstCrit.nextState.entries["http:public-degraded"]?.lastNotifiedSeverity).toBe(
+      "critical",
+    );
+    const upgradedSecondCrit = shouldTriggerIncident(
+      critHttp,
+      upgradedFirstCrit.nextState,
+      t0 + 2 * pollMs,
+      { recordNotifications: true },
+    );
+    expect(upgradedSecondCrit.trigger).toEqual([]);
+  });
 });
 
 describe("probe parsers, webhook config, and redirect rejection", () => {
@@ -419,6 +785,13 @@ describe("probe parsers, webhook config, and redirect rejection", () => {
     expect(parsed.adsense.siteState).toBe("NEEDS_ATTENTION");
     expect(() => parseFullWpProbe("{}")).toThrow("missing full WP probe marker");
     expect(() => parseClusterProbe("not json")).toThrow();
+    const parsedCluster = parseClusterProbe(
+      JSON.stringify({
+        ...baseCluster(),
+        cron: { ...baseCluster().cron, feedsJobName: "blog-feeds-29942955" },
+      }),
+    );
+    expect(parsedCluster.cron.feedsJobName).toBe("blog-feeds-29942955");
   });
 
   test("loadWebhookConfig strips matching outer quotes only and sendSignedWebhook rejects 302 redirects", async () => {
@@ -757,5 +1130,40 @@ describe("ledger durability and end-to-end CLI guards", () => {
     expect(
       loadIncidentState(dir).entries["pods:restart:blog-wordpress-0"]?.lastNotifiedAt,
     ).not.toBeNull();
+
+    // End-to-end CLI debounce: single transient partial feed failure sends no webhook;
+    // 3 consecutive distinct failing feed jobs triggers exactly one webhook on the 3rd job.
+    const feedsDir = makeTempDir();
+    const feedsHookEnv = {
+      BLOG_LOOP_STATE_DIR: feedsDir,
+      BLOG_LOOP_WEBHOOK_URL: server.url.href,
+      BLOG_LOOP_WEBHOOK_SECRET: secret,
+    };
+    const beforeCount = received.length;
+    for (const [idx, jobName] of [
+      "blog-feeds-29942955",
+      "blog-feeds-29942955",
+      "blog-feeds-29942970",
+      "blog-feeds-29942985",
+    ].entries()) {
+      const snapFile = join(feedsDir, `feeds-${idx}.json`);
+      writeFileSync(
+        snapFile,
+        JSON.stringify(
+          baseSnapshot({
+            cluster: baseCluster({
+              cron: { ...baseCluster().cron, feedsJobName: jobName, feedsFailedCount: 1 },
+            }),
+          }),
+        ),
+      );
+      const res = await runCli(
+        ["check-incidents", "--snapshot-file", snapFile, "--notify-webhook"],
+        feedsHookEnv,
+      );
+      expect(res.code).toBe(0);
+      expect(received.length - beforeCount).toBe(idx < 3 ? 0 : 1);
+    }
+    expect(received.at(-1)?.body).toContain("blog-feeds-29942985");
   });
 });
