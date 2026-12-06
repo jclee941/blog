@@ -287,6 +287,14 @@ test("feed lists accept https everywhere and plain http only on loopback", () =>
   expect(FeedListSchema.safeParse(list("http://www.yna.co.kr/rss/news.xml")).success).toBe(false);
 });
 
+test("the committed feeds.json passes FeedListSchema with unique feed addresses", async () => {
+  const raw: unknown = await Bun.file(new URL("../../config/feeds.json", import.meta.url)).json();
+  const parsed = FeedListSchema.parse(raw);
+  const urls = parsed.feeds.map((feed) => feed.url);
+  expect(new Set(urls).size).toBe(urls.length);
+  expect(parsed.feeds.some((feed) => feed.official)).toBe(true);
+});
+
 test("an existing article receives corrections from its outlet without changing original attribution or counting another insertion", async () => {
   const f = await feeds([
     { id: "a.xml", outlet: "가신문" },

@@ -435,6 +435,55 @@ describe("blog runtime", () => {
     expect(only(pod.initContainers, "core init").image).toBe(c.image);
   });
 
+  test("Apache refuses dotfile probes and direct access to WordPress internal PHP files", () => {
+    const conf = configMap("blog-wordpress-apache").data["apache-blog.conf"] ?? "";
+    const denied = [
+      ...conf.matchAll(/<LocationMatch\s+"([^"]+)">\s*Require all denied\s*<\/LocationMatch>/g),
+    ].map((m) => new RegExp(m[1] ?? ""));
+    expect(denied.length).toBeGreaterThanOrEqual(2);
+    const isDenied = (path: string) => denied.some((re) => re.test(path));
+    for (const path of [
+      "/.env",
+      "/api/.env",
+      "/.git/config",
+      "/wp-config.php",
+      "/wp-config-sample.php",
+      "/wp-config-docker.php",
+      "/wp-settings.php",
+      "/wp-settings.php/extra",
+      "/wp-load.php",
+      "/wp-blog-header.php",
+    ]) {
+      expect(isDenied(path), path).toBe(true);
+    }
+    for (const path of [
+      "/",
+      "/.well-known/acme-challenge/token",
+      "/index.php",
+      "/wp-login.php",
+      "/wp-cron.php",
+      "/wp-admin/admin-ajax.php",
+      "/wp-includes/images/blank.gif",
+      "/housing-subscription-schedule/",
+    ]) {
+      expect(isDenied(path), path).toBe(false);
+    }
+  });
+
+  test("configured feeds omit every category excluded by TOPIC_EXCLUDE", () => {
+    const excluded = new Set(
+      (configMap("blog-env").data["TOPIC_EXCLUDE"] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    expect(excluded.size).toBeGreaterThan(0);
+    const { feeds } = z
+      .object({ feeds: z.array(z.object({ url: z.string(), category: z.string() })) })
+      .parse(JSON.parse(readFileSync(`${root}config/feeds.json`, "utf8")));
+    expect(feeds.filter((feed) => excluded.has(feed.category))).toEqual([]);
+  });
+
   test("Cloudflared is a single-pod StatefulSet on metrics port 2000", () => {
     expect(cloudflared.spec.replicas).toBe(1);
     expect(cloudflared.spec.serviceName).toBe("blog-cloudflared");

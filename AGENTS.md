@@ -30,7 +30,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list, feeds.json (51 feeds: 24 Korean outlets + 1 ministry press-release feed)
+├── config/          # sources.json allow-list, feeds.json (38 feeds: 23 Korean outlets + 2 official feeds)
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh

@@ -16,16 +16,6 @@
       "category": "society"
     },
     {
-      "url": "https://www.yna.co.kr/rss/entertainment.xml",
-      "outlet": "연합뉴스",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://www.yna.co.kr/rss/sports.xml",
-      "outlet": "연합뉴스",
-      "category": "sports"
-    },
-    {
       "url": "https://www.yna.co.kr/rss/industry.xml",
       "outlet": "연합뉴스",
       "category": "tech"
@@ -51,11 +41,6 @@
       "category": "economy"
     },
     {
-      "url": "https://rss.donga.com/sports.xml",
-      "outlet": "동아일보",
-      "category": "sports"
-    },
-    {
       "url": "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml",
       "outlet": "조선일보",
       "category": "society"
@@ -66,16 +51,6 @@
       "category": "economy"
     },
     {
-      "url": "https://www.chosun.com/arc/outboundfeeds/rss/category/entertainments/?outputType=xml",
-      "outlet": "조선일보",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://www.chosun.com/arc/outboundfeeds/rss/category/sports/?outputType=xml",
-      "outlet": "조선일보",
-      "category": "sports"
-    },
-    {
       "url": "https://www.hankyung.com/feed/all-news",
       "outlet": "한국경제",
       "category": "economy"
@@ -84,16 +59,6 @@
       "url": "https://www.hankyung.com/feed/it",
       "outlet": "한국경제",
       "category": "tech"
-    },
-    {
-      "url": "https://www.hankyung.com/feed/entertainment",
-      "outlet": "한국경제",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://www.hankyung.com/feed/sports",
-      "outlet": "한국경제",
-      "category": "sports"
     },
     {
       "url": "https://www.hankyung.com/feed/life",
@@ -111,16 +76,6 @@
       "category": "tech"
     },
     {
-      "url": "https://www.mk.co.kr/rss/30000023/",
-      "outlet": "매일경제",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://www.mk.co.kr/rss/71000001/",
-      "outlet": "매일경제",
-      "category": "sports"
-    },
-    {
       "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER",
       "outlet": "SBS",
       "category": "society"
@@ -134,16 +89,6 @@
       "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03&plink=RSSREADER",
       "outlet": "SBS",
       "category": "society"
-    },
-    {
-      "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=14&plink=RSSREADER",
-      "outlet": "SBS",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=09&plink=RSSREADER",
-      "outlet": "SBS",
-      "category": "sports"
     },
     {
       "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=07&plink=RSSREADER",
@@ -164,16 +109,6 @@
       "url": "https://www.newsis.com/RSS/economy.xml",
       "outlet": "뉴시스",
       "category": "economy"
-    },
-    {
-      "url": "https://www.newsis.com/RSS/entertain.xml",
-      "outlet": "뉴시스",
-      "category": "entertainment"
-    },
-    {
-      "url": "https://www.newsis.com/RSS/sports.xml",
-      "outlet": "뉴시스",
-      "category": "sports"
     },
     {
       "url": "https://rss.mt.co.kr/mt_news.xml",
@@ -219,11 +154,6 @@
       "url": "https://it.chosun.com/rss/allArticle.xml",
       "outlet": "IT조선",
       "category": "tech"
-    },
-    {
-      "url": "https://www.sportalkorea.com/rss/allArticle.xml",
-      "outlet": "스포탈코리아",
-      "category": "sports"
     },
     {
       "url": "https://rss.ohmynews.com/rss/ohmynews.xml",
