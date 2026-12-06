@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog visitor statistics (managed in deploy/k3s, read-only mount)
- * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; the visitor part also feeds the nightly Telegram report (scripts/visitors.php), which adds a Search Console index sample of recent posts (blog_index_stats(), not on the REST route).
+ * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; the visitor part also feeds the nightly Slack report (scripts/visitors.php), which adds a Search Console index sample of recent posts (blog_index_stats(), not on the REST route).
  */
 
 // Site Kit's own REST routes run the Google API calls with the connected Google account, so no
@@ -376,7 +376,7 @@ function blog_visibility_cohort(DateTimeImmutable $now): array {
 			$state['urls'][$url]['checks'][$day] = ['date' => $today] + $checked[$url];
 		}
 	}
-	// A retry after Telegram fails must still report today's completed observations.
+	// A retry after Slack fails must still report today's completed observations.
 	foreach ($state['urls'] as $url => $entry) {
 		if (($entry['attempt'] ?? '') === $today) {
 			$observations[$url] = $entry;

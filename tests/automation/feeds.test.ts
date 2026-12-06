@@ -6,7 +6,7 @@ import type { Settings } from "../../automation/config";
 import { collectFeeds, feedClusters, FeedListSchema } from "../../automation/feeds";
 import { run } from "../../automation/worker";
 import { fixture } from "./fixture";
-import { telegram } from "./telegram-fixture";
+import { slack } from "./slack-fixture";
 import { reportRuns } from "../../automation/alerts";
 import { kstDay } from "../../automation/digest";
 
@@ -324,11 +324,11 @@ test("the issued daily summary distinguishes failing and stale feeds of one outl
     { id: "old.xml", outlet: "한신문" },
     { id: "ministry.xml", outlet: "부처", official: true },
   ]);
-  const t = await telegram({ files: true });
+  const s = await slack({ files: true });
   const env = {
     ...f.env,
-    TELEGRAM_API_URL: t.env.TELEGRAM_API_URL,
-    TELEGRAM_DIR: t.env.TELEGRAM_DIR,
+    SLACK_API_URL: s.env.SLACK_API_URL,
+    SLACK_DIR: s.env.SLACK_DIR,
   };
   const collect = () => collectFeeds(env, AbortSignal.timeout(10000));
   const now = new Date();
@@ -364,14 +364,14 @@ test("the issued daily summary distinguishes failing and stale feeds of one outl
   f.state.news["ministry.xml"] = rss([]);
   await collect();
   await reportRuns(day, env);
-  expect(t.messages.every((m) => !m.text.includes("피드"))).toBe(true);
+  expect(s.messages.every((m) => !m.text.includes("피드"))).toBe(true);
   const configured = await Bun.file(env.FEED_CONFIG_PATH).text();
   await Bun.write(env.FEED_CONFIG_PATH, configured.replace("private-query", "rotated-query"));
   await collect();
   await collect();
-  expect(t.messages).toHaveLength(2);
+  expect(s.messages).toHaveLength(2);
   await reportRuns(day, env);
-  const message = t.messages.at(-1)?.text ?? "";
+  const message = s.messages.at(-1)?.text ?? "";
   expect(message).toContain("지속 피드 문제 2개");
   expect(message).toContain("http-404");
   expect(message).toContain("기사 갱신 지연");
@@ -384,14 +384,14 @@ test("the issued daily summary distinguishes failing and stale feeds of one outl
   f.state.news["old.xml"] = f.state.news["fresh.xml"];
   await collect();
   await reportRuns(day, env);
-  expect(t.messages.at(-1)?.text).not.toContain("피드");
+  expect(s.messages.at(-1)?.text).not.toContain("피드");
 });
 
 test("a corrupt optional feed database still allows the normal daily summary through", async () => {
-  const t = await telegram({ files: true });
+  const s = await slack({ files: true });
   const now = new Date();
   await Bun.write(
-    join(t.env.BLOG_DATA_DIR, "runs.jsonl"),
+    join(s.env.BLOG_DATA_DIR, "runs.jsonl"),
     JSON.stringify({
       at: now.toISOString(),
       command: "daily",
@@ -400,9 +400,9 @@ test("a corrupt optional feed database still allows the normal daily summary thr
       events: [],
     }) + "\n",
   );
-  await Bun.write(join(t.env.BLOG_DATA_DIR, "feeds.sqlite"), "not a database");
-  await reportRuns(kstDay(now), t.env);
-  expect(t.messages).toHaveLength(1);
-  expect(t.messages[0]?.text).toContain("발행 실행 1회");
-  expect(t.messages[0]?.text).not.toContain("피드");
+  await Bun.write(join(s.env.BLOG_DATA_DIR, "feeds.sqlite"), "not a database");
+  await reportRuns(kstDay(now), s.env);
+  expect(s.messages).toHaveLength(1);
+  expect(s.messages[0]?.text).toContain("발행 실행 1회");
+  expect(s.messages[0]?.text).not.toContain("피드");
 });

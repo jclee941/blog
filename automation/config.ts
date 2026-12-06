@@ -95,9 +95,9 @@ const EnvSchema = z.object({
   // as an Authorization header.
   DATA_GO_KR_BASE_URL: HttpUrlSchema.default("https://apis.data.go.kr"),
   ODCLOUD_BASE_URL: HttpUrlSchema.default("https://api.odcloud.kr/api"),
-  // Operator Secret blog-telegram mounted as files; without its token and chat id no alert is sent.
-  TELEGRAM_DIR: z.string().default("/run/secrets/blog-telegram"),
-  TELEGRAM_API_URL: HttpUrlSchema.default("https://api.telegram.org"),
+  // Operator Secret blog-slack mounted as files; without its bot token and channel id no alert is sent.
+  SLACK_DIR: z.string().default("/run/secrets/blog-slack"),
+  SLACK_API_URL: HttpUrlSchema.default("https://slack.com/api"),
 });
 export type Settings = z.infer<typeof EnvSchema>;
 export function settings(env: NodeJS.ProcessEnv = process.env): Settings {
