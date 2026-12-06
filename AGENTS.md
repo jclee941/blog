@@ -60,6 +60,7 @@ blog/
 | WordPress setup              | `deploy/k3s/wordpress/wp-setup.sh`                                                             | PostSync hook: pages, menus, categories, name migration                                                                                                                            |
 | Topic choice / fallback      | `automation/candidates.ts`, `trends.ts`, `google-news.ts`                                      | per-candidate failure boundary; Google News when no trend qualifies                                                                                                                |
 | CI, release, merge train     | `.cicd/`                                                                                       | see `.cicd/AGENTS.md`                                                                                                                                                              |
+| Autonomous ops loop (T3)     | `.agents/skills/blog-auto-loop/SKILL.md`                                                       | T3 Code scheduled loop: observe -> pick 1 fix -> implement -> PR -> squash merge/deploy -> verify live                                                                             |
 | DNS / tunnel                 | `infra/cloudflare/*.tf`, `tests/domain/*.tftest.hcl`                                           |                                                                                                                                                                                    |
 
 ## CODE MAP
