@@ -544,27 +544,102 @@ add_filter('robots_txt', function ($output, $public) {
 	return $public ? $output . 'Sitemap: ' . esc_url_raw(home_url('/news-sitemap.xml')) . "\n" : $output;
 }, 10, 2);
 
+// Public static and tool pages managed by wp-setup.sh. Explicit allow-list so /contact/ and any
+// ad-hoc admin page stay out of the edge cache even when comments are closed.
+const BLOG_CACHEABLE_PAGES = [
+	'about',
+	'subscribe',
+	'housing-subscription-schedule',
+	'loan-calculator',
+	'housing-subscription-score',
+	'privacy-policy',
+];
+
 // Cache headers for crawlers and the Cloudflare edge. HTML otherwise carries none and is always a
-// miss; the short s-maxage keeps a new post visible within minutes while the edge absorbs bursts,
-// and stale-if-error keeps pages up through an origin restart. wp_headers runs after core has chosen
-// the nocache headers for logged-in users, so those are never overridden: signed-in requests are
-// skipped. Search, tag, 404 and anything with a query string are not cached.
-add_filter('wp_headers', function ($headers) {
-	if (is_user_logged_in() || !in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'HEAD'], true)) {
-		return $headers;
+// miss; the short s-maxage keeps new posts and opendata blocks visible within minutes while the
+// edge absorbs bursts, and stale-if-error keeps pages up through an origin restart. wp_headers
+// runs after core has chosen nocache headers for logged-in users and 404s, so existing
+// Cache-Control headers are never overridden. Search, non-hub tags, unlisted or interactive pages
+// (contact or open comments), sitemap stylesheets, password-protected entries, 404s and
+// query-string requests stay uncached.
+function blog_public_cache_control(array $context): ?string {
+	if (!empty($context['has_cache_control'])
+		|| !empty($context['logged_in'])
+		|| !in_array($context['method'] ?? '', ['GET', 'HEAD'], true)) {
+		return null;
 	}
-	if (is_feed()) {
+	if (!empty($context['is_feed'])) {
 		// Only the main feed; category feeds (including the digest subscription) keep core's behavior.
-		if (!is_archive() && !is_search() && !is_singular() && !is_comment_feed()) {
-			$headers['Cache-Control'] = 'public, max-age=300';
+		return (empty($context['is_archive']) && empty($context['is_search']) && empty($context['is_singular']) && empty($context['is_comment_feed']))
+			? 'public, max-age=300'
+			: null;
+	}
+	if (($context['query_string'] ?? '') !== ''
+		|| !empty($context['is_404'])
+		|| !empty($context['is_search'])
+		|| !empty($context['password_required'])
+		|| !empty($context['has_password'])
+		|| !empty($context['is_sitemap_stylesheet'])) {
+		return null;
+	}
+	if (!empty($context['is_sitemap'])) {
+		// WP_Sitemaps::send_404() runs on template_redirect and overrides this with nocache_headers().
+		return 'public, max-age=300, stale-while-revalidate=600, stale-if-error=86400';
+	}
+	if (!empty($context['is_front_page'])
+		|| !empty($context['is_home'])
+		|| !empty($context['is_category'])
+		|| !empty($context['is_post'])
+		|| (!empty($context['is_cacheable_page']) && empty($context['comments_open']))
+		|| !empty($context['is_hub_tag'])) {
+		return 'public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400';
+	}
+	return null;
+}
+
+add_filter('wp_headers', function ($headers) {
+	if (!is_array($headers)) {
+		return $headers;
+	}
+	$hasCacheControl = false;
+	foreach ($headers as $name => $value) {
+		if (strcasecmp((string) $name, 'Cache-Control') === 0 && trim((string) $value) !== '') {
+			$hasCacheControl = true;
+			break;
 		}
-		return $headers;
 	}
-	if (($_SERVER['QUERY_STRING'] ?? '') !== '' || is_404() || is_search() || post_password_required()) {
-		return $headers;
-	}
-	if (is_front_page() || is_home() || is_category() || is_singular('post')) {
-		$headers['Cache-Control'] = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400';
+	$queried = is_singular() ? get_queried_object() : null;
+	$sitemap = get_query_var('sitemap');
+	$stylesheet = get_query_var('sitemap-stylesheet');
+	$isSitemapStylesheet = is_string($stylesheet) && $stylesheet !== '';
+	$cacheControl = blog_public_cache_control([
+		'has_cache_control' => $hasCacheControl,
+		'logged_in' => is_user_logged_in(),
+		'method' => (string) ($_SERVER['REQUEST_METHOD'] ?? ''),
+		'is_feed' => is_feed(),
+		'is_archive' => is_archive(),
+		'is_search' => is_search(),
+		'is_singular' => is_singular(),
+		'is_comment_feed' => is_comment_feed(),
+		'query_string' => (string) ($_SERVER['QUERY_STRING'] ?? ''),
+		'is_404' => is_404(),
+		'password_required' => post_password_required(),
+		'has_password' => $queried instanceof WP_Post && $queried->post_password !== '',
+		'is_sitemap_stylesheet' => $isSitemapStylesheet,
+		'is_sitemap' => is_string($sitemap) && $sitemap !== '' && !$isSitemapStylesheet,
+		'is_front_page' => is_front_page(),
+		'is_home' => is_home(),
+		'is_category' => is_category(),
+		'is_post' => is_singular('post'),
+		'is_cacheable_page' => is_page()
+			&& $queried instanceof WP_Post
+			&& $queried->post_parent === 0
+			&& in_array($queried->post_name, BLOG_CACHEABLE_PAGES, true),
+		'comments_open' => comments_open(),
+		'is_hub_tag' => is_tag() && blog_hub_term() !== null,
+	]);
+	if ($cacheControl !== null) {
+		$headers['Cache-Control'] = $cacheControl;
 	}
 	return $headers;
 });
