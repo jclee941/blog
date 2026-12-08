@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "bun:test";
@@ -9,10 +9,13 @@ import {
   INCIDENT_COOLDOWN_MS,
   INCIDENT_REOPEN_QUIET_MS,
   INCIDENT_RETENTION_MS,
+  ROLLOUT_CONFIRM_POLLS,
+  ROLLOUT_GRACE_MS,
   shouldTriggerIncident,
   signWebhookBody,
   SUSTAINED_WARNING_POLLS,
   WIDESPREAD_FEED_FAILURE_THRESHOLD,
+  WORDPRESS_ROLLOUT_OVERLAP_SEC,
 } from "../../ops/auto-loop/evaluate";
 import {
   appendKnowledgeLesson,
@@ -29,9 +32,15 @@ import {
   loadWebhookConfig,
   parseClusterProbe,
   parseFullWpProbe,
+  REMOTE_CLUSTER_PYTHON,
   sendSignedWebhook,
 } from "../../ops/auto-loop/probe";
-import type { ClusterMetrics, ExperimentRecord, MetricSnapshot } from "../../ops/auto-loop/schema";
+import {
+  MetricSnapshotSchema,
+  type ClusterMetrics,
+  type ExperimentRecord,
+  type MetricSnapshot,
+} from "../../ops/auto-loop/schema";
 
 const cliPath = new URL("../../ops/auto-loop/cli.ts", import.meta.url).pathname;
 
@@ -251,27 +260,180 @@ describe("evaluateExperiment", () => {
   });
 
   test("defers judgment on probe errors, Argo Progressing, or unapplied revision", () => {
+    const staleBefore = baseSnapshot({
+      cluster: baseCluster({ cron: { ...baseCluster().cron, feedsStaleCount: 1 } }),
+    });
+    const staleCriterion = [
+      { metric: "cron.feedsStaleCount", direction: "down", targetValue: 0 },
+    ] as const;
+
+    // Sanity check: healthy stale 1 -> 0 verifies, so every deferral below is caused by the gate itself.
+    expect(evaluateExperiment(staleBefore, baseSnapshot(), staleCriterion).verdict).toBe(
+      "verified",
+    );
+
     const failedProbe = evaluateExperiment(
-      baseSnapshot(),
+      staleBefore,
       baseSnapshot({ cluster: null, probeErrors: ["cluster:ssh timeout"] }),
-      [{ metric: "cron.feedsStaleCount", direction: "down", targetValue: 0 }],
+      staleCriterion,
     );
     expect(failedProbe.verdict).toBe("inconclusive");
 
     const progressing = evaluateExperiment(
-      baseSnapshot(),
+      staleBefore,
       baseSnapshot({ cluster: baseCluster({ argoHealth: "Progressing", alwaysOnPodsReady: 3 }) }),
-      [{ metric: "cron.feedsStaleCount", direction: "down", targetValue: 0 }],
+      staleCriterion,
     );
     expect(progressing.verdict).toBe("inconclusive");
+    expect(progressing.reasons.some((r) => r.includes("Progressing/Running"))).toBe(true);
 
-    const wrongRev = evaluateExperiment(
-      baseSnapshot(),
-      baseSnapshot(),
-      [{ metric: "cron.feedsStaleCount", direction: "down", targetValue: 0 }],
-      { expectedRevision: "deadbeef1234" },
-    );
+    const wrongRev = evaluateExperiment(staleBefore, baseSnapshot(), staleCriterion, {
+      expectedRevision: "deadbeef1234",
+    });
     expect(wrongRev.verdict).toBe("inconclusive");
+
+    const missingWpLogs = evaluateExperiment(
+      staleBefore,
+      baseSnapshot({ cluster: baseCluster({ origin5xx30m: null }) }),
+      staleCriterion,
+    );
+    expect(missingWpLogs.verdict).toBe("inconclusive");
+    expect(missingWpLogs.reasons.some((r) => r.includes("수집 불완전"))).toBe(true);
+
+    const missingBaselineWpLogs = evaluateExperiment(
+      baseSnapshot({
+        cluster: baseCluster({
+          origin5xx30m: null,
+          cron: { ...baseCluster().cron, feedsStaleCount: 1 },
+        }),
+      }),
+      baseSnapshot(),
+      staleCriterion,
+    );
+    expect(missingBaselineWpLogs.verdict).toBe("inconclusive");
+    expect(missingBaselineWpLogs.reasons.some((r) => r.includes("수집 불완전"))).toBe(true);
+
+    const postSyncRunning = evaluateExperiment(
+      staleBefore,
+      baseSnapshot({
+        cluster: baseCluster({
+          argoHealth: "Healthy",
+          argoSynced: true,
+          argoOperationPhase: "Running",
+        }),
+      }),
+      staleCriterion,
+    );
+    expect(postSyncRunning.verdict).toBe("inconclusive");
+    expect(postSyncRunning.reasons.some((r) => r.includes("Progressing/Running"))).toBe(true);
+
+    const stsUpdatingOnly = evaluateExperiment(
+      staleBefore,
+      baseSnapshot({
+        cluster: baseCluster({
+          argoHealth: "Healthy",
+          argoSynced: true,
+          argoOperationPhase: "Succeeded",
+          statefulSetUpdating: true,
+        }),
+      }),
+      staleCriterion,
+    );
+    expect(stsUpdatingOnly.verdict).toBe("inconclusive");
+    expect(stsUpdatingOnly.reasons.some((r) => r.includes("Progressing/Running"))).toBe(true);
+
+    // Hard failures MUST return rollback_required even when statefulSetUpdating or op=Running is set.
+    const hardFailureCases: readonly [string, Partial<ClusterMetrics>][] = [
+      [
+        "Healthy + op Failed",
+        { argoHealth: "Healthy", argoSynced: true, argoOperationPhase: "Failed" },
+      ],
+      [
+        "Healthy + op Failed + statefulSetUpdating",
+        {
+          argoHealth: "Healthy",
+          argoSynced: true,
+          argoOperationPhase: "Failed",
+          statefulSetUpdating: true,
+        },
+      ],
+      [
+        "Healthy + op Error + statefulSetUpdating",
+        {
+          argoHealth: "Healthy",
+          argoSynced: true,
+          argoOperationPhase: "Error",
+          statefulSetUpdating: true,
+        },
+      ],
+      [
+        "Degraded + statefulSetUpdating",
+        { argoHealth: "Degraded", alwaysOnPodsReady: 3, statefulSetUpdating: true },
+      ],
+      [
+        "Degraded + op Failed + statefulSetUpdating",
+        {
+          argoHealth: "Degraded",
+          argoOperationPhase: "Failed",
+          alwaysOnPodsReady: 3,
+          statefulSetUpdating: true,
+        },
+      ],
+      [
+        "Missing + op Running",
+        { argoHealth: "Missing", argoOperationPhase: "Running", alwaysOnPodsReady: 3 },
+      ],
+    ];
+    for (const [, patch] of hardFailureCases) {
+      const res = evaluateExperiment(
+        staleBefore,
+        baseSnapshot({ cluster: baseCluster(patch) }),
+        staleCriterion,
+      );
+      expect(res.verdict).toBe("rollback_required");
+      expect(res.regressions.some((r) => r.includes("Argo CD 비정상"))).toBe(true);
+    }
+
+    // Confirmed hard Argo failure MUST still trigger rollback_required when WordPress logs fail
+    // (origin5xx30m=null + probeErrors) on a matching revision, while deferring on unapplied revision.
+    const crashedWithMissingLogs = baseSnapshot({
+      probeErrors: [
+        'logs:blog-wordpress-0:Error from server (BadRequest): container "wordpress" in pod "blog-wordpress-0" is waiting to start: CreateContainerConfigError',
+      ],
+      cluster: baseCluster({
+        argoRevision: "db409692db77",
+        argoHealth: "Degraded",
+        argoOperationPhase: "Failed",
+        statefulSetUpdating: true,
+        alwaysOnPodsReady: 3,
+        origin5xx30m: null,
+        logErrors: [
+          'logs:blog-wordpress-0:Error from server (BadRequest): container "wordpress" in pod "blog-wordpress-0" is waiting to start: CreateContainerConfigError',
+        ],
+      }),
+    });
+    const crashedRollback = evaluateExperiment(
+      staleBefore,
+      crashedWithMissingLogs,
+      staleCriterion,
+      {
+        expectedRevision: "db409692db77",
+      },
+    );
+    expect(crashedRollback.verdict).toBe("rollback_required");
+    expect(crashedRollback.regressions.some((r) => r.includes("Argo CD 비정상"))).toBe(true);
+    expect(crashedRollback.regressions.some((r) => r.includes("상시 파드 미준비"))).toBe(true);
+
+    const crashedWrongRev = evaluateExperiment(
+      staleBefore,
+      crashedWithMissingLogs,
+      staleCriterion,
+      {
+        expectedRevision: "deadbeef1234",
+      },
+    );
+    expect(crashedWrongRev.verdict).toBe("inconclusive");
+    expect(crashedWrongRev.reasons.some((r) => r.includes("배포 리비전 미반영"))).toBe(true);
   });
 
   test("detects per-path HTTP regressions, pod restart jumps, and Degraded Argo", () => {
@@ -756,6 +918,632 @@ describe("detectAnomalies and incident cooldown state machine", () => {
     );
     expect(upgradedSecondCrit.trigger).toEqual([]);
   });
+
+  test("suppresses single-poll rollout turbulence while alerting on stuck rollouts, real outages, and genuine PHP exposures", () => {
+    const t0 = Date.parse("2026-12-08T08:51:34.000Z");
+    const pollMs = 15 * 60_000;
+
+    const makeRolloutSnap = (
+      capturedAt: string,
+      overrides: {
+        readonly argoRevision?: string;
+        readonly argoOperationStartedAt?: string;
+        readonly wordpressPodUid?: string;
+      } = {},
+    ) =>
+      baseSnapshot({
+        capturedAt,
+        probeErrors: [
+          'logs:blog-wordpress-0:Error from server (BadRequest): container "wordpress" in pod "blog-wordpress-0" is waiting to start: PodInitializing',
+        ],
+        cluster: baseCluster({
+          argoRevision: overrides.argoRevision ?? "db409692db77",
+          argoSynced: true,
+          argoHealth: "Progressing",
+          argoOperationPhase: "Running",
+          argoOperationStartedAt: overrides.argoOperationStartedAt ?? "2026-12-08T08:51:13Z",
+          statefulSetUpdating: true,
+          alwaysOnPodsReady: 3,
+          wordpressPodUid: overrides.wordpressPodUid ?? "uid-wp-new",
+          wordpressPodAgeSeconds: 17,
+          origin5xx30m: null,
+          logErrors: [
+            'logs:blog-wordpress-0:Error from server (BadRequest): container "wordpress" in pod "blog-wordpress-0" is waiting to start: PodInitializing',
+          ],
+        }),
+        http: {
+          publicOkRatio: 3 / 7,
+          maxLatencyMs: 6000,
+          blockedPhp403Ratio: 0,
+          publicPathStatuses: {
+            "/": 502,
+            "/housing-subscription-schedule/": 200,
+            "/housing-subscription-score/": 502,
+            "/loan-calculator/": 502,
+            "/ads.txt": 200,
+            "/wp-sitemap.xml": 200,
+            "/wp-login.php": null,
+          },
+          blockedPhpStatuses: {
+            "/wp-settings.php": 502,
+            "/wp-config-sample.php": 502,
+            "/wp-config.php": 502,
+            "/wp-load.php": 502,
+            "/wp-blog-header.php": 502,
+          },
+        },
+      });
+
+    // 1. Exact reproduction of 17:51 rollout overlap: WordPress pod initializing during Argo sync,
+    //    origin logs unavailable (origin5xx30m=null), public/blocked PHP returning 502/null.
+    const rolloutSnap1 = makeRolloutSnap("2026-12-08T08:51:34.000Z");
+    const rolloutAnomalies1 = detectAnomalies(rolloutSnap1, baseSnapshot());
+    expect(rolloutAnomalies1.map((a) => `${a.key}:${String(a.duringRollout)}`)).toEqual([
+      "argo:rollout-stuck:true",
+      "pods:not-ready:true",
+      "probe:origin-logs-unavailable:true",
+      "http:public-degraded:true",
+    ]);
+    expect(
+      rolloutAnomalies1.every((a) => a.rolloutId === "db409692db77@2026-12-08T08:51:13Z"),
+    ).toBe(true);
+    expect(rolloutAnomalies1.some((a) => a.key === "http:internal-php-exposed")).toBe(false);
+    expect(rolloutAnomalies1.some((a) => a.key === "http:internal-php-unverified")).toBe(false);
+    expect(rolloutAnomalies1.some((a) => a.key === "probe:cluster-unreachable")).toBe(false);
+
+    const poll1 = shouldTriggerIncident(rolloutAnomalies1, { entries: {} }, t0);
+    expect(poll1.trigger).toEqual([]);
+    expect(poll1.nextState.entries["http:public-degraded"]?.consecutive).toBe(1);
+    expect(poll1.nextState.entries["http:public-degraded"]?.lastNotifiedAt).toBeNull();
+
+    // 2. Replaying the exact same snapshot file after ROLLOUT_GRACE_MS never falsely confirms,
+    //    and two snapshots captured 1s apart processed 3m apart also stay quiet (span uses capturedAt).
+    const replayedSameSnap = shouldTriggerIncident(
+      rolloutAnomalies1,
+      poll1.nextState,
+      t0 + ROLLOUT_GRACE_MS + 60_000,
+    );
+    expect(replayedSameSnap.trigger).toEqual([]);
+    expect(replayedSameSnap.nextState.entries["http:public-degraded"]?.consecutive).toBe(1);
+
+    const oneSecLaterSnap = makeRolloutSnap(new Date(t0 + 1_000).toISOString());
+    const processed3mLater = shouldTriggerIncident(
+      detectAnomalies(oneSecLaterSnap, baseSnapshot()),
+      poll1.nextState,
+      t0 + 3 * 60_000,
+    );
+    expect(processed3mLater.trigger).toEqual([]);
+
+    const rolloutSnapBeforeGrace = makeRolloutSnap(
+      new Date(t0 + ROLLOUT_GRACE_MS - 1).toISOString(),
+    );
+    const justBeforeGrace = shouldTriggerIncident(
+      detectAnomalies(rolloutSnapBeforeGrace, baseSnapshot()),
+      poll1.nextState,
+      t0 + ROLLOUT_GRACE_MS - 1,
+    );
+    expect(justBeforeGrace.trigger).toEqual([]);
+
+    // Replaying that sub-grace snapshot later (even multiple times) must not confirm either.
+    const replaySubGrace1 = shouldTriggerIncident(
+      detectAnomalies(rolloutSnapBeforeGrace, baseSnapshot()),
+      justBeforeGrace.nextState,
+      t0 + ROLLOUT_GRACE_MS + 60_000,
+    );
+    expect(replaySubGrace1.trigger).toEqual([]);
+    const replaySubGrace2 = shouldTriggerIncident(
+      detectAnomalies(rolloutSnapBeforeGrace, baseSnapshot()),
+      replaySubGrace1.nextState,
+      t0 + ROLLOUT_GRACE_MS + 120_000,
+    );
+    expect(replaySubGrace2.trigger).toEqual([]);
+
+    // 3. Exact ROLLOUT_GRACE_MS boundary with a fresh observation of the same rollout fires critical!
+    const rolloutSnapAtGrace = makeRolloutSnap(new Date(t0 + ROLLOUT_GRACE_MS).toISOString());
+    const atExactGrace = shouldTriggerIncident(
+      detectAnomalies(rolloutSnapAtGrace, baseSnapshot()),
+      poll1.nextState,
+      t0 + ROLLOUT_GRACE_MS,
+    );
+    expect(atExactGrace.trigger.map((a) => a.key)).toEqual([
+      "argo:rollout-stuck",
+      "pods:not-ready",
+      "probe:origin-logs-unavailable",
+      "http:public-degraded",
+    ]);
+    expect(
+      atExactGrace.nextState.entries["http:public-degraded"]?.consecutive,
+    ).toBeGreaterThanOrEqual(ROLLOUT_CONFIRM_POLLS);
+
+    // 4. Two DIFFERENT short rollouts 15m apart (different revision/op) reset streak -> no false alert.
+    const differentDeploySnap = makeRolloutSnap(new Date(t0 + pollMs).toISOString(), {
+      argoRevision: "eeeeeeee1111",
+      argoOperationStartedAt: "2026-12-08T09:06:10Z",
+      wordpressPodUid: "uid-wp-second",
+    });
+    const differentDeployAnomalies = detectAnomalies(differentDeploySnap, rolloutSnap1);
+    const differentDeployStep = shouldTriggerIncident(
+      differentDeployAnomalies,
+      poll1.nextState,
+      t0 + pollMs,
+    );
+    expect(differentDeployStep.trigger).toEqual([]);
+    expect(differentDeployStep.nextState.entries["argo:rollout-stuck"]?.rolloutId).toBe(
+      "eeeeeeee1111@2026-12-08T09:06:10Z",
+    );
+    expect(differentDeployStep.nextState.entries["argo:rollout-stuck"]?.consecutive).toBe(1);
+
+    // rolloutId falls back cleanly to wordpressPodUid (or "pending") when argoOperationStartedAt is absent.
+    const noStartedAtSnap = baseSnapshot({
+      capturedAt: new Date(t0).toISOString(),
+      cluster: baseCluster({
+        argoRevision: "abcd1234",
+        argoHealth: "Progressing",
+        wordpressPodUid: "uid-fallback",
+      }),
+    });
+    expect(detectAnomalies(noStartedAtSnap)[0]?.rolloutId).toBe("abcd1234@uid-fallback");
+    const pendingUidSnap = baseSnapshot({
+      capturedAt: new Date(t0).toISOString(),
+      cluster: baseCluster({
+        argoRevision: "abcd1234",
+        argoHealth: "Progressing",
+        wordpressPodUid: "",
+      }),
+    });
+    expect(detectAnomalies(pendingUidSnap)[0]?.rolloutId).toBe("abcd1234@pending");
+
+    // 5. Recovery on the next 15m poll resolves cleanly (clearing rolloutId), and a subsequent rollout
+    //    30m later resets streakStartedAt so a rapid rerun does not confirm via the earlier firstSeenAt.
+    const recovered = shouldTriggerIncident([], justBeforeGrace.nextState, t0 + pollMs);
+    expect(recovered.trigger).toEqual([]);
+    expect(recovered.nextState.entries["http:public-degraded"]?.resolvedAt).toBe(t0 + pollMs);
+    expect(recovered.nextState.entries["http:public-degraded"]?.rolloutId).toBeNull();
+    expect(recovered.nextState.entries["argo:rollout-stuck"]?.rolloutId).toBeNull();
+    const secondRollout1 = shouldTriggerIncident(
+      detectAnomalies(makeRolloutSnap(new Date(t0 + 3 * pollMs).toISOString()), baseSnapshot()),
+      recovered.nextState,
+      t0 + 3 * pollMs,
+    );
+    expect(secondRollout1.trigger).toEqual([]);
+    const secondRolloutRapid = shouldTriggerIncident(
+      detectAnomalies(
+        makeRolloutSnap(new Date(t0 + 3 * pollMs + 10_000).toISOString()),
+        baseSnapshot(),
+      ),
+      secondRollout1.nextState,
+      t0 + 3 * pollMs + 10_000,
+    );
+    expect(secondRolloutRapid.trigger).toEqual([]);
+
+    // 6. PostSync hook (Healthy + Synced) running/failed/error handling:
+    //    - Running alone debounces Poll 1 and fires argo:rollout-stuck on Poll 2 if stuck.
+    //    - Transitioning from alerted Running -> Failed 1m later STILL fires argo:unhealthy immediately!
+    //    - Standalone Failed / Error alerts argo:unhealthy immediately on Poll 1.
+    const postSyncRunningSnap1 = baseSnapshot({
+      capturedAt: new Date(t0).toISOString(),
+      cluster: baseCluster({
+        argoHealth: "Healthy",
+        argoSynced: true,
+        argoOperationPhase: "Running",
+        argoOperationStartedAt: "2026-12-08T08:51:13Z",
+      }),
+    });
+    const postSyncRunningA1 = detectAnomalies(postSyncRunningSnap1, baseSnapshot());
+    expect(postSyncRunningA1.map((a) => `${a.key}:${String(a.duringRollout)}`)).toEqual([
+      "argo:rollout-stuck:true",
+    ]);
+    const ps1 = shouldTriggerIncident(postSyncRunningA1, { entries: {} }, t0);
+    expect(ps1.trigger).toEqual([]);
+    const postSyncRunningSnap2 = baseSnapshot({
+      capturedAt: new Date(t0 + pollMs).toISOString(),
+      cluster: postSyncRunningSnap1.cluster,
+    });
+    const ps2 = shouldTriggerIncident(
+      detectAnomalies(postSyncRunningSnap2, postSyncRunningSnap1),
+      ps1.nextState,
+      t0 + pollMs,
+    );
+    expect(ps2.trigger.map((a) => a.key)).toEqual(["argo:rollout-stuck"]);
+
+    const postSyncTurnedFailed = baseSnapshot({
+      capturedAt: new Date(t0 + pollMs + 60_000).toISOString(),
+      cluster: baseCluster({
+        argoHealth: "Healthy",
+        argoSynced: true,
+        argoOperationPhase: "Failed",
+        argoOperationStartedAt: "2026-12-08T08:51:13Z",
+      }),
+    });
+    const psFailedAfterStuck = shouldTriggerIncident(
+      detectAnomalies(postSyncTurnedFailed, postSyncRunningSnap2),
+      ps2.nextState,
+      t0 + pollMs + 60_000,
+    );
+    expect(psFailedAfterStuck.trigger.map((a) => a.key)).toEqual(["argo:unhealthy"]);
+    expect(psFailedAfterStuck.nextState.entries["argo:rollout-stuck"]?.resolvedAt).toBe(
+      t0 + pollMs + 60_000,
+    );
+
+    for (const phase of ["Failed", "Error"] as const) {
+      const opFailedSnap = baseSnapshot({
+        cluster: baseCluster({
+          argoHealth: "Healthy",
+          argoSynced: true,
+          argoOperationPhase: phase,
+        }),
+      });
+      const opFailedAnomalies = detectAnomalies(opFailedSnap, baseSnapshot());
+      expect(opFailedAnomalies.map((a) => a.key)).toEqual(["argo:unhealthy"]);
+      expect(opFailedAnomalies[0]?.duringRollout).toBeUndefined();
+      expect(shouldTriggerIncident(opFailedAnomalies, { entries: {} }, t0).trigger).toHaveLength(1);
+    }
+
+    // Standalone statefulSetUpdating=true (Argo Healthy+Succeeded) marks rollout; Missing+Running does NOT.
+    const stsOnlyUpdatingSnap = baseSnapshot({
+      capturedAt: new Date(t0).toISOString(),
+      cluster: baseCluster({
+        argoHealth: "Healthy",
+        argoSynced: true,
+        argoOperationPhase: "Succeeded",
+        statefulSetUpdating: true,
+        alwaysOnPodsReady: 3,
+      }),
+    });
+    expect(detectAnomalies(stsOnlyUpdatingSnap)).toMatchObject([
+      { key: "pods:not-ready", duringRollout: true },
+    ]);
+
+    const missingDuringRunningSnap = baseSnapshot({
+      capturedAt: new Date(t0).toISOString(),
+      cluster: baseCluster({
+        argoHealth: "Missing",
+        argoOperationPhase: "Running",
+        alwaysOnPodsReady: 3,
+      }),
+    });
+    const missingAnomalies = detectAnomalies(missingDuringRunningSnap);
+    expect(missingAnomalies.map((a) => a.key)).toEqual(["argo:unhealthy", "pods:not-ready"]);
+    expect(missingAnomalies.every((a) => a.duringRollout === undefined)).toBe(true);
+
+    // 7. Permanent WordPress log access failure in steady state (e.g. RBAC Forbidden) alerts immediately!
+    const steadyLogsBroken = baseSnapshot({
+      probeErrors: ["logs:blog-wordpress-0:Error from server (Forbidden): pods is forbidden"],
+      cluster: baseCluster({
+        origin5xx30m: null,
+        logErrors: ["logs:blog-wordpress-0:Error from server (Forbidden): pods is forbidden"],
+      }),
+    });
+    const steadyLogsAnomalies = detectAnomalies(steadyLogsBroken, baseSnapshot());
+    expect(steadyLogsAnomalies).toHaveLength(1);
+    expect(steadyLogsAnomalies[0]).toMatchObject({
+      key: "probe:origin-logs-unavailable",
+      severity: "warning",
+    });
+    expect(steadyLogsAnomalies[0]?.duringRollout).toBeUndefined();
+    expect(shouldTriggerIncident(steadyLogsAnomalies, { entries: {} }, t0).trigger).toHaveLength(1);
+
+    // 8. Rollout ending in Degraded (even 30s later) alerts immediately.
+    const degradedSnap = baseSnapshot({
+      cluster: baseCluster({
+        argoHealth: "Degraded",
+        argoOperationPhase: "Running",
+        alwaysOnPodsReady: 3,
+      }),
+      http: rolloutSnap1.http,
+    });
+    const degradedAnomalies = detectAnomalies(degradedSnap, baseSnapshot());
+    expect(degradedAnomalies.every((a) => a.duringRollout !== true)).toBe(true);
+    const degradedAlert = shouldTriggerIncident(degradedAnomalies, poll1.nextState, t0 + 30_000);
+    expect(degradedAlert.trigger.map((a) => a.key)).toEqual([
+      "argo:unhealthy",
+      "pods:not-ready",
+      "http:public-degraded",
+    ]);
+
+    // 9. Recent WordPress pod swap overlap requires ALL safety guards including podCreatedAt inside
+    //    [argoOperationStartedAt, argoOperationFinishedAt].
+    const swapHttp = {
+      ...baseSnapshot().http,
+      publicOkRatio: 5 / 7,
+      publicPathStatuses: {
+        ...baseSnapshot().http.publicPathStatuses,
+        "/": 502,
+        "/wp-login.php": 530,
+      },
+    };
+    const validSwapCluster: Partial<ClusterMetrics> = {
+      argoHealth: "Healthy",
+      argoSynced: true,
+      argoOperationPhase: "Succeeded",
+      argoOperationStartedAt: "2026-12-08T08:51:13Z",
+      argoOperationFinishedAt: "2026-12-08T08:51:48Z",
+      argoOperationFinishedAgeSeconds: WORDPRESS_ROLLOUT_OVERLAP_SEC - 1,
+      wordpressPodUid: "uid-wp-new",
+      wordpressPodCreatedAt: "2026-12-08T08:51:17Z",
+      wordpressPodAgeSeconds: WORDPRESS_ROLLOUT_OVERLAP_SEC - 1,
+    };
+    const validRecentSwap = baseSnapshot({
+      cluster: baseCluster(validSwapCluster),
+      http: swapHttp,
+    });
+    const swapAnomalies = detectAnomalies(validRecentSwap, baseSnapshot());
+    expect(swapAnomalies).toHaveLength(1);
+    expect(swapAnomalies[0]?.duringRollout).toBe(true);
+    expect(shouldTriggerIncident(swapAnomalies, { entries: {} }, t0).trigger).toEqual([]);
+
+    // Every single guard violation must immediately alert (not treated as rollout swap):
+    const nonSwapCases: readonly [string, Partial<ClusterMetrics>][] = [
+      [
+        "unplanned node eviction (old Argo op)",
+        {
+          ...validSwapCluster,
+          argoOperationFinishedAgeSeconds: WORDPRESS_ROLLOUT_OVERLAP_SEC,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "pod created AFTER sync finished (post-sync eviction)",
+        {
+          ...validSwapCluster,
+          argoOperationStartedAt: "2026-12-08T08:51:00Z",
+          argoOperationFinishedAt: "2026-12-08T08:51:30Z",
+          argoOperationFinishedAgeSeconds: 60,
+          wordpressPodCreatedAt: "2026-12-08T08:52:15Z",
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "pod created BEFORE sync started",
+        {
+          ...validSwapCluster,
+          argoOperationStartedAt: "2026-12-08T08:51:30Z",
+          argoOperationFinishedAt: "2026-12-08T08:51:48Z",
+          wordpressPodCreatedAt: "2026-12-08T08:51:10Z",
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "pod age at exact boundary",
+        {
+          ...validSwapCluster,
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: WORDPRESS_ROLLOUT_OVERLAP_SEC,
+        },
+      ],
+      [
+        "container restart > 0",
+        {
+          ...validSwapCluster,
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+          podRestartsByName: { ...baseCluster().podRestartsByName, "blog-wordpress-0": 1 },
+        },
+      ],
+      [
+        "out of sync",
+        {
+          ...validSwapCluster,
+          argoSynced: false,
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "pod not ready",
+        {
+          ...validSwapCluster,
+          alwaysOnPodsReady: 3,
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "argoHealth Unknown",
+        {
+          ...validSwapCluster,
+          argoHealth: "Unknown",
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "argoHealth Suspended",
+        {
+          ...validSwapCluster,
+          argoHealth: "Suspended",
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+      [
+        "argoOperationPhase null",
+        {
+          ...validSwapCluster,
+          argoOperationPhase: null,
+          argoOperationFinishedAgeSeconds: 15,
+          wordpressPodAgeSeconds: 15,
+        },
+      ],
+    ];
+    for (const [, clusterPatch] of nonSwapCases) {
+      const snap = baseSnapshot({
+        cluster: baseCluster(clusterPatch),
+        http: swapHttp,
+      });
+      const anomalies = detectAnomalies(snap, baseSnapshot());
+      const httpAnomaly = anomalies.find((a) => a.key === "http:public-degraded");
+      expect(httpAnomaly?.duringRollout).toBeUndefined();
+      expect(
+        shouldTriggerIncident(anomalies, { entries: {} }, t0).trigger.some(
+          (a) => a.key === "http:public-degraded",
+        ),
+      ).toBe(true);
+    }
+
+    // 10. Status-code classification table: unreachable codes vs origin-response codes,
+    //     mixed 502+500 (kills every->some), missingWorkloads with 502-only, and
+    //     steady-state blocked-PHP 503-only -> http:internal-php-unverified.
+    for (const unreachableStatus of [null, 502, 503, 504, 520, 524, 530] as const) {
+      const snap = baseSnapshot({
+        cluster: baseCluster({ argoHealth: "Progressing", alwaysOnPodsReady: 3 }),
+        http: {
+          ...baseSnapshot().http,
+          publicOkRatio: 6 / 7,
+          blockedPhp403Ratio: 4 / 5,
+          publicPathStatuses: { ...baseSnapshot().http.publicPathStatuses, "/": unreachableStatus },
+          blockedPhpStatuses: {
+            ...baseSnapshot().http.blockedPhpStatuses,
+            "/wp-load.php": unreachableStatus,
+          },
+        },
+      });
+      const anomalies = detectAnomalies(snap);
+      expect(anomalies.find((a) => a.key === "http:public-degraded")?.duringRollout).toBe(true);
+      expect(anomalies.some((a) => a.key === "http:internal-php-exposed")).toBe(false);
+    }
+
+    for (const originStatus of [200, 404, 500, 501, 505, 519, 531] as const) {
+      const snap = baseSnapshot({
+        cluster: baseCluster({ argoHealth: "Progressing", alwaysOnPodsReady: 3 }),
+        http: {
+          ...baseSnapshot().http,
+          publicOkRatio: 6 / 7,
+          blockedPhp403Ratio: 4 / 5,
+          publicPathStatuses: { ...baseSnapshot().http.publicPathStatuses, "/": originStatus },
+          blockedPhpStatuses: {
+            ...baseSnapshot().http.blockedPhpStatuses,
+            "/wp-load.php": originStatus,
+          },
+        },
+      });
+      const anomalies = detectAnomalies(snap);
+      expect(
+        anomalies.find((a) => a.key === "http:public-degraded")?.duringRollout,
+      ).toBeUndefined();
+      expect(anomalies.find((a) => a.key === "http:internal-php-exposed")?.evidence).toContain(
+        `/wp-load.php:${originStatus}`,
+      );
+    }
+
+    // Mixed 502 + 500 on public paths during rollout MUST NOT be debounced (kills every -> some).
+    const mixedPublicSnap = baseSnapshot({
+      cluster: baseCluster({ argoHealth: "Progressing", alwaysOnPodsReady: 3 }),
+      http: {
+        ...baseSnapshot().http,
+        publicOkRatio: 5 / 7,
+        publicPathStatuses: {
+          ...baseSnapshot().http.publicPathStatuses,
+          "/": 502,
+          "/loan-calculator/": 500,
+        },
+      },
+    });
+    expect(
+      detectAnomalies(mixedPublicSnap).find((a) => a.key === "http:public-degraded")?.duringRollout,
+    ).toBeUndefined();
+
+    // Missing StatefulSet with 502-only public paths MUST alert immediately (isolates missingWorkloads guard).
+    const missingSts502Only = baseSnapshot({
+      cluster: baseCluster({
+        argoHealth: "Progressing",
+        alwaysOnPodsReady: 3,
+        missingWorkloads: ["blog-wordpress"],
+      }),
+      http: {
+        ...baseSnapshot().http,
+        publicOkRatio: 6 / 7,
+        publicPathStatuses: { ...baseSnapshot().http.publicPathStatuses, "/": 502 },
+      },
+    });
+    const missingStsAnomalies = detectAnomalies(missingSts502Only);
+    expect(
+      missingStsAnomalies.find((a) => a.key === "pods:not-ready")?.duringRollout,
+    ).toBeUndefined();
+    expect(
+      missingStsAnomalies.find((a) => a.key === "http:public-degraded")?.duringRollout,
+    ).toBeUndefined();
+
+    // Steady-state public all 200 with ONLY /wp-load.php returning 503 alerts http:internal-php-unverified!
+    // During an active rollout (with no missing workloads) it debounces; with missingWorkloads it alerts immediately.
+    const blockedOnly503 = baseSnapshot({
+      http: {
+        ...baseSnapshot().http,
+        blockedPhp403Ratio: 4 / 5,
+        blockedPhpStatuses: { ...baseSnapshot().http.blockedPhpStatuses, "/wp-load.php": 503 },
+      },
+    });
+    const blockedOnlyAnomalies = detectAnomalies(blockedOnly503);
+    expect(blockedOnlyAnomalies.map((a) => a.key)).toEqual(["http:internal-php-unverified"]);
+    expect(blockedOnlyAnomalies[0]?.duringRollout).toBeUndefined();
+    expect(shouldTriggerIncident(blockedOnlyAnomalies, { entries: {} }, t0).trigger).toHaveLength(
+      1,
+    );
+
+    const blockedOnlyDuringRollout = detectAnomalies(
+      baseSnapshot({
+        cluster: baseCluster({ argoHealth: "Progressing", alwaysOnPodsReady: 3 }),
+        http: blockedOnly503.http,
+      }),
+    );
+    expect(
+      blockedOnlyDuringRollout.find((a) => a.key === "http:internal-php-unverified")?.duringRollout,
+    ).toBe(true);
+
+    const missingWithLogsAndBlocked = detectAnomalies(
+      baseSnapshot({
+        cluster: baseCluster({
+          argoHealth: "Progressing",
+          alwaysOnPodsReady: 3,
+          missingWorkloads: ["blog-wordpress"],
+          origin5xx30m: null,
+        }),
+        http: blockedOnly503.http,
+      }),
+    );
+    const missingBlockedTrigger = shouldTriggerIncident(
+      missingWithLogsAndBlocked,
+      { entries: {} },
+      t0,
+    ).trigger.map((a) => a.key);
+    expect(missingBlockedTrigger).toContain("http:internal-php-unverified");
+    expect(missingBlockedTrigger).toContain("probe:origin-logs-unavailable");
+
+    // 11. Legacy incident entry without streakStartedAt falls back cleanly to firstSeenAt.
+    const legacyRolloutState = {
+      entries: {
+        "http:public-degraded": {
+          key: "http:public-degraded",
+          severity: "critical" as const,
+          summary: "degraded",
+          evidence: "ratio=0.43",
+          firstSeenAt: t0,
+          lastSeenAt: t0,
+          lastNotifiedAt: null,
+          resolvedAt: null,
+          count: 1,
+          consecutive: 1,
+        },
+      },
+    };
+    const syntheticRolloutAnomaly = [
+      {
+        key: "http:public-degraded",
+        severity: "critical" as const,
+        summary: "degraded",
+        evidence: "ratio=0.43",
+        duringRollout: true,
+      },
+    ];
+    expect(
+      shouldTriggerIncident(syntheticRolloutAnomaly, legacyRolloutState, t0 + ROLLOUT_GRACE_MS - 1)
+        .trigger,
+    ).toEqual([]);
+    expect(
+      shouldTriggerIncident(syntheticRolloutAnomaly, legacyRolloutState, t0 + ROLLOUT_GRACE_MS)
+        .trigger,
+    ).toHaveLength(1);
+  });
 });
 
 describe("probe parsers, webhook config, and redirect rejection", () => {
@@ -788,10 +1576,208 @@ describe("probe parsers, webhook config, and redirect rejection", () => {
     const parsedCluster = parseClusterProbe(
       JSON.stringify({
         ...baseCluster(),
+        argoOperationPhase: "Succeeded",
+        wordpressPodAgeSeconds: 120,
+        origin5xx30m: null,
         cron: { ...baseCluster().cron, feedsJobName: "blog-feeds-29942955" },
       }),
     );
     expect(parsedCluster.cron.feedsJobName).toBe("blog-feeds-29942955");
+    expect(parsedCluster.argoOperationPhase).toBe("Succeeded");
+    expect(parsedCluster.wordpressPodAgeSeconds).toBe(120);
+    expect(parsedCluster.origin5xx30m).toBeNull();
+  });
+
+  test("REMOTE_CLUSTER_PYTHON handles PodInitializing, empty stderr, 5xx log counting, API failure, and probeErrors propagation", async () => {
+    const runPythonProbe = async (
+      mode: "initializing" | "empty-stderr" | "ok-5xx" | "argo-fail",
+    ) => {
+      const binDir = makeTempDir();
+      const fakeKubectl = join(binDir, "kubectl");
+      const createdIso = new Date(Date.now() - 15_000).toISOString();
+      const finishedIso = new Date(Date.now() - 12_000).toISOString();
+      writeFileSync(
+        fakeKubectl,
+        `#!/usr/bin/env python3
+import json, os, sys
+mode = os.environ["FAKE_KUBECTL_MODE"]
+args = sys.argv[1:]
+if args == ["-n", "argocd", "get", "application", "blog", "-o", "json"]:
+    if mode == "argo-fail":
+        sys.stderr.write("Unable to connect to the server: dial tcp timeout\\n")
+        sys.exit(1)
+    print(json.dumps({
+        "status": {
+            "sync": {"status": "Synced", "revision": "db409692db77893a4c9478b2b72cad1de01b2043"},
+            "health": {"status": "Progressing" if mode == "initializing" else "Healthy"},
+            "operationState": {
+                "phase": "Running" if mode == "initializing" else "Succeeded",
+                "startedAt": "2026-12-08T08:51:13Z",
+                "finishedAt": None if mode == "initializing" else ${JSON.stringify(finishedIso)},
+            },
+        }
+    }))
+elif args == ["-n", "blog", "get", "statefulsets", "-o", "json"]:
+    print(json.dumps({
+        "items": [
+            {"metadata": {"name": "blog-cloudflared"}, "status": {"readyReplicas": 1, "currentRevision": "r1", "updateRevision": "r1"}},
+            {"metadata": {"name": "blog-db"}, "status": {"readyReplicas": 1, "currentRevision": "r1", "updateRevision": "r1"}},
+            {"metadata": {"name": "blog-runner"}, "status": {"readyReplicas": 1, "currentRevision": "r1", "updateRevision": "r1"}},
+            {
+                "metadata": {"name": "blog-wordpress"},
+                "status": {
+                    "readyReplicas": 0 if mode == "initializing" else 1,
+                    "currentRevision": "r1",
+                    "updateRevision": "r2" if mode == "initializing" else "r1",
+                },
+            },
+        ]
+    }))
+elif args == ["-n", "blog", "get", "pods", "-o", "json"]:
+    print(json.dumps({
+        "items": [
+            {"metadata": {"name": "blog-cloudflared-0"}, "status": {"containerStatuses": [{"restartCount": 0}]}},
+            {"metadata": {"name": "blog-db-0"}, "status": {"containerStatuses": [{"restartCount": 0}]}},
+            {"metadata": {"name": "blog-runner-0"}, "status": {"containerStatuses": [{"restartCount": 0}]}},
+            {
+                "metadata": {"name": "blog-wordpress-0", "uid": "ed765084-b947-4a62-bf7b-9c9e44c81527", "creationTimestamp": ${JSON.stringify(createdIso)}},
+                "status": {"containerStatuses": [{"restartCount": 0}]},
+            },
+        ]
+    }))
+elif args == ["-n", "blog", "get", "cronjob", "blog-feeds", "-o", "json"]:
+    print(json.dumps({
+        "spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"image": "ghcr.io/jclee941/blog/app:src-b6836c90dd23563d"}]}}}}}
+    }))
+elif args == ["-n", "blog", "get", "jobs", "-o", "json"]:
+    print(json.dumps({"items": []}))
+elif args[:3] == ["-n", "blog", "logs"] and args[3] == "blog-wordpress-0":
+    if mode == "initializing":
+        sys.stderr.write('Error from server (BadRequest): container "wordpress" in pod "blog-wordpress-0" is waiting to start: PodInitializing\\n')
+        sys.exit(1)
+    elif mode == "empty-stderr":
+        sys.exit(1)
+    else:
+        print('10.42.1.1 - - [08/Dec/2026:18:00:00 +0900] "GET / HTTP/1.1" 200 100 "-" "curl"')
+        print('10.42.1.1 - - [08/Dec/2026:18:00:01 +0900] "GET /a HTTP/1.1" 500 100 "-" "curl"')
+        print('10.42.1.1 - - [08/Dec/2026:18:00:02 +0900] "GET /b HTTP/1.0" 503 100 "-" "curl"')
+else:
+    sys.stderr.write(f"unexpected kubectl args: {args}\\n")
+    sys.exit(2)
+`,
+        "utf8",
+      );
+      chmodSync(fakeKubectl, 0o755);
+
+      const proc = Bun.spawn(["python3", "-"], {
+        stdin: new TextEncoder().encode(REMOTE_CLUSTER_PYTHON),
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env["PATH"] ?? ""}`,
+          FAKE_KUBECTL_MODE: mode,
+        },
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      return { stdout, stderr, code, binDir };
+    };
+
+    const initRes = await runPythonProbe("initializing");
+    expect(initRes.stderr).toBe("");
+    expect(initRes.code).toBe(0);
+    const parsedInit = parseClusterProbe(initRes.stdout);
+    expect(parsedInit.argoHealth).toBe("Progressing");
+    expect(parsedInit.argoOperationPhase).toBe("Running");
+    expect(parsedInit.argoOperationStartedAt).toBe("2026-12-08T08:51:13Z");
+    expect(parsedInit.argoOperationFinishedAgeSeconds).toBeNull();
+    expect(parsedInit.statefulSetUpdating).toBe(true);
+    expect(parsedInit.alwaysOnPodsReady).toBe(3);
+    expect(parsedInit.wordpressPodUid).toBe("ed765084-b947-4a62-bf7b-9c9e44c81527");
+    expect(parsedInit.wordpressPodAgeSeconds).toBeGreaterThanOrEqual(10);
+    expect(parsedInit.wordpressPodAgeSeconds).toBeLessThan(60);
+    expect(parsedInit.origin5xx30m).toBeNull();
+    expect(parsedInit.logErrors?.[0]).toContain("logs:blog-wordpress-0:");
+    expect(parsedInit.logErrors?.[0]).toContain("PodInitializing");
+
+    const emptyStderrRes = await runPythonProbe("empty-stderr");
+    expect(emptyStderrRes.code).toBe(0);
+    const parsedEmpty = parseClusterProbe(emptyStderrRes.stdout);
+    expect(parsedEmpty.origin5xx30m).toBeNull();
+    expect(parsedEmpty.logErrors).toEqual(["logs:blog-wordpress-0:exit-1"]);
+
+    const okRes = await runPythonProbe("ok-5xx");
+    expect(okRes.code).toBe(0);
+    const parsedOk = parseClusterProbe(okRes.stdout);
+    expect(parsedOk.origin5xx30m).toBe(2);
+    expect(parsedOk.statefulSetUpdating).toBe(false);
+    expect(parsedOk.argoOperationFinishedAt).toBeTruthy();
+    expect(parsedOk.wordpressPodCreatedAt).toBeTruthy();
+    expect(parsedOk.argoOperationFinishedAgeSeconds).toBeGreaterThanOrEqual(8);
+    expect(parsedOk.argoOperationFinishedAgeSeconds).toBeLessThan(60);
+    expect(parsedOk.logErrors).toEqual([]);
+
+    const argoFailRes = await runPythonProbe("argo-fail");
+    expect(argoFailRes.code).toBe(1);
+    expect(argoFailRes.stderr).toContain("kubectl failed (1)");
+
+    // Verify collectSnapshot propagates cluster.logErrors into snapshot.probeErrors.
+    const sshBinDir = makeTempDir();
+    const sshOutPath = join(sshBinDir, "cluster.json");
+    writeFileSync(sshOutPath, initRes.stdout, "utf8");
+    const fakeSsh = join(sshBinDir, "ssh");
+    writeFileSync(
+      fakeSsh,
+      `#!/usr/bin/env bash
+cat >/dev/null
+cat ${JSON.stringify(sshOutPath)}
+`,
+      "utf8",
+    );
+    chmodSync(fakeSsh, 0o755);
+    const httpServer = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const pathname = new URL(req.url).pathname;
+        return new Response("ok", {
+          status: pathname.endsWith(".php") && pathname !== "/wp-login.php" ? 403 : 200,
+        });
+      },
+    });
+    onTestFinished(() => httpServer.stop(true));
+    const probeModulePath = new URL("../../ops/auto-loop/probe.ts", import.meta.url).pathname;
+    const collectProc = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { collectSnapshot } from ${JSON.stringify(probeModulePath)};
+const snap = await collectSnapshot({ mode: "fast", sshHost: "fake-host", siteUrl: process.env.TEST_SITE_URL });
+console.log(JSON.stringify(snap));`,
+      ],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${sshBinDir}:${process.env["PATH"] ?? ""}`,
+          TEST_SITE_URL: httpServer.url.href,
+        },
+      },
+    );
+    const [collectOut, collectErr, collectCode] = await Promise.all([
+      new Response(collectProc.stdout).text(),
+      new Response(collectProc.stderr).text(),
+      collectProc.exited,
+    ]);
+    expect(collectErr).toBe("");
+    expect(collectCode).toBe(0);
+    const snap = MetricSnapshotSchema.parse(JSON.parse(collectOut));
+    expect(snap.cluster?.origin5xx30m).toBeNull();
+    expect(snap.probeErrors).toContain(parsedInit.logErrors?.[0] ?? "");
   });
 
   test("loadWebhookConfig strips matching outer quotes only and sendSignedWebhook rejects 302 redirects", async () => {
@@ -1165,5 +2151,92 @@ describe("ledger durability and end-to-end CLI guards", () => {
       expect(received.length - beforeCount).toBe(idx < 3 ? 0 : 1);
     }
     expect(received.at(-1)?.body).toContain("blog-feeds-29942985");
+
+    // End-to-end CLI rollout debounce across incidents.json round-trip:
+    // Poll 1 suppressed, replayed Poll 1 suppressed, Poll 2 after ROLLOUT_GRACE_MS fires webhook.
+    const rolloutDir = makeTempDir();
+    const rolloutHookEnv = {
+      BLOG_LOOP_STATE_DIR: rolloutDir,
+      BLOG_LOOP_WEBHOOK_URL: server.url.href,
+      BLOG_LOOP_WEBHOOK_SECRET: secret,
+    };
+    const beforeRolloutHooks = received.length;
+    const makeCliRolloutSnap = (capturedAt: string) =>
+      baseSnapshot({
+        capturedAt,
+        cluster: baseCluster({
+          argoRevision: "db409692db77",
+          argoHealth: "Progressing",
+          argoOperationPhase: "Running",
+          argoOperationStartedAt: "2026-12-08T08:51:13Z",
+          alwaysOnPodsReady: 3,
+          origin5xx30m: null,
+          logErrors: ["logs:blog-wordpress-0:PodInitializing"],
+        }),
+        probeErrors: ["logs:blog-wordpress-0:PodInitializing"],
+        http: {
+          ...baseSnapshot().http,
+          publicOkRatio: 3 / 7,
+          blockedPhp403Ratio: 0,
+          publicPathStatuses: {
+            ...baseSnapshot().http.publicPathStatuses,
+            "/": 502,
+            "/wp-login.php": null,
+          },
+          blockedPhpStatuses: {
+            "/wp-settings.php": 502,
+            "/wp-config-sample.php": 502,
+            "/wp-config.php": 502,
+            "/wp-load.php": 502,
+            "/wp-blog-header.php": 502,
+          },
+        },
+      });
+    const rolloutSnap1Path = join(rolloutDir, "rollout-1.json");
+    const rolloutSnap1bPath = join(rolloutDir, "rollout-1b.json");
+    const rolloutSnap2Path = join(rolloutDir, "rollout-2.json");
+    writeFileSync(rolloutSnap1Path, JSON.stringify(makeCliRolloutSnap("2026-12-08T08:51:34.000Z")));
+    writeFileSync(
+      rolloutSnap1bPath,
+      JSON.stringify(makeCliRolloutSnap("2026-12-08T08:51:35.000Z")),
+    );
+    writeFileSync(rolloutSnap2Path, JSON.stringify(makeCliRolloutSnap("2026-12-08T09:06:34.000Z")));
+
+    const cliRollout1 = await runCli(
+      ["check-incidents", "--snapshot-file", rolloutSnap1Path, "--notify-webhook"],
+      rolloutHookEnv,
+    );
+    expect(cliRollout1.code).toBe(0);
+    expect(received.length - beforeRolloutHooks).toBe(0);
+    const persistedAfter1 = loadIncidentState(rolloutDir);
+    expect(persistedAfter1.entries["http:public-degraded"]?.rolloutId).toBe(
+      "db409692db77@2026-12-08T08:51:13Z",
+    );
+    expect(persistedAfter1.entries["http:internal-php-exposed"]).toBeUndefined();
+
+    // Replaying rollout-1.json or a 1-second-later snapshot sends 0 webhooks (capturedAt span < 2m).
+    const cliReplay1 = await runCli(
+      ["check-incidents", "--snapshot-file", rolloutSnap1Path, "--notify-webhook"],
+      rolloutHookEnv,
+    );
+    expect(cliReplay1.code).toBe(0);
+    expect(received.length - beforeRolloutHooks).toBe(0);
+
+    const cliOneSecLater = await runCli(
+      ["check-incidents", "--snapshot-file", rolloutSnap1bPath, "--notify-webhook"],
+      rolloutHookEnv,
+    );
+    expect(cliOneSecLater.code).toBe(0);
+    expect(received.length - beforeRolloutHooks).toBe(0);
+
+    // Distinct rollout-2.json captured 15m later for the same stuck rollout triggers 1 webhook!
+    const cliRollout2 = await runCli(
+      ["check-incidents", "--snapshot-file", rolloutSnap2Path, "--notify-webhook"],
+      rolloutHookEnv,
+    );
+    expect(cliRollout2.code).toBe(0);
+    expect(received.length - beforeRolloutHooks).toBe(1);
+    expect(received.at(-1)?.body).toContain("argo:rollout-stuck");
+    expect(received.at(-1)?.body).toContain("http:public-degraded");
   });
 });
