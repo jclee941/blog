@@ -26,8 +26,8 @@ labels:
 # instead of running something unintended.
 images:
   - name: ghcr.io/jclee941/blog/app
-    newTag: src-4ad6962deebfe96c
-    digest: sha256:3ba642caf2dca6cf2452d97ef4e7070d3ef75d9337bf730b031c4a0619d07776
+    newTag: src-b6836c90dd23563d
+    digest: sha256:a8257a61324a6ae4ab6e0d44cefd00e6c1fd8fe06bdaf0c3ff14bd4767d9ceea
 configMapGenerator:
   # Non-secret worker environment (automation/config.ts). Credentials are Secrets. Search Console,
   # Analytics and AdSense are configured in WordPress through Site Kit, not here.
