@@ -431,6 +431,35 @@ body .grid-container {
 .bm-home-schedule p {
   margin: var(--bm-s2) 0 0;
 }
+.bm-home-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bm-s2);
+  margin: var(--bm-s3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.bm-home-tools a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  min-height: 36px;
+  padding: 0.25rem var(--bm-s3);
+  border: 1px solid var(--bm-line);
+  border-radius: 999px;
+  background: var(--bm-surface-2);
+  font-size: var(--bm-fs-xs);
+  color: var(--bm-ink);
+  text-decoration: none;
+}
+.bm-home-tools a strong {
+  color: var(--bm-accent-ink);
+}
+.bm-home-tools a:hover,
+.bm-home-tools a:focus-visible {
+  border-color: var(--bm-accent);
+  color: var(--bm-accent-ink);
+}
 .archive .site-main > .page-header,
 .search .site-main > .page-header {
   padding-top: var(--bm-s6);
@@ -835,6 +864,28 @@ body .grid-container {
   border-inline-start: 2px solid var(--bm-line);
   color: var(--bm-ink-2);
   font-size: var(--bm-fs-sm);
+}
+.entry-content .bm-tool-cta {
+  margin: var(--bm-s6) 0 var(--bm-s5);
+  padding: var(--bm-s4) var(--bm-s5);
+  border: 1px solid var(--bm-line);
+  border-left: 4px solid var(--bm-accent);
+  border-radius: var(--bm-r);
+  background: var(--bm-surface-2);
+}
+.entry-content .bm-tool-cta__label {
+  margin: 0 0 var(--bm-s2);
+  font-size: var(--bm-fs-xs);
+  font-weight: 700;
+  color: var(--bm-accent-ink);
+}
+.entry-content .bm-tool-cta p:last-child,
+.entry-content .bm-tool-cta ul {
+  margin: 0;
+}
+.entry-content .bm-tool-cta a {
+  font-weight: 700;
+  color: var(--bm-accent-ink);
 }
 
 /* Sources: a compact, muted list under a hairline. */
@@ -1312,7 +1363,7 @@ body .grid-container {
 }
 .bm-footer {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.8fr) repeat(4, minmax(0, 1fr));
   gap: var(--bm-s6);
   padding-bottom: var(--bm-s6);
   margin-bottom: var(--bm-s5);
@@ -1918,7 +1969,15 @@ body .grid-container {
   .single-post .entry-header .entry-meta,
   .single-post
     .entry-content
-    :is(nav, .bm-digest-subscribe, [data-blog-tool], .adsbygoogle, .google-auto-placed, iframe) {
+    :is(
+      nav,
+      .bm-digest-subscribe,
+      .bm-tool-cta,
+      [data-blog-tool],
+      .adsbygoogle,
+      .google-auto-placed,
+      iframe
+    ) {
     display: none !important;
   }
   .single-post

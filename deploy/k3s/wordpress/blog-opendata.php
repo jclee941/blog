@@ -127,12 +127,28 @@ add_action('rest_api_init', function () {
 			$html = wp_kses_post((string) $request['html']);
 			$stored = blog_data_block($name);
 			// `changed` moves only when the block differs, so the page's sitemap date means new content.
-			$changed = $stored !== null && $stored['html'] === $html ? (int) $stored['changed'] : time();
+			$isChanged = $stored === null || $stored['html'] !== $html;
+			$changed = $isChanged ? time() : (int) $stored['changed'];
 			$block = ['html' => $html, 'checked' => time(), 'changed' => $changed];
 			if ($name === 'housing-schedule' || $name === 'housing-scores') {
 				$block['complexes'] = blog_data_complex_index($html);
 			}
-			update_option("blog_data_$name", $block, false);
+			$saved = $stored === $block ? true : update_option("blog_data_$name", $block, false);
+			if (!$saved) {
+				return new WP_Error('blog_data_save_failed', 'failed to store data block', ['status' => 500]);
+			}
+			if ($isChanged && function_exists('blog_indexnow_queue')) {
+				$slug = match ($name) {
+					'housing-schedule' => 'housing-subscription-schedule',
+					'housing-scores' => 'housing-subscription-score',
+					'loan-didimdol', 'loan-jeonse' => 'loan-calculator',
+					default => null,
+				};
+				$page = $slug === null ? null : blog_data_search_page($slug);
+				if ($page !== null) {
+					blog_indexnow_queue([(string) get_permalink($page)], $name === 'housing-schedule', "opendata:$slug");
+				}
+			}
 			return rest_ensure_response(['name' => $name, 'changed' => $changed]);
 		},
 	]);
@@ -579,8 +595,8 @@ add_action('generate_before_main_content', static function () {
 	if (!is_home() || is_paged()) {
 		return;
 	}
-	$page = get_page_by_path('housing-subscription-schedule');
-	if (!$page instanceof WP_Post || $page->post_status !== 'publish') {
+	$page = blog_data_search_page('housing-subscription-schedule');
+	if ($page === null) {
 		return;
 	}
 	$lead = blog_current_schedule_lead();
@@ -588,18 +604,38 @@ add_action('generate_before_main_content', static function () {
 	if ($lead !== null) {
 		echo '<p>', esc_html($lead), '</p>';
 	}
+	$tools = [];
+	foreach ([
+		'housing-subscription-score' => ['청약 가점 계산기', '내 가점과 최근 당첨 가점 비교'],
+		'loan-calculator' => ['대출 이자 계산기', '디딤돌·전세 금리 월 상환액'],
+	] as $slug => [$title, $hint]) {
+		$toolPage = blog_data_search_page($slug);
+		if ($toolPage !== null) {
+			$tools[] = sprintf(
+				'<li><a href="%s"><strong>%s</strong> · %s</a></li>',
+				esc_url(get_permalink($toolPage)),
+				esc_html($title),
+				esc_html($hint)
+			);
+		}
+	}
+	if ($tools) {
+		echo '<ul class="bm-home-tools">', implode('', $tools), '</ul>'; // phpcs:ignore -- escaped above
+	}
 	echo '</section>';
 }, 9);
 
 // A page's sitemap entry tells when its data last changed, not only when its text was edited.
 add_filter('wp_sitemaps_posts_entry', function ($entry, $post) {
-	if (!$post instanceof WP_Post || $post->post_type !== 'page' || !preg_match_all('/\[blog_data name="([a-z-]+)"\]/', $post->post_content, $found)) {
+	if (!$post instanceof WP_Post || $post->post_type !== 'page'
+		|| !function_exists('blog_page_data_blocks') || !blog_page_data_blocks($post)) {
 		return $entry;
 	}
-	$changed = (int) strtotime($post->post_modified_gmt . ' UTC');
-	foreach ($found[1] as $name) {
-		$changed = max($changed, (int) (blog_data_block($name)['changed'] ?? 0));
+	$changed = function_exists('blog_page_modified_timestamp')
+		? blog_page_modified_timestamp($post)
+		: (int) strtotime($post->post_modified_gmt . ' UTC');
+	if ($changed > 0) {
+		$entry['lastmod'] = wp_date(DATE_W3C, $changed);
 	}
-	$entry['lastmod'] = wp_date(DATE_W3C, $changed);
 	return $entry;
 }, 10, 2);

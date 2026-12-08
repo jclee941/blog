@@ -192,6 +192,58 @@ function blog_visitor_stats(string $from, string $to): array|WP_Error {
 	];
 }
 
+// Classify GA4 sessions into estimated human, bot, and other using the auto-loop heuristic.
+function blog_visitor_session_split(string $from, string $to): array {
+	$limit = 500;
+	$data = blog_sitekit_data('analytics-4', 'report', [
+		'startDate' => $from,
+		'endDate' => $to,
+		'metrics' => [['name' => 'sessions']],
+		'dimensions' => [
+			['name' => 'sessionDefaultChannelGroup'],
+			['name' => 'sessionSourceMedium'],
+			['name' => 'country'],
+			['name' => 'city'],
+			['name' => 'browser'],
+			['name' => 'operatingSystem'],
+		],
+		'limit' => $limit,
+	]);
+	if (is_wp_error($data)) {
+		return ['status' => 'error'];
+	}
+	$rows = is_array($data['rows'] ?? null) ? $data['rows'] : [];
+	$rowCount = (int) ($data['rowCount'] ?? count($rows));
+	if ($rowCount > $limit) {
+		return ['status' => 'truncated', 'rowCount' => $rowCount];
+	}
+	$total = 0;
+	$bot = 0;
+	$human = 0;
+	foreach ($rows as $row) {
+		$dims = array_map(static fn (array $d): string => (string) ($d['value'] ?? ''), $row['dimensionValues'] ?? []);
+		if (count($dims) < 6) {
+			continue;
+		}
+		[$ch, $sm, $country, $city, $br, $os] = $dims;
+		$sessions = (int) ($row['metricValues'][0]['value'] ?? 0);
+		$total += $sessions;
+		if (($city === 'Incheon' && $os === 'iOS' && $br === 'Chrome' && ($ch === 'Direct' || $ch === 'Unassigned'))
+			|| ($country !== 'South Korea' && $ch === 'Direct')) {
+			$bot += $sessions;
+		} elseif ($country === 'South Korea' && stripos($sm, 'github') === false) {
+			$human += $sessions;
+		}
+	}
+	return [
+		'status' => 'ok',
+		'total' => $total,
+		'human' => $human,
+		'bot' => $bot,
+		'other' => max(0, $total - $human - $bot),
+	];
+}
+
 // Article-to-tool click tracking went live on this Korean calendar day.
 const BLOG_TOOL_CLICK_START = '2026-12-01';
 

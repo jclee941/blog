@@ -146,7 +146,7 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 - Topic order: Trends and own feed clusters (`FEED_TOPICS=true`) are screened together; topics the
   classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
   Trends, then the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); none -> `skipped`.
-  Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within non-lasting candidates.
+  Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within each group (lasting, remaining Trends, remaining feeds).
   `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
   2026-11-30); their published posts, the digest and their archives are noindex and out of the
   sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.

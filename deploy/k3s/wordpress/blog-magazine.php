@@ -64,6 +64,11 @@ add_action('pre_get_posts', function (WP_Query $query) {
 		$query->set('orderby', ['date' => 'DESC', 'ID' => 'DESC']);
 		$query->set('ignore_sticky_posts', true);
 	} elseif ($query->is_archive() || $query->is_search()) {
+		if ($query->is_tag()) {
+			foreach (blog_unindexed_exclusion() as $key => $value) {
+				$query->set($key, array_values(array_unique(array_merge((array) $query->get($key), $value))));
+			}
+		}
 		$query->set('posts_per_page', 15);
 	}
 });
@@ -332,7 +337,14 @@ add_action('generate_after_entry_title', function () {
 // Tag archive heading: the tag name and how many posts it holds.
 add_filter('get_the_archive_title', function ($title) {
 	$tag = get_queried_object();
-	return is_tag() && $tag instanceof WP_Term ? sprintf('%s · 글 %d편', esc_html($tag->name), $tag->count) : $title;
+	if (!is_tag() || !$tag instanceof WP_Term) {
+		return $title;
+	}
+	global $wp_query;
+	$count = is_main_query()
+		? (int) $wp_query->found_posts
+		: (function_exists('blog_hub_counts') ? (blog_hub_counts()[$tag->term_id] ?? $tag->count) : $tag->count);
+	return sprintf('%s · 글 %d편', esc_html($tag->name), $count);
 }, 20);
 
 // Existing posts store the source title in the link and the publisher only in its URL.
@@ -465,13 +477,14 @@ add_filter('the_content', function ($content) {
 });
 
 // Link a story to one current tool using its own headline and summary. "청약" alone also describes
-// IPO subscriptions; require a housing signal before offering the apartment schedule.
+// IPO subscriptions and commercial/pet/land lots; require a housing signal before offering the apartment schedule.
 function bm_article_tool(string $subject): ?array {
 	if (preg_match('/(?:청약|당첨)\s*가점/u', $subject)) {
 		return ['housing-subscription-score', 'article_tool_score_click', '내 청약 가점 계산하고 최근 당첨 가점과 비교하기'];
 	}
-	if (preg_match('/청약홈|아파트\s*분양|공공\s*분양/u', $subject)
-		|| (preg_match('/청약|분양/u', $subject) && preg_match('/아파트|입주자\s*모집|무주택|특별\s*공급|분양가\s*상한제/u', $subject))) {
+	if (!preg_match('/공모주|공모\s*청약|상장\s*청약|\bIPO\b|증거금/iu', $subject)
+		&& (preg_match('/청약홈|견본\s*주택|모델\s*하우스|아파트\s*분양|공공\s*분양|분양가\s*상한제|분상제|입주자\s*모집/u', $subject)
+			|| (preg_match('/청약|분양(?!가)|일반\s*분양|재공급|특별\s*공급/u', $subject) && preg_match('/아파트|공동\s*주택|민영\s*주택|공공\s*주택|주택|주거|주거\s*단지|아파트\s*단지|분양\s*단지|브랜드\s*단지|세대|가구|무주택|계약\s*취소|재건축|재개발/u', $subject)))) {
 		return ['housing-subscription-schedule', 'article_tool_schedule_click', '이번 주 아파트 청약 일정과 모집공고 보기'];
 	}
 	if (preg_match('/주담대|(?:주택\s*(?:담보\s*)?|전세\s*(?:자금\s*)?|디딤돌\s*|버팀목\s*|신생아\s*특례\s*|사잇돌\s*|신용\s*|가계\s*)대출|보금자리론|햇살론|대출\s*(?:금리|이자|상환|원리금|부담)|(?:월|추가)\s*상환액/u', $subject)) {
@@ -504,7 +517,13 @@ add_filter('the_content', function ($content) {
 	foreach ($choices ?: [['', $label]] as [$fragment, $text]) {
 		$links[] = sprintf('<a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a>', esc_attr($slug), esc_attr($event), esc_url($url . $fragment), esc_html($text));
 	}
-	return $content . (count($links) === 1 ? '<p>' . $links[0] . '</p>' : '<ul><li>' . implode('</li><li>', $links) . '</li></ul>');
+	$cta = '<aside class="bm-tool-cta" aria-label="관련 도구"><p class="bm-tool-cta__label">함께 확인하기</p>'
+		. (count($links) === 1 ? '<p>' . $links[0] . '</p>' : '<ul><li>' . implode('</li><li>', $links) . '</li></ul>')
+		. '</aside>';
+	if (preg_match('/<h2\b[^>]*>\s*참고 자료\s*<\/h2>/u', $content, $match, PREG_OFFSET_CAPTURE)) {
+		return substr($content, 0, $match[0][1]) . $cta . substr($content, $match[0][1]);
+	}
+	return $content . $cta;
 }, 25);
 
 // CSS tracks the article body for the reading progress bar.
@@ -666,9 +685,10 @@ function bm_related_ids(int $current): array {
 		$ids = array_slice(array_values(array_unique(array_merge($ids, $found))), 0, 6);
 	};
 
+	$exclusion = blog_unindexed_exclusion();
 	$tags = wp_get_post_tags($current, ['fields' => 'ids']);
 	if (is_array($tags) && $tags) {
-		$tagged = get_posts(['numberposts' => 18, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => [$current], 'tag__in' => $tags]);
+		$tagged = get_posts(['numberposts' => 18, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => [$current], 'tag__in' => $tags] + $exclusion);
 		$shared = fn (int $id): int => count(array_intersect($tags, wp_get_post_tags($id, ['fields' => 'ids'])));
 		usort($tagged, fn ($a, $b) => [$shared($b), $distance($a)] <=> [$shared($a), $distance($b)]);
 		$take($tagged);
@@ -676,7 +696,7 @@ function bm_related_ids(int $current): array {
 
 	if (count($ids) < 6) {
 		$categories = wp_get_post_categories($current);
-		$base = ['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids), 'category__in' => $categories];
+		$base = ['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids), 'category__in' => $categories] + $exclusion;
 		$date = get_post_time('Y-m-d H:i:s', true, $current);
 		$older = get_posts($base + ['orderby' => 'date', 'order' => 'DESC', 'date_query' => [['column' => 'post_date_gmt', 'before' => $date]]]);
 		$newer = get_posts($base + ['orderby' => 'date', 'order' => 'ASC', 'date_query' => [['column' => 'post_date_gmt', 'after' => $date]]]);
@@ -686,7 +706,7 @@ function bm_related_ids(int $current): array {
 	}
 
 	if (count($ids) < 6) {
-		$take(get_posts(['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids)]));
+		$take(get_posts(['numberposts' => 6, 'post_type' => 'post', 'fields' => 'ids', 'exclude' => array_merge([$current], $ids)] + $exclusion));
 	}
 	return $ids;
 }
@@ -702,9 +722,10 @@ add_action('generate_after_entry_content', function () {
 	if (!$hubs) {
 		return;
 	}
+	$counts = blog_hub_counts();
 	echo '<aside class="bm-hubs" aria-labelledby="bm-hubs-title"><h2 id="bm-hubs-title">이 주제 더 보기</h2><ul class="bm-hubs__list">';
 	foreach ($hubs as $tag) {
-		printf('<li><a href="%s">%s<span>%d편</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $tag->count);
+		printf('<li><a href="%s">%s<span>%d편</span></a></li>', esc_url(get_tag_link($tag)), esc_html($tag->name), $counts[$tag->term_id] ?? $tag->count);
 	}
 	echo '</ul></aside>';
 }, 2);
@@ -848,6 +869,20 @@ add_action('generate_before_copyright', function () {
 	]);
 	if (is_string($categories) && trim($categories) !== '' && strpos($categories, 'cat-item-none') === false) {
 		echo '<nav class="bm-footer__col" aria-label="카테고리"><p class="bm-footer__head">카테고리</p><ul>', $categories, '</ul></nav>'; // phpcs:ignore -- core markup
+	}
+	$tools = [];
+	foreach ([
+		'housing-subscription-schedule' => '아파트 청약 일정',
+		'housing-subscription-score' => '청약 가점 계산기',
+		'loan-calculator' => '대출 이자 계산기',
+	] as $slug => $label) {
+		$page = get_page_by_path($slug);
+		if ($page instanceof WP_Post && $page->post_status === 'publish' && $page->post_password === '') {
+			$tools[] = sprintf('<li><a href="%s">%s</a></li>', esc_url(get_permalink($page)), esc_html($label));
+		}
+	}
+	if ($tools) {
+		echo '<nav class="bm-footer__col" aria-label="청약·대출 도구"><p class="bm-footer__head">청약·대출 도구</p><ul>', implode('', $tools), '</ul></nav>'; // phpcs:ignore -- escaped above
 	}
 	echo '<nav class="bm-footer__col" aria-label="구독"><p class="bm-footer__head">구독</p><ul><li><a href="', esc_url(get_feed_link()), '">RSS 피드</a></li>';
 	$subscribe = get_page_by_path('subscribe');

@@ -42,6 +42,7 @@ $stats = blog_visitor_stats($yesterday, $yesterday);
 $before = blog_visitor_stats($dayBefore, $dayBefore);
 $sofar = blog_visitor_stats($today, $today);
 $gaError = is_wp_error($stats) || is_wp_error($before) || is_wp_error($sofar);
+$split = $gaError ? null : blog_visitor_session_split($yesterday, $yesterday);
 // Keep external titles and queries on a single line. Shorten labels only if the whole report
 // needs it, leaving dates, counts and coverage qualifiers intact in the same Slack message.
 $labels = [];
@@ -63,6 +64,15 @@ if ($gaError) {
 	$change = $delta === 0 ? '변동 없음' : number_format(abs($delta)) . '명 ' . ($delta > 0 ? '증가' : '감소');
 	$lines[] = '방문자 ' . number_format($users) . "명 · 그제 " . number_format($usersBefore) . "명 대비 $change";
 	$lines[] = '세션 ' . number_format($sessions) . '회 · 페이지뷰 ' . number_format($views) . '회';
+	if ($split['status'] === 'ok') {
+		$lines[] = '세션 분류 · 실방문 추정 ' . number_format($split['human']) . '회 · 봇 추정 ' . number_format($split['bot']) . '회 · 기타 ' . number_format($split['other']) . '회';
+	} elseif ($split['status'] === 'truncated') {
+		$lines[] = '세션 분류 · 확인 불가 (표본 한도 초과)';
+		fwrite(STDERR, 'visitors: session split truncated (' . $split['rowCount'] . " rows)\n");
+	} else {
+		$lines[] = '세션 분류 · 확인 실패';
+		fwrite(STDERR, "visitors: session split unavailable\n");
+	}
 	$lines[] = "오늘 $today " . $now->format('H:i') . " KST까지 방문자 " . number_format($sofar['totals']['users']) . '명 (잠정)';
 	$lines[] = '';
 	$lines[] = '유입 세션 · ' . ($channels ? implode(', ', $channels) : '없음');
@@ -164,7 +174,7 @@ foreach ($windows as $period => $window) {
 	}
 }
 
-$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals']);
+$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
 if ($gaError) {
 	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Slack.
 	echo wp_json_encode($summary), "\n";

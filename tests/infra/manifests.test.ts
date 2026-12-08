@@ -721,6 +721,108 @@ describe("blog runtime", () => {
     expect(evalPolicy({ is_feed: true, is_archive: true })).toBeNull();
   });
 
+  test("WordPress SEO, sitemap, opendata IndexNow, and internal tool linking invariants stay intact", () => {
+    const mu = configMap("blog-wordpress-mu-plugins").data;
+    const hardening = mu["blog-hardening.php"] ?? "";
+    const opendata = mu["blog-opendata.php"] ?? "";
+    const magazine = mu["blog-magazine.php"] ?? "";
+
+    // Page JSON-LD emits specific schema types instead of falling back to WebSite, and excludes legacy trends archive.
+    expect(hardening).toContain("function blog_page_data_blocks(");
+    expect(hardening).toContain("get_shortcode_regex(['blog_data'])");
+    expect(hardening).toContain("function blog_page_modified_timestamp(");
+    expect(hardening).toContain("function blog_latest_taxonomy_modified_w3c(");
+    expect(hardening).toContain("'@type' => 'WebApplication'");
+    expect(hardening).toContain("'@type' => 'CollectionPage'");
+    expect(hardening).toContain("'@type' => 'WebPage'");
+    expect(hardening).toContain("elseif ($post !== null && !$front)");
+    expect(hardening).toContain("array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation', 'trends'])");
+    expect(hardening).toContain("is_category(array_merge(BLOG_UNINDEXED_CATEGORIES, ['trends']))");
+    expect(hardening).toContain("$object_type === 'term'");
+    expect(hardening).toContain("function blog_indexnow_ping(");
+    expect(hardening).toContain("function blog_indexnow_queue(");
+    expect(hardening).toContain(
+      "wp_schedule_single_event(time(), 'blog_indexnow_ping_event', $args, true)",
+    );
+    expect(hardening).toContain("blog_sitemap_excluded_category_ids()");
+
+    // Public data updates validate DB writes, queue IndexNow async, and home surfaces all three tools.
+    expect(opendata).toContain("blog_data_save_failed");
+    expect(opendata).toContain("blog_indexnow_queue(");
+    expect(opendata).toContain("blog_page_data_blocks($post)");
+    expect(opendata).toContain("blog_page_modified_timestamp($post)");
+    expect(opendata).toContain('class="bm-home-tools"');
+    expect(opendata).toContain("'housing-subscription-score'");
+    expect(opendata).toContain("'loan-calculator'");
+
+    // Related posts exclude noindex categories, tag titles use filtered found_posts, tool CTA classifies accurately, and footer links tools.
+    const relatedFn =
+      /function bm_related_ids\(int \$current\): array \{([\s\S]*?)\n\}/.exec(magazine)?.[1] ?? "";
+    expect(relatedFn).toContain("blog_unindexed_exclusion()");
+    expect(magazine).toContain("if ($query->is_tag())");
+    expect(magazine).toContain("$wp_query->found_posts");
+    expect(magazine).toContain('class="bm-tool-cta"');
+    expect(magazine).toContain('aria-label="청약·대출 도구"');
+
+    // Parse and evaluate bm_article_tool() regex guards directly against real edge cases.
+    const toolFn =
+      /function bm_article_tool\(string \$subject\): \?array \{([\s\S]*?)\n\}/.exec(
+        magazine,
+      )?.[1] ?? "";
+    const returnSlugs = [...toolFn.matchAll(/return \['([a-z-]+)'/g)].map((m) => m[1] ?? "");
+    expect(returnSlugs).toEqual([
+      "housing-subscription-score",
+      "housing-subscription-schedule",
+      "loan-calculator",
+    ]);
+    const matches = [...toolFn.matchAll(/preg_match\('([^']+)'/g)].map((m) => m[1] ?? "");
+    expect(matches.length).toBe(6);
+    const [scoreRe, ipoGuardRe, strongHousingRe, housingActionRe, housingSubjectRe, loanRe] =
+      matches.map((p) => {
+        const flags = p.endsWith("/iu") ? "iu" : "u";
+        return new RegExp(p.replace(/^\/|\/[a-z]*$/gi, ""), flags);
+      });
+    if (
+      !scoreRe ||
+      !ipoGuardRe ||
+      !strongHousingRe ||
+      !housingActionRe ||
+      !housingSubjectRe ||
+      !loanRe
+    ) {
+      throw new Error("expected 6 regexes in bm_article_tool");
+    }
+    const classifyTool = (subject: string): string | null => {
+      if (scoreRe.test(subject)) return "housing-subscription-score";
+      if (
+        !ipoGuardRe.test(subject) &&
+        (strongHousingRe.test(subject) ||
+          (housingActionRe.test(subject) && housingSubjectRe.test(subject)))
+      ) {
+        return "housing-subscription-schedule";
+      }
+      if (loanRe.test(subject)) return "loan-calculator";
+      return null;
+    };
+    const toolCases: ReadonlyArray<readonly [string, string | null]> = [
+      ["청약 가점 계산 기준 안내", "housing-subscription-score"],
+      ["산업단지 인근 아파트 500세대 일반분양", "housing-subscription-schedule"],
+      ["호반써밋 에디션 위례 견본주택, 개관 3일간 6000여 명 방문", "housing-subscription-schedule"],
+      ["디에이치 반포124 분양가 3.3㎡당 9768만원…분상제 최고", "housing-subscription-schedule"],
+      ["디에이치 반포124, 12월 1801가구 일반분양", "housing-subscription-schedule"],
+      ["상가 일반분양 공고", null],
+      ["유기견 분양가 논란", null],
+      ["앤트로픽 상장 청약 7배 몰려, 공모가 78달러 넘길까", null],
+      ["화성시, 송산그린시티 국가산단 9필지 우선 분양 추천 공모", null],
+      ["폭설 피해 농가에 면세유 특별 공급", null],
+      ["신혼부부 아파트 특별공급 접수 시작", "housing-subscription-schedule"],
+      ["사잇돌대출 카드·캐피탈사 확대, 연 3500억 원 추가 공급", "loan-calculator"],
+    ];
+    for (const [title, expectedTool] of toolCases) {
+      expect(classifyTool(title), title).toBe(expectedTool);
+    }
+  });
+
   test("configured feeds omit every category excluded by TOPIC_EXCLUDE", () => {
     const excluded = new Set(
       (configMap("blog-env").data["TOPIC_EXCLUDE"] ?? "")
@@ -949,9 +1051,16 @@ describe("blog runtime", () => {
     expect(volumeNamed(pod.volumes, "slack").secret?.secretName).toBe("blog-slack");
     expect(c.env.some((e) => e.name.startsWith("SLACK"))).toBe(false);
     expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("blog-slack");
+    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("sessionSplit");
     // The report's GA4 query and the admin REST route live in a mu-plugin the job also mounts.
     expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
       "blog/v1",
+    );
+    expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
+      "function blog_visitor_session_split(",
+    );
+    expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
+      "rowCount",
     );
   });
 

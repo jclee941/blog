@@ -32,6 +32,10 @@ const MIN_COMPOUND_TOKEN_CHARS = 4;
 // the six largest, which stayed the day's politics and accidents from morning to night.
 const PRACTICAL_HEADLINE =
   /청약|분양|재건축|재개발|공시가|보유세|종부세|양도세|상속세|증여세|세액공제|연말정산|환급|연금|정년|최저임금|실업급여|육아휴직|지원금|보조금|장려금|바우처|금리|주담대|대출|전세|월세|보험료|건보료|요금|교통카드|출시|사전예약|리콜/u;
+const PROMO_HEADLINE =
+  /VIP|원데이\s*패스|팝업\s*스토어|한정판\s*굿즈|프로모션|경품\s*이벤트|(?:기프트\s*카드|사은|스페셜|명품|백화점).{0,16}(?:패키지|세트|행사|증정)/iu;
+const CONSUMER_RIGHTS_HEADLINE =
+  /환급|개편|규제|법안|약관|수수료|피해|주의보|리콜|지원금|보조금|세금|공제/u;
 
 /**
  * The order feed clusters are screened in. Only a few are screened per run, so the two signs of a
@@ -52,7 +56,9 @@ export function screeningOrder<
   const rest: T[] = [];
   for (const cluster of clusters) {
     const release = cluster.news.some((news) => official.has(news.outlet));
-    const headline = PRACTICAL_HEADLINE.test(cluster.keyword);
+    const promo =
+      PROMO_HEADLINE.test(cluster.keyword) && !CONSUMER_RIGHTS_HEADLINE.test(cluster.keyword);
+    const headline = PRACTICAL_HEADLINE.test(cluster.keyword) && !promo;
     (release && headline ? both : release ? released : headline ? practical : rest).push(cluster);
   }
   const turns = Array.from({ length: Math.max(released.length, practical.length) }, (_, index) => [
@@ -247,7 +253,7 @@ export async function* chooseTopics(
   /** One provider's eligible, safety-approved topics outside TOPIC_EXCLUDE: lasting first, then TOPIC_PRIORITY. */
   async function screen(
     phase: Candidate["kind"],
-  ): Promise<readonly { topic: Candidate; lasting: boolean }[]> {
+  ): Promise<readonly { topic: Candidate; lasting: boolean; rank: number }[]> {
     let classifying = false;
     try {
       let topics: Iterable<Candidate> | AsyncIterable<Candidate>;
@@ -350,8 +356,10 @@ export async function* chooseTopics(
     },
   });
   const pooled = [...(await screen("trends")), ...(env.FEED_TOPICS ? await screen("feeds") : [])];
-  // Lasting topics from either provider first; the stable sort keeps Trends ahead of feeds.
-  for (const { topic } of pooled.toSorted((a, b) => Number(b.lasting) - Number(a.lasting)))
+  // Lasting topics from either provider first (priority order within lasting); remaining Trends stay ahead of remaining feeds.
+  for (const { topic } of pooled.toSorted(
+    (a, b) => (a.lasting ? a.rank : 2) - (b.lasting ? b.rank : 2),
+  ))
     yield offer(topic);
   if (!env.GOOGLE_NEWS_FALLBACK) return;
   for (const { topic } of await screen("google-news")) yield offer(topic);
