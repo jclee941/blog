@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import type {
   Anomaly,
   AnomalySeverity,
+  ClusterMetrics,
   ExperimentRecord,
   IncidentEntry,
   IncidentState,
@@ -16,12 +17,89 @@ export const INCIDENT_COOLDOWN_MS = 6 * HOUR_MS;
 export const INCIDENT_REOPEN_QUIET_MS = 2 * HOUR_MS;
 export const SUSTAINED_WARNING_POLLS = 3;
 export const WIDESPREAD_FEED_FAILURE_THRESHOLD = 5;
+export const ROLLOUT_CONFIRM_POLLS = 2;
+export const ROLLOUT_GRACE_MS = 2 * 60_000;
+export const WORDPRESS_ROLLOUT_OVERLAP_SEC = 90;
 
-function requiredConsecutivePolls(anomaly: Anomaly): number {
-  if (anomaly.severity === "warning" && anomaly.key === "cron:feeds-failed") {
-    return SUSTAINED_WARNING_POLLS;
+function usesObservationDebounce(anomaly: Anomaly): boolean {
+  return anomaly.severity === "warning" && anomaly.key === "cron:feeds-failed";
+}
+
+function usesRolloutDebounce(anomaly: Anomaly): boolean {
+  return anomaly.duringRollout === true && !usesObservationDebounce(anomaly);
+}
+
+function isOriginUnreachableStatus(status: number | null): boolean {
+  return (
+    status === null ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (status >= 520 && status <= 530)
+  );
+}
+
+function isArgoOperationFailed(cluster: ClusterMetrics): boolean {
+  return cluster.argoOperationPhase === "Failed" || cluster.argoOperationPhase === "Error";
+}
+
+function isActiveRollout(cluster: ClusterMetrics): boolean {
+  if (
+    cluster.argoHealth === "Degraded" ||
+    cluster.argoHealth === "Missing" ||
+    isArgoOperationFailed(cluster)
+  ) {
+    return false;
   }
-  return 1;
+  return (
+    cluster.argoHealth === "Progressing" ||
+    cluster.argoOperationPhase === "Running" ||
+    cluster.statefulSetUpdating === true
+  );
+}
+
+function isRecentWordpressSwap(cluster: ClusterMetrics): boolean {
+  if (
+    cluster.argoHealth !== "Healthy" ||
+    !cluster.argoSynced ||
+    cluster.alwaysOnPodsReady !== cluster.alwaysOnPodsExpected ||
+    cluster.missingWorkloads.length > 0 ||
+    (cluster.podRestartsByName["blog-wordpress-0"] ?? 0) !== 0 ||
+    cluster.wordpressPodAgeSeconds === undefined ||
+    cluster.wordpressPodAgeSeconds === null ||
+    cluster.wordpressPodAgeSeconds >= WORDPRESS_ROLLOUT_OVERLAP_SEC ||
+    cluster.argoOperationPhase !== "Succeeded" ||
+    cluster.argoOperationFinishedAgeSeconds === undefined ||
+    cluster.argoOperationFinishedAgeSeconds === null ||
+    cluster.argoOperationFinishedAgeSeconds >= WORDPRESS_ROLLOUT_OVERLAP_SEC
+  ) {
+    return false;
+  }
+  if (
+    !cluster.argoOperationStartedAt ||
+    !cluster.argoOperationFinishedAt ||
+    !cluster.wordpressPodCreatedAt
+  ) {
+    return false;
+  }
+  const opStartMs = Date.parse(cluster.argoOperationStartedAt);
+  const opFinishMs = Date.parse(cluster.argoOperationFinishedAt);
+  const podCreatedMs = Date.parse(cluster.wordpressPodCreatedAt);
+  if (
+    !Number.isFinite(opStartMs) ||
+    !Number.isFinite(opFinishMs) ||
+    !Number.isFinite(podCreatedMs)
+  ) {
+    return false;
+  }
+  return podCreatedMs >= opStartMs && podCreatedMs <= opFinishMs;
+}
+
+function computeRolloutId(cluster: ClusterMetrics): string {
+  const raw = cluster.argoOperationStartedAt
+    ? `${cluster.argoRevision}@${cluster.argoOperationStartedAt}`
+    : `${cluster.argoRevision}@${cluster.wordpressPodUid || "pending"}`;
+  return raw.slice(0, 120);
 }
 
 const METRIC_GETTERS: Readonly<Record<MetricKey, (s: MetricSnapshot) => number | null>> = {
@@ -79,18 +157,13 @@ export function evaluateExperiment(
 
   if (
     baseline.cluster === null ||
+    baseline.cluster.origin5xx30m === null ||
     baseline.probeErrors.length > 0 ||
-    post.cluster === null ||
-    post.probeErrors.length > 0
+    post.cluster === null
   ) {
     const reasons = [
       `수집 불완전으로 판정 보류 (baseline=[${baseline.probeErrors.join(",")}], post=[${post.probeErrors.join(",")}])`,
     ];
-    return { verdict: "inconclusive", regressions, improvements, pending: reasons, reasons };
-  }
-
-  if (post.cluster.argoHealth === "Progressing") {
-    const reasons = ["Argo CD 롤아웃 진행 중(Progressing) — 안정화 후 재평가 필요"];
     return { verdict: "inconclusive", regressions, improvements, pending: reasons, reasons };
   }
 
@@ -104,9 +177,31 @@ export function evaluateExperiment(
     return { verdict: "inconclusive", regressions, improvements, pending: reasons, reasons };
   }
 
-  if (post.cluster.argoHealth !== "Healthy" || !post.cluster.argoSynced) {
+  const postHardArgoFailure =
+    post.cluster.argoHealth === "Degraded" ||
+    post.cluster.argoHealth === "Missing" ||
+    isArgoOperationFailed(post.cluster);
+
+  if (!postHardArgoFailure && (post.cluster.origin5xx30m === null || post.probeErrors.length > 0)) {
+    const reasons = [
+      `수집 불완전으로 판정 보류 (baseline=[${baseline.probeErrors.join(",")}], post=[${post.probeErrors.join(",")}])`,
+    ];
+    return { verdict: "inconclusive", regressions, improvements, pending: reasons, reasons };
+  }
+
+  if (isActiveRollout(post.cluster)) {
+    const reasons = ["Argo CD 롤아웃 진행 중(Progressing/Running) — 안정화 후 재평가 필요"];
+    return { verdict: "inconclusive", regressions, improvements, pending: reasons, reasons };
+  }
+
+  if (
+    post.cluster.argoHealth !== "Healthy" ||
+    !post.cluster.argoSynced ||
+    isArgoOperationFailed(post.cluster)
+  ) {
+    const opPart = post.cluster.argoOperationPhase ? `, op=${post.cluster.argoOperationPhase}` : "";
     regressions.push(
-      `Argo CD 비정상 (synced=${String(post.cluster.argoSynced)}, health=${post.cluster.argoHealth})`,
+      `Argo CD 비정상 (synced=${String(post.cluster.argoSynced)}, health=${post.cluster.argoHealth}${opPart})`,
     );
   }
   if (post.cluster.alwaysOnPodsReady < post.cluster.alwaysOnPodsExpected) {
@@ -169,7 +264,11 @@ export function evaluateExperiment(
         `blog-opendata 실패 블록 증가 (${baseCluster.cron.opendataFailedCount} -> ${post.cluster.cron.opendataFailedCount})`,
       );
     }
-    if (post.cluster.origin5xx30m > baseCluster.origin5xx30m + 3) {
+    if (
+      post.cluster.origin5xx30m !== null &&
+      baseCluster.origin5xx30m !== null &&
+      post.cluster.origin5xx30m > baseCluster.origin5xx30m + 3
+    ) {
       regressions.push(
         `최근 30분 오리진 HTTP 5xx 급증 (${baseCluster.origin5xx30m} -> ${post.cluster.origin5xx30m})`,
       );
@@ -277,7 +376,18 @@ export function detectAnomalies(
 ): readonly Anomaly[] {
   const anomalies: Anomaly[] = [];
 
-  if (current.cluster === null) {
+  const c = current.cluster;
+  const activeRollout = c !== null && isActiveRollout(c);
+  const rolloutMeta = (enabled: boolean) =>
+    enabled && c !== null
+      ? {
+          duringRollout: true as const,
+          observationId: current.capturedAt,
+          rolloutId: computeRolloutId(c),
+        }
+      : {};
+
+  if (c === null) {
     anomalies.push({
       key: "probe:cluster-unreachable",
       severity: "critical",
@@ -285,23 +395,35 @@ export function detectAnomalies(
       evidence: current.probeErrors.join("; ") || "cluster snapshot null",
     });
   } else {
-    const c = current.cluster;
-    if (c.argoHealth === "Degraded" || c.argoHealth === "Missing" || !c.argoSynced) {
-      if (c.argoHealth !== "Progressing") {
-        anomalies.push({
-          key: "argo:unhealthy",
-          severity: "critical",
-          summary: "Argo CD blog 애플리케이션 동기화 또는 헬스 이상",
-          evidence: `synced=${String(c.argoSynced)}, health=${c.argoHealth}, rev=${c.argoRevision}`,
-        });
-      }
+    const argoHardUnhealthy =
+      c.argoHealth === "Degraded" || c.argoHealth === "Missing" || isArgoOperationFailed(c);
+    if (
+      argoHardUnhealthy ||
+      c.argoHealth === "Progressing" ||
+      c.argoOperationPhase === "Running" ||
+      !c.argoSynced
+    ) {
+      const argoDuringRollout = !argoHardUnhealthy && activeRollout;
+      const opPart = c.argoOperationPhase ? `, op=${c.argoOperationPhase}` : "";
+      anomalies.push({
+        key: argoDuringRollout ? "argo:rollout-stuck" : "argo:unhealthy",
+        severity: "critical",
+        summary: argoDuringRollout
+          ? "Argo CD blog 애플리케이션 롤아웃 진행 지연"
+          : "Argo CD blog 애플리케이션 동기화 또는 헬스 이상",
+        evidence: `synced=${String(c.argoSynced)}, health=${c.argoHealth}${opPart}, rev=${c.argoRevision}`,
+        ...rolloutMeta(argoDuringRollout),
+      });
     }
-    if (c.alwaysOnPodsReady < c.alwaysOnPodsExpected && c.argoHealth !== "Progressing") {
+    if (c.alwaysOnPodsReady < c.alwaysOnPodsExpected) {
+      const podsDuringRollout = activeRollout && c.missingWorkloads.length === 0;
+      const rolloutPart = podsDuringRollout ? ", rollout=in-progress" : "";
       anomalies.push({
         key: "pods:not-ready",
         severity: "critical",
         summary: "상시 StatefulSet 파드 일부 미준비",
-        evidence: `ready=${c.alwaysOnPodsReady}/${c.alwaysOnPodsExpected}, missing=${c.missingWorkloads.join(",") || "none"}`,
+        evidence: `ready=${c.alwaysOnPodsReady}/${c.alwaysOnPodsExpected}, missing=${c.missingWorkloads.join(",") || "none"}${rolloutPart}`,
+        ...rolloutMeta(podsDuringRollout),
       });
     }
     if (previous?.cluster) {
@@ -317,7 +439,19 @@ export function detectAnomalies(
         }
       }
     }
-    if (c.origin5xx30m >= 5) {
+    if (c.origin5xx30m === null) {
+      const wpLogErr =
+        c.logErrors?.find((e) => e.startsWith("logs:blog-wordpress-0:")) ??
+        current.probeErrors.find((e) => e.startsWith("logs:blog-wordpress-0:")) ??
+        "origin5xx30m=null";
+      anomalies.push({
+        key: "probe:origin-logs-unavailable",
+        severity: "warning",
+        summary: "WordPress 오리진 로그 수집 실패(5xx 감시 불가)",
+        evidence: wpLogErr.slice(0, 400),
+        ...rolloutMeta(activeRollout && c.missingWorkloads.length === 0),
+      });
+    } else if (c.origin5xx30m >= 5) {
       anomalies.push({
         key: "http:origin-5xx",
         severity: c.origin5xx30m >= 20 ? "critical" : "warning",
@@ -374,26 +508,58 @@ export function detectAnomalies(
   }
 
   if (current.http.publicOkRatio < 1) {
-    const failedPaths = Object.entries(current.http.publicPathStatuses)
-      .filter(([, st]) => st !== 200)
-      .map(([p, st]) => `${p}:${String(st)}`);
+    const failedEntries = Object.entries(current.http.publicPathStatuses).filter(
+      ([, st]) => st !== 200,
+    );
+    const failedPaths = failedEntries.map(([p, st]) => `${p}:${String(st)}`);
+    const allFailedUnreachable =
+      failedEntries.length > 0 && failedEntries.every(([, st]) => isOriginUnreachableStatus(st));
+    const httpDuringRollout =
+      allFailedUnreachable &&
+      c !== null &&
+      c.missingWorkloads.length === 0 &&
+      (activeRollout || isRecentWordpressSwap(c));
+    const rolloutPart = httpDuringRollout ? ", rollout=in-progress" : "";
     anomalies.push({
       key: "http:public-degraded",
       severity: current.http.publicOkRatio <= 0.5 ? "critical" : "warning",
       summary: "공개 블로그 엔드포인트 비정상 HTTP 응답",
-      evidence: `ratio=${current.http.publicOkRatio.toFixed(2)}, failed=[${failedPaths.join(",")}]`,
+      evidence: `ratio=${current.http.publicOkRatio.toFixed(2)}, failed=[${failedPaths.join(",")}]${rolloutPart}`,
+      ...rolloutMeta(httpDuringRollout),
     });
   }
   if (current.http.blockedPhp403Ratio < 1) {
-    const exposedPaths = Object.entries(current.http.blockedPhpStatuses)
-      .filter(([, st]) => st !== 403)
+    const non403Entries = Object.entries(current.http.blockedPhpStatuses).filter(
+      ([, st]) => st !== 403,
+    );
+    const exposedPaths = non403Entries
+      .filter(([, st]) => !isOriginUnreachableStatus(st))
       .map(([p, st]) => `${p}:${String(st)}`);
-    anomalies.push({
-      key: "http:internal-php-exposed",
-      severity: "warning",
-      summary: "WordPress 내부 PHP 차단 규칙 미적용 경로 감지",
-      evidence: `ratio=${current.http.blockedPhp403Ratio.toFixed(2)}, paths=[${exposedPaths.join(",")}]`,
-    });
+    if (exposedPaths.length > 0) {
+      anomalies.push({
+        key: "http:internal-php-exposed",
+        severity: "warning",
+        summary: "WordPress 내부 PHP 차단 규칙 미적용 경로 감지",
+        evidence: `ratio=${current.http.blockedPhp403Ratio.toFixed(2)}, paths=[${exposedPaths.join(",")}]`,
+      });
+    }
+    const unreachableBlockedPaths = non403Entries
+      .filter(([, st]) => isOriginUnreachableStatus(st))
+      .map(([p, st]) => `${p}:${String(st)}`);
+    if (unreachableBlockedPaths.length > 0 && current.http.publicOkRatio === 1) {
+      const blockedDuringRollout =
+        c !== null &&
+        c.missingWorkloads.length === 0 &&
+        (activeRollout || isRecentWordpressSwap(c));
+      const rolloutPart = blockedDuringRollout ? ", rollout=in-progress" : "";
+      anomalies.push({
+        key: "http:internal-php-unverified",
+        severity: "warning",
+        summary: "WordPress 내부 PHP 차단 규칙 검증 불가(게이트웨이·응답 오류)",
+        evidence: `ratio=${current.http.blockedPhp403Ratio.toFixed(2)}, paths=[${unreachableBlockedPaths.join(",")}]${rolloutPart}`,
+        ...rolloutMeta(blockedDuringRollout),
+      });
+    }
   }
   if (
     previous?.adsense?.siteState &&
@@ -426,10 +592,18 @@ export function shouldTriggerIncident(
       if (!activeKeys.has(key)) {
         retained[key] =
           entry.resolvedAt === null
-            ? { ...entry, resolvedAt: nowMs, consecutive: 0, recentObservationIds: [] }
-            : entry.consecutive === 0 && (entry.recentObservationIds?.length ?? 0) === 0
+            ? {
+                ...entry,
+                resolvedAt: nowMs,
+                consecutive: 0,
+                rolloutId: null,
+                recentObservationIds: [],
+              }
+            : entry.consecutive === 0 &&
+                (entry.recentObservationIds?.length ?? 0) === 0 &&
+                (entry.rolloutId ?? null) === null
               ? entry
-              : { ...entry, consecutive: 0, recentObservationIds: [] };
+              : { ...entry, consecutive: 0, rolloutId: null, recentObservationIds: [] };
       } else {
         retained[key] = entry;
       }
@@ -438,16 +612,25 @@ export function shouldTriggerIncident(
 
   const trigger: Anomaly[] = [];
   for (const anomaly of anomalies) {
-    const minConsecutive = requiredConsecutivePolls(anomaly);
+    const obsDebounce = usesObservationDebounce(anomaly);
+    const rolloutDebounce = usesRolloutDebounce(anomaly);
+    const tracksObservations =
+      obsDebounce || (rolloutDebounce && anomaly.observationId !== undefined);
+    const parsedObsMs =
+      rolloutDebounce && anomaly.observationId !== undefined
+        ? Date.parse(anomaly.observationId)
+        : Number.NaN;
+    const rolloutClockMs = Number.isFinite(parsedObsMs) ? parsedObsMs : nowMs;
     const prior = retained[anomaly.key];
     if (!prior) {
       const recentObservationIds =
         anomaly.observationId !== undefined ? [anomaly.observationId] : [];
-      const confirmed =
-        minConsecutive === 1 ||
-        (anomaly.observationId !== undefined && recentObservationIds.length >= minConsecutive);
+      const confirmed = obsDebounce
+        ? anomaly.observationId !== undefined &&
+          recentObservationIds.length >= SUSTAINED_WARNING_POLLS
+        : !rolloutDebounce;
       const consecutive =
-        minConsecutive > 1 || anomaly.observationId !== undefined ? recentObservationIds.length : 1;
+        tracksObservations || anomaly.observationId !== undefined ? recentObservationIds.length : 1;
       if (confirmed) {
         trigger.push(anomaly);
       }
@@ -463,6 +646,8 @@ export function shouldTriggerIncident(
         resolvedAt: null,
         count: 1,
         consecutive,
+        streakStartedAt: rolloutDebounce ? rolloutClockMs : nowMs,
+        rolloutId: rolloutDebounce ? (anomaly.rolloutId ?? null) : null,
         recentObservationIds,
       };
       continue;
@@ -488,26 +673,43 @@ export function shouldTriggerIncident(
     const reopened = prior.resolvedAt !== null && quietGap >= INCIDENT_REOPEN_QUIET_MS;
     const silentReopen =
       prior.resolvedAt === null && nowMs - prior.lastSeenAt >= INCIDENT_REOPEN_QUIET_MS;
-    const resetStreak = prior.resolvedAt !== null || silentReopen;
+    const rolloutChanged =
+      rolloutDebounce &&
+      prior.rolloutId !== undefined &&
+      prior.rolloutId !== null &&
+      anomaly.rolloutId !== undefined &&
+      prior.rolloutId !== anomaly.rolloutId;
+    const resetStreak = prior.resolvedAt !== null || silentReopen || rolloutChanged;
     const baseObservations = resetStreak ? [] : (prior.recentObservationIds ?? []);
+    const obsCap = obsDebounce ? SUSTAINED_WARNING_POLLS : ROLLOUT_CONFIRM_POLLS;
     const recentObservationIds =
       anomaly.observationId === undefined
-        ? baseObservations
+        ? tracksObservations
+          ? baseObservations
+          : []
         : baseObservations.includes(anomaly.observationId)
           ? baseObservations
-          : [...baseObservations, anomaly.observationId].slice(-SUSTAINED_WARNING_POLLS);
+          : [...baseObservations, anomaly.observationId].slice(-obsCap);
     const consecutive =
-      minConsecutive > 1 || anomaly.observationId !== undefined || recentObservationIds.length > 0
+      tracksObservations || anomaly.observationId !== undefined
         ? recentObservationIds.length
         : resetStreak
           ? 1
           : (prior.consecutive ?? 0) + 1;
+    const priorStreakStart = prior.streakStartedAt ?? prior.firstSeenAt;
+    const clockForStreak = rolloutDebounce ? rolloutClockMs : nowMs;
+    const streakStartedAt =
+      resetStreak || clockForStreak < priorStreakStart ? clockForStreak : priorStreakStart;
+    const rolloutObservedSpanMs = clockForStreak - streakStartedAt;
     const episodeStart =
       reopened || silentReopen || nowMs < prior.firstSeenAt ? nowMs : prior.firstSeenAt;
     const episodeUnnotified = prior.lastNotifiedAt === null || prior.lastNotifiedAt < episodeStart;
-    const confirmed =
-      minConsecutive === 1 ||
-      (anomaly.observationId !== undefined && recentObservationIds.length >= minConsecutive);
+    const confirmed = obsDebounce
+      ? anomaly.observationId !== undefined &&
+        recentObservationIds.length >= SUSTAINED_WARNING_POLLS
+      : rolloutDebounce
+        ? consecutive >= ROLLOUT_CONFIRM_POLLS && rolloutObservedSpanMs >= ROLLOUT_GRACE_MS
+        : true;
     const notify =
       confirmed &&
       (reopened ||
@@ -531,6 +733,8 @@ export function shouldTriggerIncident(
       resolvedAt: null,
       count: prior.count + 1,
       consecutive,
+      streakStartedAt,
+      rolloutId: rolloutDebounce ? (anomaly.rolloutId ?? null) : null,
       recentObservationIds,
     };
   }

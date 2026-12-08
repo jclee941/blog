@@ -65,13 +65,20 @@ export const ClusterMetricsSchema = z
     argoRevision: z.string(),
     argoSynced: z.boolean(),
     argoHealth: ArgoHealthSchema,
+    argoOperationPhase: z.string().min(1).max(40).nullable().optional(),
+    argoOperationStartedAt: z.string().min(1).max(40).nullable().optional(),
+    argoOperationFinishedAt: z.string().min(1).max(40).nullable().optional(),
+    argoOperationFinishedAgeSeconds: z.number().int().nonnegative().nullable().optional(),
+    statefulSetUpdating: z.boolean().optional(),
     appImageTag: z.string(),
     alwaysOnPodsReady: z.number().int().nonnegative(),
     alwaysOnPodsExpected: z.number().int().positive(),
     missingWorkloads: z.array(z.string()).readonly(),
     podRestartsByName: z.record(z.string(), z.number().int().nonnegative()),
     wordpressPodUid: z.string(),
-    origin5xx30m: z.number().int().nonnegative(),
+    wordpressPodCreatedAt: z.string().min(1).max(40).nullable().optional(),
+    wordpressPodAgeSeconds: z.number().int().nonnegative().nullable().optional(),
+    origin5xx30m: z.number().int().nonnegative().nullable(),
     cron: CronMetricsSchema,
     logErrors: z.array(z.string()).readonly().optional(),
   })
@@ -199,6 +206,8 @@ export const AnomalySchema = z
     summary: z.string().min(1).max(200),
     evidence: z.string().min(1).max(400),
     observationId: z.string().min(1).max(120).optional(),
+    duringRollout: z.boolean().optional(),
+    rolloutId: z.string().min(1).max(120).optional(),
   })
   .readonly();
 export type Anomaly = z.infer<typeof AnomalySchema>;
@@ -216,6 +225,8 @@ export const IncidentEntrySchema = z
     resolvedAt: z.number().int().nonnegative().nullable(),
     count: z.number().int().positive(),
     consecutive: z.number().int().nonnegative().optional(),
+    streakStartedAt: z.number().int().nonnegative().optional(),
+    rolloutId: z.string().min(1).max(120).nullable().optional(),
     recentObservationIds: z.array(z.string().min(1).max(120)).max(10).readonly().optional(),
   })
   .readonly();

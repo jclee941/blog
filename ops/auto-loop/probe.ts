@@ -68,9 +68,9 @@ async function execText(
   }
 }
 
-const REMOTE_CLUSTER_PYTHON = `
+export const REMOTE_CLUSTER_PYTHON = `
 import json, re, sys, subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 
 def must_run(cmd):
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -86,13 +86,34 @@ def must_json(cmd):
         sys.exit(1)
     return json.loads(raw)
 
+def parse_ts(s):
+    if not s or not isinstance(s, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+now_utc = datetime.now(timezone.utc)
 argo = must_json(["kubectl", "-n", "argocd", "get", "application", "blog", "-o", "json"])
-argo_status = argo.get("status", {})
-argo_synced = argo_status.get("sync", {}).get("status") == "Synced"
-raw_health = argo_status.get("health", {}).get("status", "Unknown")
+argo_status = argo.get("status") or {}
+argo_synced = (argo_status.get("sync") or {}).get("status") == "Synced"
+raw_health = (argo_status.get("health") or {}).get("status", "Unknown")
 valid_health = {"Healthy", "Progressing", "Degraded", "Suspended", "Missing", "Unknown"}
 argo_health = raw_health if raw_health in valid_health else "Unknown"
-argo_rev = (argo_status.get("sync", {}).get("revision") or "")[:12]
+op_state = argo_status.get("operationState") or {}
+raw_op_phase = op_state.get("phase")
+argo_op_phase = raw_op_phase.strip()[:40] if isinstance(raw_op_phase, str) and raw_op_phase.strip() else None
+raw_op_started = op_state.get("startedAt")
+argo_op_started = raw_op_started.strip()[:40] if isinstance(raw_op_started, str) and raw_op_started.strip() else None
+raw_op_finished = op_state.get("finishedAt")
+argo_op_finished = raw_op_finished.strip()[:40] if isinstance(raw_op_finished, str) and raw_op_finished.strip() else None
+op_finished_ts = parse_ts(argo_op_finished)
+argo_op_finished_age_sec = (
+    max(0, int((now_utc - op_finished_ts).total_seconds())) if op_finished_ts is not None else None
+)
+argo_rev = ((argo_status.get("sync") or {}).get("revision") or "")[:12]
 
 expected_sts = ["blog-cloudflared", "blog-db", "blog-runner", "blog-wordpress"]
 sts_items = must_json(["kubectl", "-n", "blog", "get", "statefulsets", "-o", "json"]).get("items", [])
@@ -103,20 +124,35 @@ ready = sum(
     for n in expected_sts
     if n in sts_by_name and int(sts_by_name[n].get("status", {}).get("readyReplicas") or 0) >= 1
 )
+sts_updating = any(
+    n in sts_by_name
+    and bool((sts_by_name[n].get("status") or {}).get("updateRevision"))
+    and (sts_by_name[n].get("status") or {}).get("currentRevision")
+    != (sts_by_name[n].get("status") or {}).get("updateRevision")
+    for n in expected_sts
+)
 
 pods = must_json(["kubectl", "-n", "blog", "get", "pods", "-o", "json"]).get("items", [])
 expected_pods = {f"{n}-0" for n in expected_sts}
 restarts_by_name = {}
 wp_uid = ""
+wp_pod_created_at = None
+wp_pod_age_sec = None
 for p in pods:
     pname = p.get("metadata", {}).get("name", "")
     if pname in expected_pods:
         restarts_by_name[pname] = sum(
             int(cs.get("restartCount") or 0)
-            for cs in p.get("status", {}).get("containerStatuses", [])
+            for cs in ((p.get("status") or {}).get("containerStatuses") or [])
         )
         if pname == "blog-wordpress-0":
             wp_uid = p.get("metadata", {}).get("uid", "")
+            raw_created = p.get("metadata", {}).get("creationTimestamp")
+            if isinstance(raw_created, str) and raw_created.strip():
+                wp_pod_created_at = raw_created.strip()[:40]
+            created_ts = parse_ts(wp_pod_created_at)
+            if created_ts is not None:
+                wp_pod_age_sec = max(0, int((now_utc - created_ts).total_seconds()))
 
 cj = must_json(["kubectl", "-n", "blog", "get", "cronjob", "blog-feeds", "-o", "json"])
 image = (
@@ -132,11 +168,6 @@ m_tag = re.search(r":(src-[0-9a-f]{16})", image)
 app_tag = m_tag.group(1) if m_tag else image
 
 jobs = must_json(["kubectl", "-n", "blog", "get", "jobs", "-o", "json"]).get("items", [])
-
-def parse_ts(s):
-    if not s:
-        return None
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 def terminal_state(job):
     for cond in job.get("status", {}).get("conditions", []):
@@ -194,19 +225,37 @@ def parse_worker_result(job_name, state, container):
 feeds_res = parse_worker_result(feeds_name, feeds_state, "feeds")
 opendata_res = parse_worker_result(opendata_name, opendata_state, "opendata")
 
-wp_logs = must_run(["kubectl", "-n", "blog", "logs", "blog-wordpress-0", "-c", "wordpress", "--since=30m"])
-origin_5xx_30m = len(re.findall(r'HTTP/1\\.[01]" 5\\d\\d ', wp_logs))
+wp_logs_res = subprocess.run(
+    ["kubectl", "-n", "blog", "logs", "blog-wordpress-0", "-c", "wordpress", "--since=30m"],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+if wp_logs_res.returncode == 0:
+    origin_5xx_30m = len(re.findall(r'HTTP/1\\.[01]" 5\\d\\d ', wp_logs_res.stdout))
+else:
+    origin_5xx_30m = None
+    err_lines = [line.strip() for line in (wp_logs_res.stderr or "").splitlines() if line.strip()]
+    err_tail = err_lines[-1][:120] if err_lines else f"exit-{wp_logs_res.returncode}"
+    log_errors.append(f"logs:blog-wordpress-0:{err_tail}")
 
 print(json.dumps({
     "argoRevision": argo_rev,
     "argoSynced": argo_synced,
     "argoHealth": argo_health,
+    "argoOperationPhase": argo_op_phase,
+    "argoOperationStartedAt": argo_op_started,
+    "argoOperationFinishedAt": argo_op_finished,
+    "argoOperationFinishedAgeSeconds": argo_op_finished_age_sec,
+    "statefulSetUpdating": sts_updating,
     "appImageTag": app_tag,
     "alwaysOnPodsReady": ready,
     "alwaysOnPodsExpected": len(expected_sts),
     "missingWorkloads": missing,
     "podRestartsByName": restarts_by_name,
     "wordpressPodUid": wp_uid,
+    "wordpressPodCreatedAt": wp_pod_created_at,
+    "wordpressPodAgeSeconds": wp_pod_age_sec,
     "origin5xx30m": origin_5xx_30m,
     "logErrors": log_errors,
     "cron": {
