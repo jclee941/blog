@@ -25,6 +25,12 @@ Also deny a topic when a meaningful explanatory post is not possible or search i
   public significance;
 - routine executive nominations, CEO candidate shortlists, or narrow corporate
   promotional PR releases with little impact on ordinary readers;
+- department store or luxury brand VIP gift cards, one-day passes, limited-edition
+  promotional packages, or pop-up store marketing releases, unless the story is
+  about refunds, consumer protection, fraud warnings, or regulatory changes;
+- foreign countries' local administrative or everyday legal rules (for example,
+  overseas municipal permits or licensing rules) with no direct impact on Korean
+  readers, Korea's economy, or outbound travel;
 - a one-word or very generic keyword (for example "울음", "수입") whose
   headlines are about unrelated stories, so there is no single subject to
   explain;

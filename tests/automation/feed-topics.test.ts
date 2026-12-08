@@ -182,3 +182,43 @@ test("press-release clusters and practical headlines take turns in the screening
     "감독 교체 발표",
   ]);
 });
+
+test("promotional gift-card or VIP package headlines stay out of practical screening slots without blocking consumer reforms", () => {
+  const cluster = (keyword: string, ...outlets: string[]) => ({
+    keyword,
+    news: outlets.map((outlet) => ({ outlet })),
+  });
+  const clusters = [
+    cluster("신세계백화점, VIP 원데이 패스 담은 기프트카드 스페셜 패키지 출시", "가신문", "나일보"),
+    cluster("백화점 명품 사은 패키지 출시", "가신문", "나일보"),
+    cluster("기프트카드 환급 절차 개편", "가신문", "다방송"),
+    cluster("외국인 전용 교통카드 출시", "가신문", "다방송"),
+    cluster("국토부 전세자금 지원 확대", "정책브리핑", "나일보"),
+  ];
+  expect(screeningOrder(clusters, new Set(["정책브리핑"])).map((c) => c.keyword)).toEqual([
+    "국토부 전세자금 지원 확대",
+    "기프트카드 환급 절차 개편",
+    "외국인 전용 교통카드 출시",
+    "신세계백화점, VIP 원데이 패스 담은 기프트카드 스페셜 패키지 출시",
+    "백화점 명품 사은 패키지 출시",
+  ]);
+});
+
+test("a lasting economy feed cluster goes before a lasting non-economy trend when TOPIC_PRIORITY is economy", async () => {
+  const f = await feedFixture(STORY);
+  trends(f, ["모바일 신작 출시"]);
+  f.state.modelLasting = ["모바일 신작 출시", STORY.a];
+  f.state.modelCategories = { "모바일 신작 출시": "tech", [STORY.a]: "economy" };
+  await run({ command: "daily" }, { ...f.env, TOPIC_PRIORITY: "economy" });
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([[`${f.base}news/a`, `${f.base}news/b`]]);
+});
+
+test("a non-lasting economy feed cluster does not jump ahead of a non-lasting non-economy trend", async () => {
+  const f = await feedFixture(STORY);
+  trends(f, ["모바일 신작 출시"]);
+  f.state.modelCategories = { "모바일 신작 출시": "tech", [STORY.a]: "economy" };
+  await run({ command: "daily" }, { ...f.env, TOPIC_PRIORITY: "economy" });
+  expect(approvedSources(f.env.BLOG_DATA_DIR)).toEqual([
+    [`${f.base}news/t0-1`, `${f.base}news/t0-2`],
+  ]);
+});

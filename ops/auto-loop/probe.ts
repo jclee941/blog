@@ -229,27 +229,41 @@ $zone = new DateTimeZone("Asia/Seoul");
 $now = new DateTimeImmutable("now", $zone);
 $today = $now->format("Y-m-d");
 $from7 = $now->modify("-6 days")->format("Y-m-d");
-$rows = blog_ga4_rows([
-  "startDate" => $from7, "endDate" => $today,
-  "metrics" => [["name" => "sessions"]],
-  "dimensions" => [
-    ["name" => "sessionDefaultChannelGroup"], ["name" => "sessionSourceMedium"],
-    ["name" => "country"], ["name" => "city"], ["name" => "browser"], ["name" => "operatingSystem"]
-  ],
-  "limit" => 500,
-]);
 $total = null; $bot = null; $human = null;
-if (!is_wp_error($rows)) {
-  $total = 0; $bot = 0; $human = 0;
-  foreach ($rows as $r) {
-    [$ch, $sm, $country, $city, $br, $os] = array_map(static fn ($d) => (string) $d["value"], $r["dimensionValues"]);
-    $s = (int) $r["metricValues"][0]["value"];
-    $total += $s;
-    if (($city === "Incheon" && $os === "iOS" && $br === "Chrome" && ($ch === "Direct" || $ch === "Unassigned"))
-      || ($country !== "South Korea" && $ch === "Direct")) {
-      $bot += $s;
-    } elseif ($country === "South Korea" && stripos($sm, "github") === false) {
-      $human += $s;
+if (function_exists("blog_visitor_session_split")) {
+  $split = blog_visitor_session_split($from7, $today);
+  if (($split["status"] ?? "") === "ok") {
+    $total = $split["total"];
+    $human = $split["human"];
+    $bot = $split["bot"];
+  }
+} else {
+  $limit = 500;
+  $data = blog_sitekit_data("analytics-4", "report", [
+    "startDate" => $from7, "endDate" => $today,
+    "metrics" => [["name" => "sessions"]],
+    "dimensions" => [
+      ["name" => "sessionDefaultChannelGroup"], ["name" => "sessionSourceMedium"],
+      ["name" => "country"], ["name" => "city"], ["name" => "browser"], ["name" => "operatingSystem"]
+    ],
+    "limit" => $limit,
+  ]);
+  if (!is_wp_error($data)) {
+    $rows = is_array($data["rows"] ?? null) ? $data["rows"] : [];
+    $rowCount = (int) ($data["rowCount"] ?? count($rows));
+    if ($rowCount <= $limit) {
+      $total = 0; $bot = 0; $human = 0;
+      foreach ($rows as $r) {
+        [$ch, $sm, $country, $city, $br, $os] = array_map(static fn ($d) => (string) $d["value"], $r["dimensionValues"]);
+        $s = (int) $r["metricValues"][0]["value"];
+        $total += $s;
+        if (($city === "Incheon" && $os === "iOS" && $br === "Chrome" && ($ch === "Direct" || $ch === "Unassigned"))
+          || ($country !== "South Korea" && $ch === "Direct")) {
+          $bot += $s;
+        } elseif ($country === "South Korea" && stripos($sm, "github") === false) {
+          $human += $s;
+        }
+      }
     }
   }
 }

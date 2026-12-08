@@ -131,6 +131,8 @@ function blog_hub_counts(): array {
 foreach (['set_object_terms', 'transition_post_status', 'deleted_post'] as $hook) {
 	add_action($hook, static function (): void {
 		delete_transient('blog_hub_counts');
+		delete_transient('blog_sitemap_tax_lastmod_category');
+		delete_transient('blog_sitemap_tax_lastmod_post_tag');
 	});
 }
 
@@ -173,8 +175,9 @@ function blog_meta_description(): string {
 		if ($term === null) {
 			return '';
 		}
-		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'tag_id' => $term->term_id]);
-		$raw = sprintf('%s 관련 글 %d편, 최근 %s', $term->name, $term->count, $latest ? get_the_date('n월 j일', $latest[0]) : '');
+		$latest = get_posts(['numberposts' => 1, 'post_type' => 'post', 'tag_id' => $term->term_id] + blog_unindexed_exclusion());
+		$count = blog_hub_counts()[$term->term_id] ?? $term->count;
+		$raw = sprintf('%s 관련 글 %d편, 최근 %s', $term->name, $count, $latest ? get_the_date('n월 j일', $latest[0]) : '');
 	} else {
 		$post = is_singular() ? get_queried_object() : null;
 		if (!$post instanceof WP_Post) {
@@ -209,6 +212,35 @@ function blog_breadcrumbs(array $trail): array {
 		$items[] = ['@type' => 'ListItem', 'position' => $index + 1, 'name' => $name, 'item' => $url];
 	}
 	return ['@type' => 'BreadcrumbList', 'itemListElement' => $items];
+}
+
+// Shortcode names of [blog_data name="..."] blocks embedded in a page, ignoring escaped [[...]].
+function blog_page_data_blocks(WP_Post $post): array {
+	$blocks = [];
+	if (preg_match_all('/' . get_shortcode_regex(['blog_data']) . '/s', $post->post_content, $shortcodes, PREG_SET_ORDER)) {
+		foreach ($shortcodes as $code) {
+			if ($code[1] === '[' && $code[6] === ']') {
+				continue;
+			}
+			$atts = shortcode_parse_atts($code[3]);
+			$name = is_array($atts) ? (string) ($atts['name'] ?? '') : '';
+			if (preg_match('/^[a-z-]+$/D', $name)) {
+				$blocks[] = $name;
+			}
+		}
+	}
+	return array_values(array_unique($blocks));
+}
+
+// Latest modification timestamp for a page, including any embedded [blog_data] blocks.
+function blog_page_modified_timestamp(WP_Post $post): int {
+	$changed = (int) strtotime($post->post_modified_gmt . ' UTC');
+	if (function_exists('blog_data_block')) {
+		foreach (blog_page_data_blocks($post) as $name) {
+			$changed = max($changed, (int) (blog_data_block($name)['changed'] ?? 0));
+		}
+	}
+	return $changed;
 }
 
 // Comments are closed, so no comments feed is advertised in <head>. feed_links_extra stays: it
@@ -342,6 +374,53 @@ add_action('wp_head', function () {
 			] + $imageSchema + $keywords,
 			blog_breadcrumbs(array_merge([['홈', $home]], $section, [[$title, $url]])),
 		];
+	} elseif ($post !== null && !$front) {
+		$modifiedTs = blog_page_modified_timestamp($post);
+		$pageModified = $modifiedTs > 0 ? wp_date(DATE_W3C, $modifiedTs) : (string) get_post_modified_time('c', true, $post);
+		$website = ['@type' => 'WebSite', 'name' => $site, 'url' => $home];
+		$slug = $post->post_name;
+		if ($slug === 'loan-calculator' || $slug === 'housing-subscription-score') {
+			$pageNode = [
+				'@type' => 'WebApplication',
+				'name' => $title,
+				'description' => $description,
+				'url' => $url,
+				'inLanguage' => 'ko-KR',
+				'applicationCategory' => 'FinanceApplication',
+				'operatingSystem' => 'All',
+				'isAccessibleForFree' => true,
+				'offers' => ['@type' => 'Offer', 'price' => '0', 'priceCurrency' => 'KRW'],
+				'dateModified' => $pageModified,
+				'isPartOf' => $website,
+				'publisher' => $publisher,
+			];
+		} elseif ($slug === 'housing-subscription-schedule') {
+			$pageNode = [
+				'@type' => 'CollectionPage',
+				'name' => $title,
+				'description' => $description,
+				'url' => $url,
+				'inLanguage' => 'ko-KR',
+				'dateModified' => $pageModified,
+				'isPartOf' => $website,
+				'publisher' => $publisher,
+			];
+		} else {
+			$pageNode = [
+				'@type' => 'WebPage',
+				'name' => $title,
+				'description' => $description,
+				'url' => $url,
+				'inLanguage' => 'ko-KR',
+				'dateModified' => $pageModified,
+				'isPartOf' => $website,
+				'publisher' => $publisher,
+			];
+		}
+		$graph = [
+			$pageNode,
+			blog_breadcrumbs([['홈', $home], [$title, $url]]),
+		];
 	} elseif ($term !== null) {
 		$name = blog_plain_text($term->name);
 		$graph = [
@@ -388,17 +467,21 @@ add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 // browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
 add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
+function blog_sitemap_excluded_category_ids(): array {
+	$exclude = [(int) get_option('default_category')];
+	foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation', 'trends']) as $slug) {
+		$cat = get_category_by_slug($slug);
+		if ($cat instanceof WP_Term) {
+			$exclude[] = (int) $cat->term_id;
+		}
+	}
+	return array_values(array_unique(array_filter($exclude)));
+}
+
 // Only indexable categories and topic hubs appear in taxonomy sitemaps.
 add_filter('wp_sitemaps_taxonomies_query_args', function ($args, $taxonomy) {
 	if ($taxonomy === 'category') {
-		$exclude = [(int) get_option('default_category')];
-		foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation']) as $slug) {
-			$cat = get_category_by_slug($slug);
-			if ($cat instanceof WP_Term) {
-				$exclude[] = (int) $cat->term_id;
-			}
-		}
-		$args['exclude'] = array_values(array_unique(array_filter($exclude)));
+		$args['exclude'] = blog_sitemap_excluded_category_ids();
 		return $args;
 	}
 	if ($taxonomy !== 'post_tag') {
@@ -473,23 +556,74 @@ function blog_latest_modified_w3c(array $queryArgs): ?string {
 	return $time ? wp_date(DATE_W3C, $time) : null;
 }
 
+function blog_latest_taxonomy_modified_w3c(string $taxonomy): ?string {
+	if ($taxonomy !== 'category' && $taxonomy !== 'post_tag') {
+		return null;
+	}
+	$cacheKey = "blog_sitemap_tax_lastmod_$taxonomy";
+	$cached = get_transient($cacheKey);
+	if (is_array($cached) && array_key_exists('value', $cached)) {
+		return is_string($cached['value']) ? $cached['value'] : null;
+	}
+	global $wpdb;
+	$excludedPosts = array_map('intval', blog_unindexed_exclusion()['category__not_in'] ?? []);
+	$skipPosts = $excludedPosts
+		? " AND p.ID NOT IN (SELECT r.object_id FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} x ON x.term_taxonomy_id = r.term_taxonomy_id WHERE x.taxonomy = 'category' AND x.term_id IN (" . implode(',', $excludedPosts) . '))'
+		: '';
+	$termFilter = '';
+	if ($taxonomy === 'category') {
+		$excludedTerms = blog_sitemap_excluded_category_ids();
+		if ($excludedTerms) {
+			$termFilter = ' AND tt.term_id NOT IN (' . implode(',', array_map('intval', $excludedTerms)) . ')';
+		}
+	} else {
+		$hubIds = array_map('intval', array_keys(blog_hub_counts()));
+		if (!$hubIds) {
+			set_transient($cacheKey, ['value' => null], HOUR_IN_SECONDS);
+			return null;
+		}
+		$termFilter = ' AND tt.term_id IN (' . implode(',', $hubIds) . ')';
+	}
+	$gmt = $wpdb->get_var($wpdb->prepare(
+		"SELECT MAX(p.post_modified_gmt) FROM {$wpdb->term_relationships} tr"
+		. " JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = %s"
+		. " JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'post' AND p.post_status = 'publish' AND p.post_password = ''{$skipPosts}{$termFilter}",
+		$taxonomy
+	));
+	$time = is_string($gmt) && $gmt !== '' ? strtotime($gmt . ' UTC') : false;
+	$value = $time ? wp_date(DATE_W3C, $time) : null;
+	set_transient($cacheKey, ['value' => $value], HOUR_IN_SECONDS);
+	return $value;
+}
+
 add_filter('wp_sitemaps_index_entry', function ($entry, $object_type, $object_subtype, $page) {
 	if ($object_type === 'post' && $object_subtype === 'page') {
 		// The pages sitemap includes the homepage and data blocks whose content changes between edits.
-		$provider = wp_get_sitemap_providers()['posts'];
-		$newest = 0;
-		foreach ($provider->get_url_list($page, 'page') as $url) {
-			$time = strtotime($url['lastmod'] ?? '');
-			if ($time !== false && $time > $newest) {
-				$newest = $time;
-				$entry['lastmod'] = $url['lastmod'];
+		$provider = wp_get_sitemap_providers()['posts'] ?? null;
+		if ($provider !== null) {
+			$newest = 0;
+			foreach ($provider->get_url_list($page, 'page') as $url) {
+				$time = strtotime($url['lastmod'] ?? '');
+				if ($time !== false && $time > $newest) {
+					$newest = $time;
+					$entry['lastmod'] = $url['lastmod'];
+				}
 			}
 		}
 		return $entry;
 	}
-	$lastmod = blog_latest_modified_w3c(['post_type' => 'post'] + blog_unindexed_exclusion());
-	if ($lastmod !== null) {
-		$entry['lastmod'] = $lastmod;
+	if ($object_type === 'term') {
+		$lastmod = blog_latest_taxonomy_modified_w3c((string) $object_subtype);
+		if ($lastmod !== null) {
+			$entry['lastmod'] = $lastmod;
+		}
+		return $entry;
+	}
+	if ($object_type === 'post' && $object_subtype === 'post') {
+		$lastmod = blog_latest_modified_w3c(['post_type' => 'post'] + blog_unindexed_exclusion());
+		if ($lastmod !== null) {
+			$entry['lastmod'] = $lastmod;
+		}
 	}
 	return $entry;
 }, 10, 4);
@@ -674,46 +808,25 @@ add_action('send_headers', function () {
 // Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, BLOG_UNINDEXED_CATEGORIES) and
 // the posts in those categories stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(BLOG_UNINDEXED_CATEGORIES) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
+	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(array_merge(BLOG_UNINDEXED_CATEGORIES, ['trends'])) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
 	return $robots;
 });
 
-// A post that becomes or stays published (the writer publishes and refreshes through REST) is
-// announced to IndexNow at once instead of waiting for the next crawl, together with the listings it
-// changed: the front page, its category archives and its tag hubs. wp_after_insert_post runs after REST has saved
-// the categories (transition_post_status still sees the default category on a new post). A failed
-// ping only delays discovery, so it is logged and the save goes on.
-add_action('wp_after_insert_post', function ($post_id, $post) {
-	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
-		return;
-	}
-	if ($post->post_type === 'post' && blog_is_unindexed_post($post)) {
-		return;
-	}
+function blog_indexnow_ping(array $urls, bool $includeHome = false, string $context = ''): void {
 	// Only the public host owns the key; a local or staging copy must not announce its URLs.
 	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
 		return;
 	}
-	$urls = [(string) get_permalink($post)];
-	if ($post->post_type === 'post') {
-		foreach (get_the_category($post->ID) as $term) {
-			if ($term->slug !== 'digest') {
-				$urls[] = (string) get_term_link($term);
-			}
-		}
-		foreach (get_the_tags($post->ID) ?: [] as $term) {
-			if (blog_is_hub($term)) {
-				$urls[] = (string) get_term_link($term);
-			}
-		}
+	$urls = array_values(array_unique(array_filter($urls, 'is_string')));
+	if (!$urls) {
+		return;
 	}
-	$urls = array_values(array_unique($urls));
 	// Naver Search Advisor rejects the root URL ("/") in urlList with HTTP 422 Invalid urls,
 	// whereas the shared IndexNow endpoint accepts both root and post/term URLs.
-	$sharedUrls = $post->post_type === 'post' ? array_values(array_unique(array_merge($urls, [home_url('/')]))) : $urls;
+	$sharedUrls = $includeHome ? array_values(array_unique(array_merge($urls, [home_url('/')]))) : $urls;
 	$targets = [
 		'https://api.indexnow.org/indexnow' => $sharedUrls,
 		'https://searchadvisor.naver.com/indexnow' => $urls,
@@ -734,7 +847,66 @@ add_action('wp_after_insert_post', function ($post_id, $post) {
 		]);
 		$code = is_wp_error($response) ? $response->get_error_message() : wp_remote_retrieve_response_code($response);
 		if (!in_array($code, [200, 202], true)) {
-			error_log(sprintf('blog: IndexNow ping to %s for post %d failed: %s', wp_parse_url($endpoint, PHP_URL_HOST), $post->ID, (string) $code));
+			error_log(sprintf('blog: IndexNow ping to %s%s failed: %s', wp_parse_url($endpoint, PHP_URL_HOST), $context !== '' ? " ($context)" : '', (string) $code));
 		}
 	}
+}
+
+add_action('blog_indexnow_ping_event', 'blog_indexnow_ping', 10, 3);
+
+function blog_indexnow_queue(array $urls, bool $includeHome = false, string $context = ''): void {
+	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
+		return;
+	}
+	$urls = array_values(array_unique(array_filter($urls, 'is_string')));
+	if (!$urls) {
+		return;
+	}
+	$args = [$urls, $includeHome, $context];
+	if (!wp_next_scheduled('blog_indexnow_ping_event', $args)) {
+		$scheduled = wp_schedule_single_event(time(), 'blog_indexnow_ping_event', $args, true);
+		if (is_wp_error($scheduled) || $scheduled === false) {
+			error_log(sprintf(
+				'blog: failed to schedule IndexNow ping%s: %s',
+				$context !== '' ? " ($context)" : '',
+				is_wp_error($scheduled) ? $scheduled->get_error_message() : 'false'
+			));
+		}
+	}
+	spawn_cron();
+}
+
+// A post that becomes or stays published (the writer publishes and refreshes through REST) is
+// announced to IndexNow at once instead of waiting for the next crawl, together with the listings it
+// changed: the front page, its category archives and its tag hubs. wp_after_insert_post runs after REST has saved
+// the categories (transition_post_status still sees the default category on a new post). A failed
+// ping only delays discovery, so it is logged and the save goes on.
+add_action('wp_after_insert_post', function ($post_id, $post) {
+	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
+		return;
+	}
+	if ($post->post_type === 'post' && blog_is_unindexed_post($post)) {
+		return;
+	}
+	$urls = [(string) get_permalink($post)];
+	if ($post->post_type === 'post') {
+		$excludedCategories = blog_sitemap_excluded_category_ids();
+		foreach (get_the_category($post->ID) as $term) {
+			if (!in_array((int) $term->term_id, $excludedCategories, true)) {
+				$link = get_term_link($term);
+				if (is_string($link)) {
+					$urls[] = $link;
+				}
+			}
+		}
+		foreach (get_the_tags($post->ID) ?: [] as $term) {
+			if (blog_is_hub($term)) {
+				$link = get_term_link($term);
+				if (is_string($link)) {
+					$urls[] = $link;
+				}
+			}
+		}
+	}
+	blog_indexnow_ping($urls, $post->post_type === 'post', sprintf('%s %d', $post->post_type, $post->ID));
 }, 10, 2);
