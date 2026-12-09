@@ -66,15 +66,15 @@ description: T3 Code 자가 진화 자율 운영·개선 루프(관측·가설 �
    - `./ops/validate.sh --server` (`deploy/k3s/` 변경 시)
    - Apache/PHP 변경 시 `blog-wordpress-0` 내 임시 읽기 전용 문법 검사(`apache2 -t` / `php -l`)
 
-## 4. 멀티 에이전트 교차 리뷰 · QA 게이트 (Cross-Provider Gate)
+## 4. 멀티 에이전트 교차 리뷰 · QA 게이트 (Antigravity 2축 게이트)
 
-PR 머지 전 `orchestrator_capabilities` 확인 후 **독립 프로바이더 2개**를 `delegate_task`로 병렬 호출한다(읽기 전용 점검, `isolation: "shared"`).
+PR 머지 전 `orchestrator_capabilities` 확인 후 **독립 Antigravity Gemini 2축**을 `delegate_task`로 병렬 호출한다(읽기 전용 점검, `isolation: "shared"`). 비활성 프로바이더(`claudeAgent`·`claude-diaqws08` 등)는 호출하지 않는다.
 
-1. **코드·보안 리뷰 (`role: "review"`):** `providerInstanceId: "claudeAgent"`(한도/실패 시 `"claude-diaqws08"`), `model: "claude-opus-5-5"`, `options: { effort: "high" }`
+1. **코드·보안 리뷰 (`role: "review"`):** `providerInstanceId: "antigravity"`, `model: "gemini-4-carbon"`, `options: { thought_level: "high" }` (한도/실패 시 `"antigravity_qws941701"` 또는 CPA `web2api` Carbon 축)
    - `git diff origin/main`을 `AGENTS.md` Code Review Rules(WordPress 슬러그·소유권 재시도, 스냅샷 출처·인용 검증, CI 권한 경계), 보안·비밀값 누출, 엣지 케이스 기준으로 감사하고 `approve` / `request-changes` 판정과 구체적 지적을 반환한다.
-2. **QA·가설·롤백 기준 검증 (`delegate_task` `role: "test"`, 원장 기록 시 `role: "qa"`):** `providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { thought_level: "medium" }` (Antigravity Gemini 쿼터 제약 시 `providerInstanceId: "claude-diaqws08"`, `model: "claude-sonnet-5-5"`, `options: { effort: "high" }`)
+2. **QA·가설·롤백 기준 검증 (`delegate_task` `role: "test"`, 원장 기록 시 `role: "qa"`):** `providerInstanceId: "antigravity_qws941701"`, `model: "gemini-4-neon"`, `options: { thought_level: "medium" }` (쿼터 제약 시 `"antigravity"`의 `gemini-4-neon`/`gemini-4-hydrogen` 또는 CPA `web2api` Neon 축)
    - 추가된 테스트의 빈틈, 가설과 측정 지표(`criteria`)의 정합성, 롤백 조건 누락 여부를 검증한다.
-3. **게이트 처리:** 어느 한쪽이라도 `request-changes`나 미해결 결함을 지적하면 주 에이전트가 직접 수정하고 `GIT_CONFIG_GLOBAL=/dev/null ./.cicd/check.sh`를 재통과시킨 뒤 PR을 생성한다. `record-deploy`는 미해결(`resolved: false`) 또는 `request-changes` 리뷰가 남아 있으면 배포 기록을 거부한다.
+3. **게이트 처리:** 어느 한쪽이라도 `request-changes`나 미해결 결함을 지적하면 주 에이전트가 직접 수정하고 `GIT_CONFIG_GLOBAL=/dev/null ./.cicd/check.sh`를 재통과시킨 뒤 PR을 생성한다. `record-deploy`는 최소 1건 이상의 리뷰(`reviews.length >= 1`)가 필요하며 미해결(`resolved: false`) 또는 `request-changes` 리뷰가 남아 있으면 배포 기록을 거부한다.
 
 ## 5. PR 생성 · CI 감시 · 자동 스쿼시 머지 · 배포 (Ship)
 
@@ -87,14 +87,11 @@ PR 머지 전 `orchestrator_capabilities` 확인 후 **독립 프로바이더 2�
 1. 배포가 `Synced / Healthy`로 수렴한 뒤 `bun ops/auto-loop/cli.ts evaluate --id <exp-id> [--expect-revision <argoRev>] --append-knowledge --lesson "<검증 요약>"`으로 라이브 검증을 실행한다.
    - `Progressing` 또는 리비전 미반영이면 `inconclusive`로 보류된다.
    - `rollback_required`(종료 코드 2, 상태 `rollback_required` 저장)이면 즉시 `git revert` PR을 생성·머지·배포 복구하고 `record-rollback --append-knowledge`로 실패 패턴을 박제한다.
-2. `/home/jclee/.agents/knowledge/projects/blog.md`에 새 교훈이 추가됐으면 리소스 제한 임베딩으로 5대 하네스 검색 인덱스를 최신화한다.
+2. `/home/jclee/.agents/knowledge/projects/blog.md`에 새 교훈이 추가됐으면 `.220` 공용 `qmd-mcp-0` 지식 검색 인덱스를 동기화한다.
    ```bash
-   qmd update && systemd-run --user --wait --pipe --collect \
-     -p MemoryMax=4G -p MemoryHigh=3G -p CPUQuota=600% \
-     --setenv=HOME=/home/jclee --setenv=QMD_FORCE_CPU=1 \
-     /home/jclee/.local/bin/qmd embed -c knowledge
+   /home/jclee/.local/bin/qmd-auto-sync.sh
    ```
 3. 최종 보고는 한국어로 간결하게 작성한다(시계열 비교가 있으면 `html_preview` → `html_render` 차트 포함):
    - ① 운영 관측 요약(크론·파드·트래픽 자동화/일반 구분·검색 색인·실시간 애드센스)
    - ② 직전 실험 평가 및 이번 사이클 결과(가설 → 멀티 에이전트 리뷰/QA → PR·배포 → 라이브 판정·지식 누적)
-   - ③ 다음 회차 개선 후보 및 수동 확인 필요 항목(최대 3개)
+   - ③ 다음 회차 개선 후보 및 수동 확인 필요 항목(최대 3개). 실행 중 누락 파일·인증 만료·무음 도구 실패 등 환경/하니스 이상이 보이면 ③에 1줄로 함께 기록한다.
