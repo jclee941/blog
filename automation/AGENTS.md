@@ -47,11 +47,11 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   document: reason 04 (the provider did not answer, about one request in ten on the jeonse rate
   service) is asked three times in all, any other reason is final (`data-go-kr-refused-<reason>`).
 - `chooseTopics` screens Trends and feeds first (`classify`: safe, `lasting`, category), yields lasting
-  topics of both, then the rest of Trends, then feeds (`TOPIC_PRIORITY` ranks within a provider;
-  `TOPIC_EXCLUDE` categories are dropped).
+  topics of both, then (unless `TOPIC_REQUIRE_LASTING=true`) the rest of Trends, then feeds
+  (`TOPIC_PRIORITY` ranks within a provider; `TOPIC_EXCLUDE` categories are dropped).
   Only six feed clusters are screened per run. `screeningOrder` lets clusters with a ministry press
   release (feeds marked `official`) and clusters whose headline has a practical word
-  (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금, 출시 ...) take turns ahead of the largest ones;
+  (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금...) take turns ahead of the largest ones;
   a cluster that is both leads.
   A cluster keeps every outlet's link; `pressReleasesFirst` puts press releases first among the five
   `fetchNews` reads.

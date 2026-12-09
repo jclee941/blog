@@ -736,8 +736,12 @@ describe("blog runtime", () => {
     expect(hardening).toContain("'@type' => 'CollectionPage'");
     expect(hardening).toContain("'@type' => 'WebPage'");
     expect(hardening).toContain("elseif ($post !== null && !$front)");
-    expect(hardening).toContain("array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation', 'trends'])");
-    expect(hardening).toContain("is_category(array_merge(BLOG_UNINDEXED_CATEGORIES, ['trends']))");
+    expect(hardening).toContain(
+      "const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports', 'trends', 'tech', 'life']",
+    );
+    expect(hardening).toContain("array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation'])");
+    expect(hardening).toContain("is_category(BLOG_UNINDEXED_CATEGORIES)");
+    expect(opendata).toContain("blog_unindexed_exclusion()");
     expect(hardening).toContain("$object_type === 'term'");
     expect(hardening).toContain("function blog_indexnow_ping(");
     expect(hardening).toContain("function blog_indexnow_queue(");
@@ -759,7 +763,7 @@ describe("blog runtime", () => {
     const relatedFn =
       /function bm_related_ids\(int \$current\): array \{([\s\S]*?)\n\}/.exec(magazine)?.[1] ?? "";
     expect(relatedFn).toContain("blog_unindexed_exclusion()");
-    expect(magazine).toContain("if ($query->is_tag())");
+    expect(magazine).toContain("if ($query->is_tag() || $query->is_search())");
     expect(magazine).toContain("$wp_query->found_posts");
     expect(magazine).toContain('class="bm-tool-cta"');
     expect(magazine).toContain('aria-label="청약·대출 도구"');
@@ -952,7 +956,7 @@ describe("blog runtime", () => {
       named(cronJobs, "blog-daily").spec.suspend,
       named(cronJobs, "blog-daily").spec["successfulJobsHistoryLimit"],
     ]).toEqual([undefined, 6]);
-    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7,19 * * *");
+    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7 * * *");
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
@@ -965,7 +969,9 @@ describe("blog runtime", () => {
     });
     expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
     expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("economy");
-    expect(configMap("blog-env").data["TOPIC_EXCLUDE"]).toBe("entertainment,sports");
+    expect(configMap("blog-env").data["TOPIC_EXCLUDE"]).toBe("entertainment,sports,tech,life");
+    expect(configMap("blog-env").data["TOPIC_REQUIRE_LASTING"]).toBe("true");
+    expect(configMap("blog-env").data["GOOGLE_NEWS_FALLBACK"]).toBe("false");
     expect(configMap("blog-env").data["IMAGE_MODEL"]).toBe("gemini-nano-banana-2.1");
     expect(configMap("blog-env").data["IMAGE_FALLBACK_MODEL"]).toBeUndefined();
     // The evening digest summarizes the Korean day after its last hourly posts.

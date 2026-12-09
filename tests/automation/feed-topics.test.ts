@@ -222,3 +222,38 @@ test("a non-lasting economy feed cluster does not jump ahead of a non-lasting no
     [`${f.base}news/t0-1`, `${f.base}news/t0-2`],
   ]);
 });
+
+test("TOPIC_REQUIRE_LASTING drops non-lasting feed clusters and skips without Google News fallback", async () => {
+  const f = await feedFixture(STORY);
+  const result = await run(
+    { command: "daily" },
+    { ...f.env, TOPIC_REQUIRE_LASTING: true, GOOGLE_NEWS_FALLBACK: false },
+  );
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
+  expect(f.wp.posts).toHaveLength(0);
+});
+
+test("gadget-launch headlines do not take practical feed screening slots ahead of housing or loan topics", () => {
+  const cluster = (keyword: string, ...outlets: string[]) => ({
+    keyword,
+    news: outlets.map((outlet) => ({ outlet })),
+  });
+  const clusters = [
+    cluster("젠틀몬스터 AI 안경, 65만~70만원에 10일 한·미 출시", "가신문", "나일보"),
+    cluster("신규 스마트폰 사전예약 개시", "가신문", "다방송"),
+    cluster("자동차 리콜 시정조치 발표", "가신문", "라매일"),
+    cluster("디딤돌대출 금리 조정 안내", "가신문", "나일보"),
+    cluster("국토부 전세자금 지원 확대", "정책브리핑", "나일보"),
+  ];
+  expect(screeningOrder(clusters, new Set(["정책브리핑"])).map((c) => c.keyword)).toEqual([
+    "국토부 전세자금 지원 확대",
+    "디딤돌대출 금리 조정 안내",
+    "젠틀몬스터 AI 안경, 65만~70만원에 10일 한·미 출시",
+    "신규 스마트폰 사전예약 개시",
+    "자동차 리콜 시정조치 발표",
+  ]);
+});

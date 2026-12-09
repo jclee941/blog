@@ -1,6 +1,7 @@
 import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { ArticleIdSchema, BlogStore, StorageError } from "../../src/core";
 import { selectArticle } from "../../automation/candidates";
+import { settings } from "../../automation/config";
 import { WorkerError } from "../../automation/http";
 import { failureCode, run } from "../../automation/worker";
 import { dailyKey, fixture } from "./fixture";
@@ -355,3 +356,58 @@ test.each(["abort", "storage"] as const)(
     }
   },
 );
+
+test("TOPIC_REQUIRE_LASTING selects only lasting candidates and skips quiet days cleanly", async () => {
+  const f = await candidatesFixture();
+  f.state.modelLasting = [B];
+  await run({ command: "daily" }, { ...f.env, TOPIC_REQUIRE_LASTING: true });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
+    `${f.server.url}news/b1`,
+    `${f.server.url}news/b2`,
+  ]);
+
+  const quiet = await candidatesFixture();
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+  const skipped = await run(
+    { command: "daily" },
+    { ...quiet.env, TOPIC_REQUIRE_LASTING: true, GOOGLE_NEWS_FALLBACK: false },
+  );
+  expect(JSON.parse(skipped)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [],
+  });
+  expect(quiet.wp.posts).toHaveLength(0);
+  expect(quiet.state.generationCount).toBe(0);
+});
+
+test("writer output in an excluded category is rejected before publishing", async () => {
+  const f = await candidatesFixture();
+  f.state.trendCategory = "tech";
+  const warning = spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => warning.mockRestore());
+  const result = await run(
+    { command: "daily" },
+    { ...f.env, TOPIC_EXCLUDE: ["entertainment", "sports", "tech", "life"] },
+  );
+  expect(JSON.parse(result)).toEqual({
+    status: "skipped",
+    code: "no-eligible-trend",
+    rejected: [
+      { keyword: A, code: "excluded-category" },
+      { keyword: B, code: "excluded-category" },
+    ],
+  });
+  expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual(
+    expect.objectContaining({ code: "candidate-rejected", keyword: A, cause: "excluded-category" }),
+  );
+  expect(f.wp.posts).toHaveLength(0);
+});
+
+test("TOPIC_EXCLUDE rejects configurations that exclude every category", () => {
+  expect(() =>
+    settings({ TOPIC_EXCLUDE: "entertainment,sports,economy,society,tech,life" }),
+  ).toThrow();
+});

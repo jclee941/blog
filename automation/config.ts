@@ -70,7 +70,17 @@ const EnvSchema = z.object({
         .map((item) => item.trim())
         .filter(Boolean),
     )
-    .pipe(z.array(TopicCategorySchema)),
+    .pipe(z.array(TopicCategorySchema))
+    .refine(
+      (excluded) => new Set(excluded).size < TopicCategorySchema.options.length,
+      "TOPIC_EXCLUDE must leave at least one category enabled",
+    ),
+  // When true, drop candidates the safety classifier marks lasting=false so quiet days skip cleanly
+  // rather than filling slots with transient news.
+  TOPIC_REQUIRE_LASTING: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   GOOGLE_NEWS_FALLBACK: z
     .enum(["true", "false"])
     .default("true")

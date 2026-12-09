@@ -577,7 +577,7 @@ add_action('generate_after_content', static function () {
 		}
 	}
 	if ($missing) {
-		$latest = get_posts(['numberposts' => 1, 'post_status' => 'publish', 'has_password' => false]);
+		$latest = get_posts(['numberposts' => 1, 'post_status' => 'publish', 'has_password' => false] + blog_unindexed_exclusion());
 		if ($latest) {
 			echo '<li>최신 글 · <a href="', esc_url(get_permalink($latest[0])), '">', esc_html(get_the_title($latest[0])), '</a></li>';
 		}

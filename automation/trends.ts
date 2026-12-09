@@ -26,12 +26,11 @@ const STORY_WINDOW_MS = 48 * 3600000;
 // and article published within 48 h before it shared at most 1, including same-day CSAT angles.
 const MIN_SHARED_HEADLINE_TOKENS = 2;
 const MIN_COMPOUND_TOKEN_CHARS = 4;
-// Headline words of practical information readers keep searching for: housing subscriptions, taxes,
-// pensions and labor rules, benefits, loans, fees, launches. Measured on the feed database of
-// 2026-11-29: every run had 600 to 750 clusters, 40 to 50 of them with such a word and none among
-// the six largest, which stayed the day's politics and accidents from morning to night.
+// Headline words of practical housing, tax, pension, welfare, loan, and living-finance stories readers
+// keep searching for; exclude generic gadget/product-launch keywords ("출시", "사전예약", "리콜") so
+// device PR headlines no longer consume practical screening slots.
 const PRACTICAL_HEADLINE =
-  /청약|분양|재건축|재개발|공시가|보유세|종부세|양도세|상속세|증여세|세액공제|연말정산|환급|연금|정년|최저임금|실업급여|육아휴직|지원금|보조금|장려금|바우처|금리|주담대|대출|전세|월세|보험료|건보료|요금|교통카드|출시|사전예약|리콜/u;
+  /청약|분양|재건축|재개발|공시가|보유세|종부세|양도세|상속세|증여세|취득세|세액공제|연말정산|환급|연금|정년|최저임금|실업급여|육아휴직|지원금|보조금|장려금|바우처|금리|주담대|대출|디딤돌|보금자리론|버팀목|사잇돌|전세|월세|보증금|보험료|건보료|공공요금|요금|교통비|교통카드|지역화폐/u;
 const PROMO_HEADLINE =
   /VIP|원데이\s*패스|팝업\s*스토어|한정판\s*굿즈|프로모션|경품\s*이벤트|(?:기프트\s*카드|사은|스페셜|명품|백화점).{0,16}(?:패키지|세트|행사|증정)/iu;
 const CONSUMER_RIGHTS_HEADLINE =
@@ -332,6 +331,7 @@ export async function* chooseTopics(
       const screened = [...candidates.values()].flatMap((topic) => {
         const decision = allowed.get(topic.keyword);
         if (!decision || excluded.has(decision.category)) return [];
+        if (env.TOPIC_REQUIRE_LASTING && !decision.lasting) return [];
         const rank =
           (decision.lasting ? 0 : 2) + (decision.category === env.TOPIC_PRIORITY ? 0 : 1);
         return [{ topic, lasting: decision.lasting, rank }];
