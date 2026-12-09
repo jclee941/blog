@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog visitor statistics (managed in deploy/k3s, read-only mount)
- * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; the visitor part also feeds the nightly Slack report (scripts/visitors.php), which adds a Search Console index sample of recent posts (blog_index_stats(), not on the REST route).
+ * Description: GA4 visitor and Search Console search figures read through Site Kit, served to administrators as GET /wp-json/blog/v1/visitors?days=N; also provides Search Console Sitemaps API submission and status helpers and nightly reporting stats (scripts/visitors.php).
  */
 
 // Site Kit's own REST routes run the Google API calls with the connected Google account, so no
@@ -106,10 +106,243 @@ function blog_index_stats(int $sample = 10): array|WP_Error {
 	return ['checked' => count($checks), 'indexed' => $indexed, 'states' => $states];
 }
 
+const BLOG_GSC_SITEMAP_PATHS = ['/wp-sitemap.xml', '/news-sitemap.xml'];
+const BLOG_GSC_SITEMAP_DELAY = 310;
+const BLOG_GSC_SITEMAP_COOLDOWN = 600;
+const BLOG_GSC_SITEMAP_RETRY_DELAY = 300;
+const BLOG_GSC_SITEMAP_HOOK = 'blog_gsc_sitemap_submit_event';
+const BLOG_GSC_SITEMAP_STATE_OPTION = 'blog_gsc_sitemap_state';
+
 function blog_search_connection(): array {
+	if (!defined('GOOGLESITEKIT_PLUGIN_MAIN_FILE')
+		|| !class_exists('Google\\Site_Kit\\Context')
+		|| !class_exists('Google\\Site_Kit\\Core\\Storage\\User_Options')
+		|| !class_exists('Google\\Site_Kit\\Core\\Authentication\\Authentication')) {
+		return [null, ''];
+	}
 	$context = new Google\Site_Kit\Context(GOOGLESITEKIT_PLUGIN_MAIN_FILE);
-	$http = (new Google\Site_Kit\Core\Authentication\Authentication($context))->get_oauth_client()->get_client()->authorize();
-	return [$http, (string) (get_option('googlesitekit_search-console_settings')['propertyID'] ?? '')];
+	$settings = get_option('googlesitekit_search-console_settings', []);
+	$property = is_array($settings) ? (string) ($settings['propertyID'] ?? '') : '';
+	$ownerId = is_array($settings) ? (int) ($settings['ownerID'] ?? 0) : 0;
+	// Bind User_Options to the connected admin so WP-Cron (user 0) and REST publisher (user 2) reuse and persist refreshed OAuth tokens.
+	$userOptions = $ownerId > 0 ? new Google\Site_Kit\Core\Storage\User_Options($context, $ownerId) : null;
+	$client = (new Google\Site_Kit\Core\Authentication\Authentication($context, null, $userOptions))
+		->get_oauth_client()
+		->get_client();
+	if (empty($client->getAccessToken())) {
+		return [null, $property];
+	}
+	return [$client->authorize(), $property];
+}
+
+function blog_gsc_sitemap_submit_state(): array {
+	$raw = get_option(BLOG_GSC_SITEMAP_STATE_OPTION, []);
+	return is_array($raw) ? $raw : [];
+}
+
+function blog_gsc_submit_sitemap(string $path, bool $force = false): array|WP_Error {
+	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
+		return new WP_Error('blog_gsc_sitemap_skipped', 'GSC sitemap submit skipped outside production host');
+	}
+	if (!in_array($path, BLOG_GSC_SITEMAP_PATHS, true)) {
+		return new WP_Error('blog_gsc_sitemap_invalid', 'Invalid sitemap path');
+	}
+	$now = time();
+	$state = blog_gsc_sitemap_submit_state();
+	$entry = is_array($state[$path] ?? null) ? $state[$path] : [];
+	$lastSuccess = (int) ($entry['lastSuccess'] ?? 0);
+	if (!$force && $lastSuccess > 0 && ($now - $lastSuccess) < BLOG_GSC_SITEMAP_COOLDOWN) {
+		$nextAt = $lastSuccess + BLOG_GSC_SITEMAP_COOLDOWN;
+		if (!wp_next_scheduled(BLOG_GSC_SITEMAP_HOOK, [$path])) {
+			wp_schedule_single_event($nextAt, BLOG_GSC_SITEMAP_HOOK, [$path], true);
+		}
+		return ['path' => $path, 'status' => 'deferred', 'nextAt' => $nextAt];
+	}
+	$code = 0;
+	$errTag = '';
+	try {
+		[$http, $property] = blog_search_connection();
+		if ($http === null || $property === '') {
+			$errTag = 'not-connected';
+		} else {
+			$endpoint = 'https://searchconsole.googleapis.com/webmasters/v3/sites/'
+				. rawurlencode($property) . '/sitemaps/' . rawurlencode(home_url($path));
+			$response = $http->request('PUT', $endpoint, [
+				'http_errors' => false,
+				'timeout' => 15,
+				'connect_timeout' => 5,
+			]);
+			$code = (int) $response->getStatusCode();
+			if ($code < 200 || $code >= 300) {
+				$errTag = "http-$code";
+			}
+		}
+	} catch (Throwable $error) {
+		$errTag = $error::class;
+	}
+	$attemptTime = time();
+	$latestState = blog_gsc_sitemap_submit_state();
+	$latestEntry = is_array($latestState[$path] ?? null) ? $latestState[$path] : [];
+	$retries = (int) ($latestEntry['retries'] ?? 0);
+	// Preserve a newer queue anchor if another request scheduled a follow-up event while PUT was in flight.
+	$keepFirstQueued = wp_next_scheduled(BLOG_GSC_SITEMAP_HOOK, [$path]) !== false
+		? (int) ($latestEntry['firstQueued'] ?? 0)
+		: 0;
+	if ($errTag === '') {
+		$latestState[$path] = [
+			'lastSuccess' => $attemptTime,
+			'lastAttempt' => $attemptTime,
+			'status' => $code,
+			'error' => '',
+			'retries' => 0,
+			'firstQueued' => $keepFirstQueued,
+		];
+		update_option(BLOG_GSC_SITEMAP_STATE_OPTION, $latestState, false);
+		return ['path' => $path, 'status' => 'submitted', 'httpStatus' => $code];
+	}
+	$transient = $errTag !== 'not-connected' && ($code === 0 || $code === 429 || $code >= 500);
+	$willRetry = !$force && $transient && $retries < 1;
+	$latestState[$path] = [
+		'lastSuccess' => (int) ($latestEntry['lastSuccess'] ?? 0),
+		'lastAttempt' => $attemptTime,
+		'status' => $code,
+		'error' => $errTag,
+		'retries' => $willRetry ? $retries + 1 : max(1, $retries),
+		'firstQueued' => $keepFirstQueued,
+	];
+	update_option(BLOG_GSC_SITEMAP_STATE_OPTION, $latestState, false);
+	error_log(sprintf('blog: GSC sitemap submit %s failed: %s', $path, $errTag));
+	if ($willRetry && !wp_next_scheduled(BLOG_GSC_SITEMAP_HOOK, [$path])) {
+		wp_schedule_single_event($attemptTime + BLOG_GSC_SITEMAP_RETRY_DELAY, BLOG_GSC_SITEMAP_HOOK, [$path], true);
+	}
+	return new WP_Error('blog_gsc_sitemap_submit_failed', 'GSC sitemap submit failed', ['status' => 502, 'upstream' => $errTag]);
+}
+
+function blog_gsc_sitemap_queue(array $paths, string $context = ''): void {
+	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
+		return;
+	}
+	$paths = array_values(array_intersect(BLOG_GSC_SITEMAP_PATHS, $paths));
+	if (!$paths) {
+		return;
+	}
+	$now = time();
+	$state = blog_gsc_sitemap_submit_state();
+	$changed = false;
+	foreach ($paths as $path) {
+		$entry = is_array($state[$path] ?? null) ? $state[$path] : [];
+		$lastSuccess = (int) ($entry['lastSuccess'] ?? 0);
+		// Wait past the 300s edge max-age so Googlebot does not download stale cached XML right after PUT.
+		$runAt = max($now + BLOG_GSC_SITEMAP_DELAY, $lastSuccess + BLOG_GSC_SITEMAP_COOLDOWN);
+		$existing = wp_next_scheduled(BLOG_GSC_SITEMAP_HOOK, [$path]);
+		if ($existing !== false) {
+			$firstQueued = (int) ($entry['firstQueued'] ?? 0) ?: $now;
+			$maxRunAt = max($lastSuccess + BLOG_GSC_SITEMAP_COOLDOWN, $firstQueued + BLOG_GSC_SITEMAP_COOLDOWN);
+			$targetAt = min($runAt, $maxRunAt);
+			if ($targetAt <= (int) $existing || (($targetAt - (int) $existing) <= 30 && ((int) $existing - $now) >= 305)) {
+				if ((int) ($entry['firstQueued'] ?? 0) !== $firstQueued || (int) ($entry['retries'] ?? 0) !== 0) {
+					$state[$path] = array_merge($entry, ['retries' => 0, 'firstQueued' => $firstQueued]);
+					$changed = true;
+				}
+				continue;
+			}
+			$unscheduled = wp_unschedule_event((int) $existing, BLOG_GSC_SITEMAP_HOOK, [$path], true);
+			if (is_wp_error($unscheduled) || $unscheduled === false) {
+				error_log(sprintf(
+					'blog: failed to unschedule GSC sitemap submit %s%s: %s',
+					$path,
+					$context !== '' ? " ($context)" : '',
+					is_wp_error($unscheduled) ? $unscheduled->get_error_code() : 'false'
+				));
+				continue;
+			}
+			$scheduled = wp_schedule_single_event($targetAt, BLOG_GSC_SITEMAP_HOOK, [$path], true);
+			if (is_wp_error($scheduled) || $scheduled === false) {
+				wp_schedule_single_event((int) $existing, BLOG_GSC_SITEMAP_HOOK, [$path]);
+			}
+		} else {
+			$firstQueued = $now;
+			$scheduled = wp_schedule_single_event($runAt, BLOG_GSC_SITEMAP_HOOK, [$path], true);
+		}
+		if (is_wp_error($scheduled) || $scheduled === false) {
+			error_log(sprintf(
+				'blog: failed to schedule GSC sitemap submit %s%s: %s',
+				$path,
+				$context !== '' ? " ($context)" : '',
+				is_wp_error($scheduled) ? $scheduled->get_error_code() : 'false'
+			));
+			continue;
+		}
+		$updated = array_merge($entry, ['retries' => 0, 'firstQueued' => $firstQueued]);
+		if ($updated !== $entry) {
+			$state[$path] = $updated;
+			$changed = true;
+		}
+	}
+	if ($changed) {
+		update_option(BLOG_GSC_SITEMAP_STATE_OPTION, $state, false);
+	}
+}
+
+add_action(BLOG_GSC_SITEMAP_HOOK, static function (string $path): void {
+	blog_gsc_submit_sitemap($path);
+}, 10, 1);
+
+function blog_gsc_sitemaps_status(): array|WP_Error {
+	$upstream = 0;
+	try {
+		[$http, $property] = blog_search_connection();
+		if ($http === null || $property === '') {
+			return new WP_Error('blog_gsc_sitemaps_failed', 'sitemaps report failed', ['status' => 502, 'upstream' => 0]);
+		}
+		$url = 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($property) . '/sitemaps';
+		$response = $http->request('GET', $url, [
+			'http_errors' => false,
+			'timeout' => 15,
+			'connect_timeout' => 5,
+		]);
+		$upstream = (int) $response->getStatusCode();
+		$data = $upstream === 200 ? json_decode((string) $response->getBody(), true) : null;
+		if (!is_array($data)) {
+			return new WP_Error('blog_gsc_sitemaps_failed', 'sitemaps report failed', ['status' => 502, 'upstream' => $upstream]);
+		}
+		$entries = [];
+		$items = is_array($data['sitemap'] ?? null) ? $data['sitemap'] : [];
+		foreach ($items as $item) {
+			if (!is_array($item)) {
+				continue;
+			}
+			$itemPath = (string) ($item['path'] ?? '');
+			$path = (string) wp_parse_url($itemPath, PHP_URL_PATH);
+			if ($path === '' || $itemPath !== home_url($path)) {
+				continue;
+			}
+			$contents = is_array($item['contents'] ?? null) ? $item['contents'] : [];
+			$selected = null;
+			foreach ($contents as $content) {
+				if (is_array($content) && ($content['type'] ?? '') === 'web') {
+					$selected = $content;
+					break;
+				}
+			}
+			if ($selected === null && is_array($contents[0] ?? null)) {
+				$selected = $contents[0];
+			}
+			$entries[$path] = [
+				'path' => (string) ($item['path'] ?? ''),
+				'lastSubmitted' => is_string($item['lastSubmitted'] ?? null) ? $item['lastSubmitted'] : null,
+				'lastDownloaded' => is_string($item['lastDownloaded'] ?? null) ? $item['lastDownloaded'] : null,
+				'isPending' => (bool) ($item['isPending'] ?? false),
+				'errors' => (int) ($item['errors'] ?? 0),
+				'warnings' => (int) ($item['warnings'] ?? 0),
+				'submitted' => isset($selected['submitted']) ? (int) $selected['submitted'] : null,
+				'indexed' => isset($selected['indexed']) ? (int) $selected['indexed'] : null,
+			];
+		}
+		return $entries;
+	} catch (Throwable $error) {
+		return new WP_Error('blog_gsc_sitemaps_failed', 'sitemaps report failed', ['status' => 502, 'upstream' => $error::class]);
+	}
 }
 
 // Keep URL keys so a partial response can never be paired with a different article on retry.
@@ -118,6 +351,9 @@ function blog_inspect_urls(array $urls): array|WP_Error {
 	$upstream = 0;
 	try {
 		[$http, $property] = blog_search_connection();
+		if ($http === null || $property === '') {
+			return new WP_Error('blog_index_report_failed', 'index report failed', ['status' => 502, 'upstream' => 0]);
+		}
 		foreach ($urls as $url) {
 			try {
 				$response = $http->request('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
@@ -282,7 +518,7 @@ function blog_search_final_day(DateTimeImmutable $now): DateTimeImmutable|WP_Err
 	};
 	try {
 		[$http, $property] = blog_search_connection();
-		if ($property === '') {
+		if ($http === null || $property === '') {
 			return $unavailable;
 		}
 		$url = 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($property) . '/searchAnalytics/query';
