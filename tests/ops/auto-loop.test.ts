@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "bun:test";
+import { z } from "zod";
 import {
   detectAnomalies,
   evaluateExperiment,
@@ -25,10 +26,12 @@ import {
   loadWatchSnapshot,
   readExperiments,
   readSnapshots,
+  saveIncidentState,
   upsertExperiment,
 } from "../../ops/auto-loop/ledger";
 import {
   FULL_WP_MARKER,
+  FULL_WP_PHP,
   loadWebhookConfig,
   parseClusterProbe,
   parseFullWpProbe,
@@ -36,6 +39,7 @@ import {
   sendSignedWebhook,
 } from "../../ops/auto-loop/probe";
 import {
+  IncidentEntrySchema,
   MetricSnapshotSchema,
   type ClusterMetrics,
   type ExperimentRecord,
@@ -1568,9 +1572,56 @@ describe("probe parsers, webhook config, and redirect rejection", () => {
         },
       },
     )}\n`;
+    expect(FULL_WP_PHP).toContain("sitekitErrors");
+    expect(FULL_WP_PHP).toContain("sitekit:fixed-index:partial-");
+    expect(FULL_WP_PHP).toContain("JSON_INVALID_UTF8_SUBSTITUTE");
+
     const parsed = parseFullWpProbe(noisyStdout);
     expect(parsed.traffic.ga4TotalSessions7d).toBeNull();
     expect(parsed.adsense.siteState).toBe("NEEDS_ATTENTION");
+    expect(parsed.sitekitErrors).toBeUndefined();
+    const emptySitekitErrors = `${FULL_WP_MARKER}\n${JSON.stringify({
+      traffic: { ga4TotalSessions7d: 10, ga4HumanSessions7d: 2, ga4BotSessions7d: 8 },
+      search: {
+        finalDay: "2026-12-07",
+        impressions7d: 1,
+        clicks7d: 0,
+        indexedSampleCount: 1,
+        indexedSampleChecked: 10,
+        fixedIndexedCount: 1,
+        fixedTotalCount: 5,
+        toolClicks28d: 0,
+      },
+      adsense: {
+        accountState: "READY",
+        siteState: "NEEDS_ATTENTION",
+        onboardingAlertActive: true,
+      },
+      sitekitErrors: [],
+    })}\n`;
+    expect(parseFullWpProbe(emptySitekitErrors).sitekitErrors).toEqual([]);
+    const withSitekitErrors = `${FULL_WP_MARKER}\n${JSON.stringify({
+      traffic: { ga4TotalSessions7d: 67, ga4HumanSessions7d: 3, ga4BotSessions7d: 61 },
+      search: {
+        finalDay: "2026-12-07",
+        impressions7d: 0,
+        clicks7d: 0,
+        indexedSampleCount: 0,
+        indexedSampleChecked: 10,
+        fixedIndexedCount: null,
+        fixedTotalCount: 5,
+        toolClicks28d: 0,
+      },
+      adsense: {
+        accountState: "READY",
+        siteState: "NEEDS_ATTENTION",
+        onboardingAlertActive: true,
+      },
+      sitekitErrors: ["sitekit:fixed-index:partial-4/5:/loan-calculator/"],
+    })}\n`;
+    expect(parseFullWpProbe(withSitekitErrors).sitekitErrors).toEqual([
+      "sitekit:fixed-index:partial-4/5:/loan-calculator/",
+    ]);
     expect(() => parseFullWpProbe("{}")).toThrow("missing full WP probe marker");
     expect(() => parseClusterProbe("not json")).toThrow();
     const parsedCluster = parseClusterProbe(
@@ -1778,6 +1829,103 @@ console.log(JSON.stringify(snap));`,
     const snap = MetricSnapshotSchema.parse(JSON.parse(collectOut));
     expect(snap.cluster?.origin5xx30m).toBeNull();
     expect(snap.probeErrors).toContain(parsedInit.logErrors?.[0] ?? "");
+
+    // Verify collectSnapshot({ mode: "full" }) propagates FULL_WP_PHP probeErrors and blocks false evals.
+    const fullSshDir = makeTempDir();
+    const fullClusterPath = join(fullSshDir, "cluster-ok.json");
+    const fullWpOutPath = join(fullSshDir, "wp-full.txt");
+    writeFileSync(fullClusterPath, JSON.stringify(baseCluster()), "utf8");
+    writeFileSync(
+      fullWpOutPath,
+      `\n${FULL_WP_MARKER}\n${JSON.stringify({
+        traffic: { ga4TotalSessions7d: 67, ga4HumanSessions7d: 3, ga4BotSessions7d: 61 },
+        search: {
+          finalDay: "2026-12-07",
+          impressions7d: 0,
+          clicks7d: 0,
+          indexedSampleCount: 0,
+          indexedSampleChecked: 10,
+          fixedIndexedCount: null,
+          fixedTotalCount: 5,
+          toolClicks28d: 0,
+        },
+        adsense: {
+          accountState: "READY",
+          siteState: "NEEDS_ATTENTION",
+          onboardingAlertActive: true,
+        },
+        sitekitErrors: ["sitekit:fixed-index:partial-4/5:/loan-calculator/"],
+      })}\n`,
+      "utf8",
+    );
+    const fullFakeSsh = join(fullSshDir, "ssh");
+    writeFileSync(
+      fullFakeSsh,
+      `#!/usr/bin/env bash
+cat >/dev/null
+if [[ "$*" == *"php"* ]]; then
+  cat ${JSON.stringify(fullWpOutPath)}
+else
+  cat ${JSON.stringify(fullClusterPath)}
+fi
+`,
+      "utf8",
+    );
+    chmodSync(fullFakeSsh, 0o755);
+    const fullCollectProc = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { collectSnapshot } from ${JSON.stringify(probeModulePath)};
+const snap = await collectSnapshot({ mode: "full", sshHost: "fake-host", siteUrl: process.env.TEST_SITE_URL });
+console.log(JSON.stringify(snap));`,
+      ],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: {
+          ...process.env,
+          PATH: `${fullSshDir}:${process.env["PATH"] ?? ""}`,
+          TEST_SITE_URL: httpServer.url.href,
+        },
+      },
+    );
+    const [fullOut, fullErr, fullCode] = await Promise.all([
+      new Response(fullCollectProc.stdout).text(),
+      new Response(fullCollectProc.stderr).text(),
+      fullCollectProc.exited,
+    ]);
+    expect(fullErr).toBe("");
+    expect(fullCode).toBe(0);
+    const fullSnap = MetricSnapshotSchema.parse(JSON.parse(fullOut));
+    expect(fullSnap.search?.fixedIndexedCount).toBeNull();
+    expect(fullSnap.probeErrors).toEqual([]);
+    expect(fullSnap.sitekitErrors).toEqual(["sitekit:fixed-index:partial-4/5:/loan-calculator/"]);
+    const partialEval = evaluateExperiment(baseSnapshot(), fullSnap, [
+      { metric: "search.fixedIndexedCount", direction: "up", minDelta: 1 },
+    ]);
+    expect(partialEval.verdict).toBe("inconclusive");
+    expect(partialEval.pending).toContain("search.fixedIndexedCount: 비교 지표 미수집");
+
+    // Soft Site Kit errors must never short-circuit core HTTP/cluster regression checks.
+    const regressedSnap = baseSnapshot({
+      probeErrors: [],
+      sitekitErrors: ["sitekit:adsense-alerts:blog_sitekit_report_failed:502"],
+      search: fullSnap.search,
+      http: {
+        ...fullSnap.http,
+        publicOkRatio: 6 / 7,
+        publicPathStatuses: {
+          ...fullSnap.http.publicPathStatuses,
+          "/": 500,
+        },
+      },
+    });
+    const regressedEval = evaluateExperiment(baseSnapshot(), regressedSnap, [
+      { metric: "search.fixedIndexedCount", direction: "up", minDelta: 1 },
+    ]);
+    expect(regressedEval.verdict).toBe("rollback_required");
+    expect(regressedEval.regressions).toContain("공개 경로 회귀 / (200 -> 500)");
   });
 
   test("loadWebhookConfig strips matching outer quotes only and sendSignedWebhook rejects 302 redirects", async () => {
@@ -1921,6 +2069,34 @@ describe("ledger durability and end-to-end CLI guards", () => {
       env,
     );
     expect(propose.code).toBe(0);
+
+    const softSitekitDir = makeTempDir();
+    const softSitekitBaseline = join(softSitekitDir, "soft-sitekit.json");
+    writeFileSync(
+      softSitekitBaseline,
+      JSON.stringify(
+        baseSnapshot({
+          probeErrors: [],
+          sitekitErrors: ["sitekit:adsense-alerts:blog_sitekit_report_failed:502"],
+        }),
+      ),
+      "utf8",
+    );
+    const softSitekitPropose = await runCli(
+      [
+        "propose",
+        "--id",
+        "exp-2026-12-09-soft-sitekit",
+        "--hypothesis",
+        "무관한 AdSense 소프트 오류가 search 기준 실험 제안을 막지 않는다",
+        "--criteria",
+        JSON.stringify([{ metric: "search.impressions7d", direction: "up", minDelta: 1 }]),
+        "--baseline-file",
+        softSitekitBaseline,
+      ],
+      { BLOG_LOOP_STATE_DIR: softSitekitDir },
+    );
+    expect(softSitekitPropose.code).toBe(0);
 
     const evalBeforeDeploy = await runCli(
       ["evaluate", "--id", "exp-2026-12-06-test", "--post-file", baselinePath],
@@ -2238,5 +2414,92 @@ describe("ledger durability and end-to-end CLI guards", () => {
     expect(received.length - beforeRolloutHooks).toBe(1);
     expect(received.at(-1)?.body).toContain("argo:rollout-stuck");
     expect(received.at(-1)?.body).toContain("http:public-degraded");
+  });
+
+  test("status separates activeIncidents from recentResolvedIncidents in deterministic order", async () => {
+    const statusDir = makeTempDir();
+    saveIncidentState(
+      {
+        entries: {
+          "http:origin-5xx": {
+            key: "http:origin-5xx",
+            severity: "warning",
+            summary: "origin 5xx",
+            evidence: "origin5xx30m=5",
+            firstSeenAt: 1000,
+            lastSeenAt: 1000,
+            lastNotifiedAt: 1000,
+            resolvedAt: null,
+            count: 1,
+          },
+          "cron:opendata-failed": {
+            key: "cron:opendata-failed",
+            severity: "warning",
+            summary: "opendata failed",
+            evidence: "failedCount=1",
+            firstSeenAt: 1000,
+            lastSeenAt: 1000,
+            lastNotifiedAt: 1000,
+            resolvedAt: null,
+            count: 1,
+          },
+          "argo:unhealthy": {
+            key: "argo:unhealthy",
+            severity: "critical",
+            summary: "argo unhealthy",
+            evidence: "health=Degraded",
+            firstSeenAt: 2000,
+            lastSeenAt: 3000,
+            lastNotifiedAt: 2000,
+            resolvedAt: null,
+            count: 2,
+          },
+          "cron:feeds-failed": {
+            key: "cron:feeds-failed",
+            severity: "warning",
+            summary: "feeds failed",
+            evidence: "failedCount=2",
+            firstSeenAt: 500,
+            lastSeenAt: 900,
+            lastNotifiedAt: null,
+            resolvedAt: 1000,
+            count: 2,
+          },
+          "http:public-degraded": {
+            key: "http:public-degraded",
+            severity: "critical",
+            summary: "public degraded",
+            evidence: "ratio=0.43",
+            firstSeenAt: 1500,
+            lastSeenAt: 1800,
+            lastNotifiedAt: 1500,
+            resolvedAt: 2000,
+            count: 1,
+          },
+        },
+      },
+      statusDir,
+    );
+
+    const res = await runCli(["status"], { BLOG_LOOP_STATE_DIR: statusDir });
+    expect(res.code).toBe(0);
+    expect(res.err).toBe("");
+    const parsed = z
+      .object({
+        activeIncidents: z.array(IncidentEntrySchema),
+        recentResolvedIncidents: z.array(IncidentEntrySchema),
+      })
+      .parse(JSON.parse(res.out));
+    expect(parsed.activeIncidents.map((entry) => entry.key)).toEqual([
+      "argo:unhealthy",
+      "cron:opendata-failed",
+      "http:origin-5xx",
+    ]);
+    expect(parsed.activeIncidents.every((entry) => entry.resolvedAt === null)).toBe(true);
+    expect(parsed.recentResolvedIncidents.map((entry) => entry.key)).toEqual([
+      "http:public-degraded",
+      "cron:feeds-failed",
+    ]);
+    expect(parsed.recentResolvedIncidents.every((entry) => entry.resolvedAt !== null)).toBe(true);
   });
 });

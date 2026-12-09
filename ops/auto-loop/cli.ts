@@ -65,6 +65,15 @@ async function main(): Promise<void> {
       const snapshot = latestSnapshot() ?? null;
       const watchSnapshot = loadWatchSnapshot() ?? null;
       const incidents = loadIncidentState();
+      const allIncidents = Object.values(incidents.entries);
+      const activeIncidents = allIncidents
+        .filter((entry) => entry.resolvedAt === null)
+        .toSorted((a, b) => b.lastSeenAt - a.lastSeenAt || a.key.localeCompare(b.key));
+      const recentResolvedIncidents = allIncidents
+        .filter((entry) => entry.resolvedAt !== null)
+        .toSorted(
+          (a, b) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0) || a.key.localeCompare(b.key),
+        );
       console.log(
         JSON.stringify(
           {
@@ -86,7 +95,8 @@ async function main(): Promise<void> {
             antiPatterns: experiments
               .filter((e) => e.antiPattern)
               .map((e) => ({ id: e.id, hypothesis: e.hypothesis, lesson: e.lesson ?? "" })),
-            activeIncidents: Object.values(incidents.entries),
+            activeIncidents,
+            recentResolvedIncidents,
           },
           null,
           2,
