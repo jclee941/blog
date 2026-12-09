@@ -130,6 +130,7 @@ export const MetricSnapshotSchema = z
     mode: z.enum(["fast", "full"]),
     gitSha: z.string().min(1),
     probeErrors: z.array(z.string()).readonly(),
+    sitekitErrors: z.array(z.string().min(1).max(200)).readonly().optional(),
     cluster: ClusterMetricsSchema.nullable(),
     http: HttpMetricsSchema,
     traffic: TrafficMetricsSchema.optional(),

@@ -70,9 +70,9 @@ description: T3 Code 자가 진화 자율 운영·개선 루프(관측·가설 �
 
 PR 머지 전 `orchestrator_capabilities` 확인 후 **독립 프로바이더 2개**를 `delegate_task`로 병렬 호출한다(읽기 전용 점검, `isolation: "shared"`).
 
-1. **코드·보안 리뷰 (`role: "review"`):** `providerInstanceId: "codex"`, `model: "gpt-6.2-astra"`, `options: { reasoningEffort: "high" }`
+1. **코드·보안 리뷰 (`role: "review"`):** `providerInstanceId: "claudeAgent"`(한도/실패 시 `"claude-diaqws08"`), `model: "claude-opus-5-5"`, `options: { effort: "high" }`
    - `git diff origin/main`을 `AGENTS.md` Code Review Rules(WordPress 슬러그·소유권 재시도, 스냅샷 출처·인용 검증, CI 권한 경계), 보안·비밀값 누출, 엣지 케이스 기준으로 감사하고 `approve` / `request-changes` 판정과 구체적 지적을 반환한다.
-2. **QA·가설·롤백 기준 검증 (`delegate_task` `role: "test"`, 원장 기록 시 `role: "qa"`):** `providerInstanceId: "claudeAgent"`, `model: "claude-sonnet-5-5"`, `options: { effort: "high" }`
+2. **QA·가설·롤백 기준 검증 (`delegate_task` `role: "test"`, 원장 기록 시 `role: "qa"`):** `providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { thought_level: "medium" }` (Antigravity Gemini 쿼터 제약 시 `providerInstanceId: "claude-diaqws08"`, `model: "claude-sonnet-5-5"`, `options: { effort: "high" }`)
    - 추가된 테스트의 빈틈, 가설과 측정 지표(`criteria`)의 정합성, 롤백 조건 누락 여부를 검증한다.
 3. **게이트 처리:** 어느 한쪽이라도 `request-changes`나 미해결 결함을 지적하면 주 에이전트가 직접 수정하고 `GIT_CONFIG_GLOBAL=/dev/null ./.cicd/check.sh`를 재통과시킨 뒤 PR을 생성한다. `record-deploy`는 미해결(`resolved: false`) 또는 `request-changes` 리뷰가 남아 있으면 배포 기록을 거부한다.
 

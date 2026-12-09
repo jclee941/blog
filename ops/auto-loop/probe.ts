@@ -40,6 +40,7 @@ const FullWpMetricsSchema = z.strictObject({
   traffic: TrafficMetricsSchema,
   search: SearchMetricsSchema,
   adsense: AdSenseMetricsSchema,
+  sitekitErrors: z.array(z.string().min(1).max(200)).readonly().optional(),
 });
 
 async function execText(
@@ -271,13 +272,28 @@ print(json.dumps({
 }))
 `;
 
-const FULL_WP_PHP = `<?php
+export const FULL_WP_PHP = `<?php
 $GLOBALS["wp_filter"] = ["plugins_loaded" => [0 => [["function" => static function (): void { wp_set_current_user(1); }, "accepted_args" => 0]]]];
 require "/var/www/html/wp-load.php";
 $zone = new DateTimeZone("Asia/Seoul");
 $now = new DateTimeImmutable("now", $zone);
 $today = $now->format("Y-m-d");
 $from7 = $now->modify("-6 days")->format("Y-m-d");
+$errors = [];
+$addErr = static function (string $msg) use (&$errors): void {
+  $t = trim($msg);
+  if ($t !== "") {
+    $errors[] = function_exists("mb_substr") ? mb_substr($t, 0, 180, "UTF-8") : substr($t, 0, 180);
+  }
+};
+$wpErrTag = static function ($err): string {
+  $code = trim((string) $err->get_error_code()) ?: "error";
+  $data = $err->get_error_data();
+  $up = is_array($data) && isset($data["upstream"]) && is_scalar($data["upstream"])
+    ? trim((string) $data["upstream"])
+    : "";
+  return $code . ($up !== "" ? ":" . $up : "");
+};
 $total = null; $bot = null; $human = null;
 if (function_exists("blog_visitor_session_split")) {
   $split = blog_visitor_session_split($from7, $today);
@@ -285,6 +301,10 @@ if (function_exists("blog_visitor_session_split")) {
     $total = $split["total"];
     $human = $split["human"];
     $bot = $split["bot"];
+  } else {
+    $st = is_string($split["status"] ?? null) && $split["status"] !== "" ? $split["status"] : "unknown";
+    $rc = isset($split["rowCount"]) ? "-" . (int) $split["rowCount"] : "";
+    $addErr("sitekit:traffic:" . $st . $rc);
   }
 } else {
   $limit = 500;
@@ -297,7 +317,9 @@ if (function_exists("blog_visitor_session_split")) {
     ],
     "limit" => $limit,
   ]);
-  if (!is_wp_error($data)) {
+  if (is_wp_error($data)) {
+    $addErr("sitekit:traffic:" . $wpErrTag($data));
+  } else {
     $rows = is_array($data["rows"] ?? null) ? $data["rows"] : [];
     $rowCount = (int) ($data["rowCount"] ?? count($rows));
     if ($rowCount <= $limit) {
@@ -313,15 +335,21 @@ if (function_exists("blog_visitor_session_split")) {
           $human += $s;
         }
       }
+    } else {
+      $addErr("sitekit:traffic:truncated-" . $rowCount);
     }
   }
 }
 $final = blog_search_final_day($now);
 $finalStr = is_wp_error($final) ? null : $final->format("Y-m-d");
 $imp = null; $clicks = null; $toolClicks = null;
-if (!is_wp_error($final)) {
+if (is_wp_error($final)) {
+  $addErr("sitekit:search-final-day:" . $wpErrTag($final));
+} else {
   $sc = blog_search_stats($final->modify("-6 days")->format("Y-m-d"), $finalStr);
-  if (!is_wp_error($sc)) {
+  if (is_wp_error($sc)) {
+    $addErr("sitekit:search-stats:" . $wpErrTag($sc));
+  } else {
     $imp = (int) $sc["totals"]["impressions"];
     $clicks = (int) $sc["totals"]["clicks"];
   }
@@ -329,9 +357,14 @@ if (!is_wp_error($final)) {
   $ev = $finalStr >= BLOG_TOOL_CLICK_START ? blog_tool_clicks($evFrom, $finalStr) : null;
   if (is_array($ev)) {
     $toolClicks = array_sum($ev);
+  } elseif ($finalStr >= BLOG_TOOL_CLICK_START) {
+    $addErr("sitekit:tool-clicks:unavailable");
   }
 }
 $idx = blog_index_stats(10);
+if (is_wp_error($idx)) {
+  $addErr("sitekit:index-sample:" . $wpErrTag($idx));
+}
 $fixedUrls = [
   home_url("/gochang-desian-regional-apartments/"),
   home_url("/jamsil-raemian-ipark-resupply/"),
@@ -341,24 +374,48 @@ $fixedUrls = [
 ];
 $fixedRes = blog_inspect_urls($fixedUrls);
 $fixedPass = null;
-if (!is_wp_error($fixedRes) && count($fixedRes) === count($fixedUrls)) {
+if (is_wp_error($fixedRes)) {
+  $addErr("sitekit:fixed-index:" . $wpErrTag($fixedRes));
+} elseif (count($fixedRes) !== count($fixedUrls)) {
+  $missing = [];
+  foreach ($fixedUrls as $u) {
+    if (!isset($fixedRes[$u])) {
+      $path = parse_url($u, PHP_URL_PATH);
+      $missing[] = is_string($path) && $path !== "" ? $path : $u;
+    }
+  }
+  $addErr(
+    "sitekit:fixed-index:partial-" .
+      count($fixedRes) .
+      "/" .
+      count($fixedUrls) .
+      (count($missing) > 0 ? ":" . implode(",", $missing) : ""),
+  );
+} else {
   $fixedPass = 0;
   foreach ($fixedRes as $item) {
     if (($item["verdict"] ?? "") === "PASS") $fixedPass++;
   }
 }
 $accList = blog_sitekit_data("adsense", "accounts", []);
+if (is_wp_error($accList)) {
+  $addErr("sitekit:adsense-accounts:" . $wpErrTag($accList));
+}
 $accState = !is_wp_error($accList) && isset($accList[0]["state"]) ? (string) $accList[0]["state"] : null;
 $accId = get_option("googlesitekit_adsense_settings")["accountID"] ?? "";
 $siteState = null;
 $onboardingAlert = null;
 if ($accId) {
   $sites = blog_sitekit_data("adsense", "sites", ["accountID" => $accId]);
-  if (!is_wp_error($sites) && isset($sites[0]["state"])) {
+  if (is_wp_error($sites)) {
+    $addErr("sitekit:adsense-sites:" . $wpErrTag($sites));
+  } elseif (isset($sites[0]["state"])) {
     $siteState = (string) $sites[0]["state"];
   }
   $alerts = blog_sitekit_data("adsense", "alerts", ["accountID" => $accId]);
-  if (!is_wp_error($alerts)) {
+  if (is_wp_error($alerts)) {
+    $addErr("sitekit:adsense-alerts:" . $wpErrTag($alerts));
+  } else {
     $onboardingAlert = false;
     foreach ($alerts as $a) {
       if (($a["type"] ?? "") === "adsense-onboarding-incomplete") $onboardingAlert = true;
@@ -378,7 +435,8 @@ echo "\\n${FULL_WP_MARKER}\\n", json_encode([
     "toolClicks28d" => $toolClicks,
   ],
   "adsense" => ["accountState" => $accState, "siteState" => $siteState, "onboardingAlertActive" => $onboardingAlert],
-], JSON_UNESCAPED_UNICODE), "\\n";
+  "sitekitErrors" => $errors,
+], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "\\n";
 `;
 
 export function parseClusterProbe(rawJson: string): ClusterMetrics {
@@ -520,7 +578,14 @@ export async function collectSnapshot(
     probeErrors,
     cluster,
     http,
-    ...(full ? { traffic: full.traffic, search: full.search, adsense: full.adsense } : {}),
+    ...(full
+      ? {
+          traffic: full.traffic,
+          search: full.search,
+          adsense: full.adsense,
+          ...(full.sitekitErrors !== undefined ? { sitekitErrors: full.sitekitErrors } : {}),
+        }
+      : {}),
   });
 }
 
