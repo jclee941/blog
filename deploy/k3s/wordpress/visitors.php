@@ -129,6 +129,44 @@ if ($cohort['observations']) {
 		$lines[] = '• ' . $label($entry['label']) . ' · ' . implode(' · ', $values ?: ['확인 대기']);
 	}
 }
+$sitemaps = function_exists('blog_gsc_sitemaps_status') ? blog_gsc_sitemaps_status() : null;
+$sitemapSubmitState = function_exists('blog_gsc_sitemap_submit_state') ? blog_gsc_sitemap_submit_state() : [];
+if (is_wp_error($sitemaps)) {
+	fwrite(STDERR, 'visitors: sitemaps report failed (' . ($sitemaps->get_error_data()['upstream'] ?? '-') . ")\n");
+	$lines[] = '사이트맵 · 확인 실패';
+} elseif (is_array($sitemaps)) {
+	$fmtDate = static function (?string $iso) use ($zone): string {
+		if (!is_string($iso) || $iso === '') {
+			return '없음';
+		}
+		try {
+			return (new DateTimeImmutable($iso))->setTimezone($zone)->format('m-d');
+		} catch (Throwable) {
+			return '없음';
+		}
+	};
+	$parts = [];
+	foreach (['/wp-sitemap.xml' => 'wp-sitemap', '/news-sitemap.xml' => 'news-sitemap'] as $smPath => $smLabel) {
+		$sm = $sitemaps[$smPath] ?? null;
+		if (!is_array($sm)) {
+			$parts[] = "$smLabel 미등록";
+			continue;
+		}
+		$dl = $sm['lastDownloaded'] ? $fmtDate($sm['lastDownloaded']) : '미수집';
+		$warn = $sm['warnings'] > 0 ? " 경고 {$sm['warnings']}" : '';
+		$parts[] = "$smLabel 제출 " . $fmtDate($sm['lastSubmitted']) . " / 다운로드 $dl / 오류 {$sm['errors']}$warn";
+	}
+	$lines[] = '사이트맵 · ' . implode(' · ', $parts);
+}
+foreach ($sitemapSubmitState as $smPath => $smState) {
+	if (!is_array($smState)) {
+		continue;
+	}
+	$err = is_string($smState['error'] ?? null) ? trim($smState['error']) : '';
+	if ($err !== '' && (int) ($smState['lastAttempt'] ?? 0) >= (int) ($smState['lastSuccess'] ?? 0)) {
+		$lines[] = '사이트맵 자동 제출 오류 · ' . $label((string) $smPath) . ' (' . $label($err) . ')';
+	}
+}
 
 // Wait until the last date is final before saving the pilot's first complete window.
 $windows = [];
@@ -174,7 +212,7 @@ foreach ($windows as $period => $window) {
 	}
 }
 
-$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
+$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort, 'sitemaps' => is_array($sitemaps) ? $sitemaps : null, 'sitemapSubmitState' => $sitemapSubmitState] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
 if ($gaError) {
 	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Slack.
 	echo wp_json_encode($summary), "\n";

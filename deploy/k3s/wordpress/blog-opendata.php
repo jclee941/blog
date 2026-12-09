@@ -149,6 +149,9 @@ add_action('rest_api_init', function () {
 					blog_indexnow_queue([(string) get_permalink($page)], $name === 'housing-schedule', "opendata:$slug");
 				}
 			}
+			if ($isChanged && function_exists('blog_gsc_sitemap_queue')) {
+				blog_gsc_sitemap_queue(['/wp-sitemap.xml'], "opendata:$name");
+			}
 			return rest_ensure_response(['name' => $name, 'changed' => $changed]);
 		},
 	]);

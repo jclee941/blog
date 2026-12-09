@@ -717,8 +717,9 @@ function blog_public_cache_control(array $context): ?string {
 		return null;
 	}
 	if (!empty($context['is_sitemap'])) {
+		// Omit stale-while-revalidate so Googlebot does not receive stale cached XML right after an automated GSC API submit.
 		// WP_Sitemaps::send_404() runs on template_redirect and overrides this with nocache_headers().
-		return 'public, max-age=300, stale-while-revalidate=600, stale-if-error=86400';
+		return 'public, max-age=300, stale-if-error=86400';
 	}
 	if (!empty($context['is_front_page'])
 		|| !empty($context['is_home'])
@@ -876,37 +877,84 @@ function blog_indexnow_queue(array $urls, bool $includeHome = false, string $con
 	spawn_cron();
 }
 
+function blog_sitemap_paths_for_post(WP_Post $post): array {
+	if ($post->post_type !== 'post' || $post->post_date_gmt === '' || $post->post_date_gmt === '0000-00-00 00:00:00') {
+		return ['/wp-sitemap.xml'];
+	}
+	$publishedAt = strtotime($post->post_date_gmt . ' UTC');
+	return $publishedAt !== false && $publishedAt >= (time() - 2 * DAY_IN_SECONDS)
+		? ['/wp-sitemap.xml', '/news-sitemap.xml']
+		: ['/wp-sitemap.xml'];
+}
+
+$blog_post_was_unindexed = [];
+add_action('pre_post_update', static function ($post_id) use (&$blog_post_was_unindexed): void {
+	$before = get_post((int) $post_id);
+	if ($before instanceof WP_Post && $before->post_type === 'post') {
+		$blog_post_was_unindexed[(int) $post_id] = blog_is_unindexed_post($before);
+	}
+}, 10, 1);
+
 // A post that becomes or stays published (the writer publishes and refreshes through REST) is
 // announced to IndexNow at once instead of waiting for the next crawl, together with the listings it
 // changed: the front page, its category archives and its tag hubs. wp_after_insert_post runs after REST has saved
-// the categories (transition_post_status still sees the default category on a new post). A failed
-// ping only delays discovery, so it is logged and the save goes on.
-add_action('wp_after_insert_post', function ($post_id, $post) {
-	if (!$post instanceof WP_Post || $post->post_status !== 'publish' || !in_array($post->post_type, ['post', 'page'], true)) {
+// the categories (transition_post_status still sees the default category on a new post). Failed
+// pings or queued sitemap submits only delay discovery, so they are logged and the save goes on.
+add_action('wp_after_insert_post', function ($post_id, $post, $update = false, $post_before = null) use (&$blog_post_was_unindexed) {
+	$id = (int) $post_id;
+	$wasUnindexed = $blog_post_was_unindexed[$id] ?? false;
+	unset($blog_post_was_unindexed[$id]);
+	if (!$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
 		return;
 	}
-	if ($post->post_type === 'post' && blog_is_unindexed_post($post)) {
-		return;
-	}
-	$urls = [(string) get_permalink($post)];
-	if ($post->post_type === 'post') {
-		$excludedCategories = blog_sitemap_excluded_category_ids();
-		foreach (get_the_category($post->ID) as $term) {
-			if (!in_array((int) $term->term_id, $excludedCategories, true)) {
-				$link = get_term_link($term);
-				if (is_string($link)) {
-					$urls[] = $link;
+	$isPublicNow = $post->post_status === 'publish'
+		&& $post->post_password === ''
+		&& ($post->post_type === 'page' || !blog_is_unindexed_post($post));
+	$wasPublicBefore = $post_before instanceof WP_Post
+		&& $post_before->post_status === 'publish'
+		&& $post_before->post_password === ''
+		&& ($post_before->post_type === 'page' || !$wasUnindexed);
+	$sitemapPaths = blog_sitemap_paths_for_post($post);
+	if ($isPublicNow) {
+		$urls = [(string) get_permalink($post)];
+		if ($post->post_type === 'post') {
+			$excludedCategories = blog_sitemap_excluded_category_ids();
+			foreach (get_the_category($post->ID) as $term) {
+				if (!in_array((int) $term->term_id, $excludedCategories, true)) {
+					$link = get_term_link($term);
+					if (is_string($link)) {
+						$urls[] = $link;
+					}
+				}
+			}
+			foreach (get_the_tags($post->ID) ?: [] as $term) {
+				if (blog_is_hub($term)) {
+					$link = get_term_link($term);
+					if (is_string($link)) {
+						$urls[] = $link;
+					}
 				}
 			}
 		}
-		foreach (get_the_tags($post->ID) ?: [] as $term) {
-			if (blog_is_hub($term)) {
-				$link = get_term_link($term);
-				if (is_string($link)) {
-					$urls[] = $link;
-				}
-			}
+		blog_indexnow_ping($urls, $post->post_type === 'post', sprintf('%s %d', $post->post_type, $post->ID));
+		if (function_exists('blog_gsc_sitemap_queue')) {
+			blog_gsc_sitemap_queue($sitemapPaths, sprintf('%s:%d', $post->post_type, $post->ID));
 		}
+		return;
 	}
-	blog_indexnow_ping($urls, $post->post_type === 'post', sprintf('%s %d', $post->post_type, $post->ID));
+	if ($wasPublicBefore && function_exists('blog_gsc_sitemap_queue')) {
+		blog_gsc_sitemap_queue($sitemapPaths, sprintf('unpublish:%s:%d', $post->post_type, $post->ID));
+	}
+}, 10, 4);
+
+add_action('before_delete_post', function ($post_id, $post) {
+	if (!$post instanceof WP_Post || !in_array($post->post_type, ['post', 'page'], true)) {
+		return;
+	}
+	if ($post->post_status === 'publish'
+		&& $post->post_password === ''
+		&& ($post->post_type === 'page' || !blog_is_unindexed_post($post))
+		&& function_exists('blog_gsc_sitemap_queue')) {
+		blog_gsc_sitemap_queue(blog_sitemap_paths_for_post($post), sprintf('delete:%s:%d', $post->post_type, $post->ID));
+	}
 }, 10, 2);

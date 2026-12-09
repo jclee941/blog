@@ -688,7 +688,7 @@ describe("blog runtime", () => {
 
     const HTML_CC =
       "public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400";
-    const SITEMAP_CC = "public, max-age=300, stale-while-revalidate=600, stale-if-error=86400";
+    const SITEMAP_CC = "public, max-age=300, stale-if-error=86400";
 
     // Allow-listed public targets
     expect(evalPolicy({ is_cacheable_page: true })).toBe(HTML_CC);
@@ -726,6 +726,7 @@ describe("blog runtime", () => {
     const hardening = mu["blog-hardening.php"] ?? "";
     const opendata = mu["blog-opendata.php"] ?? "";
     const magazine = mu["blog-magazine.php"] ?? "";
+    const analytics = mu["blog-analytics.php"] ?? "";
 
     // Page JSON-LD emits specific schema types instead of falling back to WebSite, and excludes legacy trends archive.
     expect(hardening).toContain("function blog_page_data_blocks(");
@@ -749,10 +750,34 @@ describe("blog runtime", () => {
       "wp_schedule_single_event(time(), 'blog_indexnow_ping_event', $args, true)",
     );
     expect(hardening).toContain("blog_sitemap_excluded_category_ids()");
+    expect(hardening).toContain("blog_gsc_sitemap_queue(");
+    expect(hardening).toContain("pre_post_update");
+    expect(hardening).toContain("function blog_sitemap_paths_for_post(");
+    expect(hardening).toContain("before_delete_post");
+    expect(hardening).toContain("$post->post_password === ''");
+    expect(hardening).toContain("header('Cache-Control: public, max-age=300');");
+    const deleteHook =
+      /add_action\('before_delete_post', function[\s\S]*?\n\}, 10, 2\);/.exec(hardening)?.[0] ?? "";
+    expect(deleteHook).toContain("blog_gsc_sitemap_queue(");
+    expect(deleteHook).not.toContain("blog_indexnow_ping(");
 
-    // Public data updates validate DB writes, queue IndexNow async, and home surfaces all three tools.
+    // Official GSC Sitemaps API client binds Site Kit owner OAuth, host guard, and bounded coalesce/cooldown.
+    expect(analytics).toContain("User_Options");
+    expect(analytics).toContain("ownerID");
+    expect(analytics).toContain("BLOG_GSC_SITEMAP_PATHS");
+    expect(analytics).toContain("BLOG_GSC_SITEMAP_DELAY = 310");
+    expect(analytics).toContain("BLOG_GSC_SITEMAP_COOLDOWN = 600");
+    expect(analytics).toContain("function blog_gsc_submit_sitemap(");
+    expect(analytics).toContain("function blog_gsc_sitemap_queue(");
+    expect(analytics).toContain("function blog_gsc_sitemaps_status(");
+    expect(analytics).toContain("BLOG_GSC_SITEMAP_HOOK");
+    expect(analytics).toContain("'blog.jclee.me'");
+    expect(analytics).toContain("$itemPath !== home_url($path)");
+
+    // Public data updates validate DB writes, queue IndexNow and GSC sitemap async, and home surfaces all three tools.
     expect(opendata).toContain("blog_data_save_failed");
     expect(opendata).toContain("blog_indexnow_queue(");
+    expect(opendata).toContain("blog_gsc_sitemap_queue(['/wp-sitemap.xml']");
     expect(opendata).toContain("blog_page_data_blocks($post)");
     expect(opendata).toContain("blog_page_modified_timestamp($post)");
     expect(opendata).toContain('class="bm-home-tools"');
@@ -1058,6 +1083,12 @@ describe("blog runtime", () => {
     expect(c.env.some((e) => e.name.startsWith("SLACK"))).toBe(false);
     expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("blog-slack");
     expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain("sessionSplit");
+    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain(
+      "blog_gsc_sitemaps_status()",
+    );
+    expect(configMap("blog-wordpress-scripts").data?.["visitors.php"]).toContain(
+      "sitemapSubmitState",
+    );
     // The report's GA4 query and the admin REST route live in a mu-plugin the job also mounts.
     expect(configMap("blog-wordpress-mu-plugins").data?.["blog-analytics.php"]).toContain(
       "blog/v1",
