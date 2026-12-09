@@ -7,7 +7,7 @@
 ## OVERVIEW
 
 blog.jclee.me ("오늘의 온도"): WordPress (GeneratePress + Site Kit) on k3s, plus a Bun 1.4.4
-TypeScript worker that writes grounded Korean articles twice a day via an LLM, with a
+TypeScript worker that writes grounded Korean articles once a day via an LLM, with a
 generated featured image and 1-2 in-body illustrations, and publishes through the WP REST API.
 Deps: zod, ky only. Deep reference: `docs/architecture.md`; cluster ops: `ops/README.md`.
 
@@ -30,7 +30,7 @@ blog/
 ├── src/core/        # storage kernel: leased SQLite + immutable JSON files (own AGENTS.md)
 ├── automation/      # worker CLI: topics, sources, LLM, images, validation, WordPress (own AGENTS.md)
 ├── prompts/         # LLM prompts (article, trend-article, trend-safety, article-image)
-├── config/          # sources.json allow-list, feeds.json (38 feeds: 23 Korean outlets + 2 official feeds)
+├── config/          # sources.json allow-list, feeds.json (26 feeds: 17 Korean outlets + 2 official feeds)
 ├── db/              # SQLite schema v1
 ├── deploy/k3s/      # blog Kustomize root + wordpress/ assets (own AGENTS.md)
 ├── ops/             # namespace + Argo CD app (operator-applied), validate.sh
@@ -52,7 +52,7 @@ blog/
 | Change article/source schema | `src/core/schema.ts`                                                                           | strict Zod; see `src/core/AGENTS.md`                                                                                                                                               |
 | Change LLM writing style     | `prompts/*.md`                                                                                 | not pinned by tests; bump `PROMPT_VERSIONS` in model.ts                                                                                                                            |
 | Worker env vars              | `automation/config.ts` + `deploy/k3s/kustomization.yaml` (`blog-env`) + `deploy/k3s/jobs.yaml` | keep all three in sync                                                                                                                                                             |
-| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7,19 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`, `blog-opendata` `40 6,20 * * *`                          |
+| CronJob schedule / pod spec  | `deploy/k3s/jobs.yaml`                                                                         | `blog-daily` `10 7 * * *`, `blog-digest` `30 21 * * *`, `blog-visitors` `0 22 * * *` KST, `blog-feeds` `*/15 * * * *`, `blog-opendata` `40 6,20 * * *`                             |
 | Public data blocks           | `automation/opendata.ts`, `deploy/k3s/wordpress/blog-opendata.php`                             | `opendata` CronJob builds the 청약 schedule, winning scores and policy loan rates from data.go.kr and stores them in WordPress; a page shows a block with `[blog_data name="..."]` |
 | Feed database                | `automation/feeds.ts`, `config/feeds.json`                                                     | `feeds` CronJob fills `/data/feeds.sqlite` every 15 min; `feedClusters` groups it (2+ outlets) for `chooseTopics`                                                                  |
 | WordPress look and pages     | `deploy/k3s/wordpress/blog-magazine.php/.css`, `page-*.html`                                   | warm serif theme, share bar, reading time                                                                                                                                          |
@@ -143,17 +143,17 @@ bun run automation/cli.ts daily - <operator-key> --force-new   # extra post this
 
 ## NOTES
 
-- Topic order: Trends and own feed clusters (`FEED_TOPICS=true`) are screened together; topics the
-  classifier marks `lasting` (practical info: 청약, benefits, rules, prices) go first, then the rest of
-  Trends, then the feeds, then Google News clusters (`GOOGLE_NEWS_FALLBACK=true`); none -> `skipped`.
-  Deployed `TOPIC_PRIORITY=economy` ranks economy topics first within each group (lasting, remaining Trends, remaining feeds).
-  `TOPIC_EXCLUDE=entertainment,sports` drops those categories (AdSense "low value content",
-  2026-11-30); their published posts, the digest and their archives are noindex and out of the
-  sitemaps (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`) and out of the menus.
+- Topic order: Trends and own feed clusters (`FEED_TOPICS=true`) are screened together; deployed
+  `TOPIC_REQUIRE_LASTING=true` and `GOOGLE_NEWS_FALLBACK=false` keep only `lasting` topics
+  (청약, 대출, 세금, 연금, 지원금, 생활요금), skipping quiet days (`no-eligible-trend`) instead
+  of filling slots with general news. `TOPIC_PRIORITY=economy` ranks economy topics first;
+  `TOPIC_EXCLUDE=entertainment,sports,tech,life` drops off-topic categories (AdSense pivot,
+  2026-12-09), and their legacy posts and archives stay noindex and out of navigation/search/sitemaps
+  (`BLOG_UNINDEXED_CATEGORIES` in `blog-hardening.php`).
   A feed marked `official` in `config/feeds.json` (보건복지부 press releases, and 정책브리핑 policy news
   of every ministry through its data.go.kr service) gives its clusters every other screening slot
   next to practical headlines and puts its link first among a cluster's links, so the post cites the
-  primary source. Two posts a day (07:10, 19:10) are below the three
+  primary source. One post a day (07:10 KST) is below the three
   a digest needs: `blog-digest` still runs for the Slack day summary but publishes nothing.
 - data.go.kr: one key per account (Secret `blog-opendata`, `DATA_GO_KR_SERVICE_KEY`), valid only for
   the APIs the account applied for on the portal; any other answers 401 (api.odcloud.kr) or 403

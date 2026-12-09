@@ -13,10 +13,9 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: worker
 spec:
-  # Two runs KST, morning and evening (owner's choice, 2026-11-30): with almost nothing indexed yet,
-  # fewer and better posts serve a new domain more than volume. The hourly job key and Forbid policy
-  # keep one post per slot.
-  schedule: "10 7,19 * * *"
+  # One run KST each morning (2026-12-09): prioritize lasting housing, loan, tax, pension, and
+  # welfare guides over publication volume, skipping quietly when no qualifying topic exists.
+  schedule: "10 7 * * *"
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600

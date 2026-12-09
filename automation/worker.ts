@@ -52,6 +52,7 @@ const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "missing-citation-link",
   "unsupported-evidence",
   "section-without-evidence-link",
+  "excluded-category",
 ]);
 type Command = z.infer<typeof CommandSchema>;
 type RunInput = {

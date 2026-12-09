@@ -619,3 +619,47 @@ ${["k1", "k2"]
   );
   expect(runEvents()).toContainEqual({ status: "pick", keyword });
 });
+
+test("refresh preserves a legacy excluded category even if the model outputs economy", async () => {
+  const f = await trendsFixture();
+  f.state.trendCategory = "tech";
+  await run({ command: "daily" }, f.env);
+  const techId = f.wp.categories.find((c) => c.slug === "tech")?.id ?? -1;
+  expect(f.wp.posts.map((p) => p.categories)).toEqual([[techId]]);
+
+  f.state.trendCategory = "economy";
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [stored] = store.content.listApproved();
+  if (!stored) throw new Error("fixture article missing");
+  await run(
+    { command: "refresh", articleId: stored.id, key: "preserve-excluded" },
+    { ...f.env, TOPIC_EXCLUDE: ["entertainment", "sports", "tech", "life"] },
+  );
+
+  expect(f.state.templateCategory).toBe("tech");
+  expect(f.state.allowedCategories).toBeUndefined();
+  using updatedStore = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(updatedStore.content.getArticle(stored.id)?.category).toBe("tech");
+  expect(f.wp.posts.map((p) => p.categories)).toEqual([[techId]]);
+});
+
+test("creation and refresh send allowed template categories instead of excluded life", async () => {
+  const f = await trendsFixture();
+  const excluded = ["entertainment", "sports", "tech", "life"] as const;
+  f.state.trendCategory = "society";
+  await run({ command: "daily" }, { ...f.env, TOPIC_EXCLUDE: [...excluded] });
+  expect(f.state.templateCategory).toBe("economy");
+  expect(f.state.allowedCategories).toEqual(["economy", "society"]);
+
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  const [stored] = store.content.listApproved();
+  if (!stored) throw new Error("fixture article missing");
+  expect(stored.category).toBe("society");
+
+  await run(
+    { command: "refresh", articleId: stored.id, key: "refresh-allowed" },
+    { ...f.env, TOPIC_EXCLUDE: [...excluded] },
+  );
+  expect(f.state.templateCategory).toBe("society");
+  expect(f.state.allowedCategories).toEqual(["economy", "society"]);
+});

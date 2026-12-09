@@ -16,16 +16,6 @@
       "category": "society"
     },
     {
-      "url": "https://www.yna.co.kr/rss/industry.xml",
-      "outlet": "연합뉴스",
-      "category": "tech"
-    },
-    {
-      "url": "https://www.yna.co.kr/rss/culture.xml",
-      "outlet": "연합뉴스",
-      "category": "life"
-    },
-    {
       "url": "https://www.khan.co.kr/rss/rssdata/total_news.xml",
       "outlet": "경향신문",
       "category": "society"
@@ -56,24 +46,9 @@
       "category": "economy"
     },
     {
-      "url": "https://www.hankyung.com/feed/it",
-      "outlet": "한국경제",
-      "category": "tech"
-    },
-    {
-      "url": "https://www.hankyung.com/feed/life",
-      "outlet": "한국경제",
-      "category": "life"
-    },
-    {
       "url": "https://www.mk.co.kr/rss/30000001/",
       "outlet": "매일경제",
       "category": "economy"
-    },
-    {
-      "url": "https://www.mk.co.kr/rss/50300009/",
-      "outlet": "매일경제",
-      "category": "tech"
     },
     {
       "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER",
@@ -89,11 +64,6 @@
       "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03&plink=RSSREADER",
       "outlet": "SBS",
       "category": "society"
-    },
-    {
-      "url": "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=07&plink=RSSREADER",
-      "outlet": "SBS",
-      "category": "life"
     },
     {
       "url": "https://news-ex.jtbc.co.kr/v1/get/rss/section/economy",
@@ -136,26 +106,6 @@
       "category": "economy"
     },
     {
-      "url": "https://rss.etnews.com/Section901.xml",
-      "outlet": "전자신문",
-      "category": "tech"
-    },
-    {
-      "url": "https://feeds.feedburner.com/zdkorea",
-      "outlet": "ZDNet Korea",
-      "category": "tech"
-    },
-    {
-      "url": "https://www.bloter.net/rss/allArticle.xml",
-      "outlet": "블로터",
-      "category": "tech"
-    },
-    {
-      "url": "https://it.chosun.com/rss/allArticle.xml",
-      "outlet": "IT조선",
-      "category": "tech"
-    },
-    {
       "url": "https://rss.ohmynews.com/rss/ohmynews.xml",
       "outlet": "오마이뉴스",
       "category": "society"
@@ -169,16 +119,6 @@
       "url": "https://www.pressian.com/api/v3/site/rss/news",
       "outlet": "프레시안",
       "category": "society"
-    },
-    {
-      "url": "https://health.chosun.com/site/data/rss/rss.xml",
-      "outlet": "헬스조선",
-      "category": "life"
-    },
-    {
-      "url": "https://kormedi.com/feed/",
-      "outlet": "코메디닷컴",
-      "category": "life"
     },
     {
       "url": "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027",

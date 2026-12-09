@@ -130,7 +130,7 @@ const ILLUSTRATION_PLACEHOLDERS: readonly IllustrationBrief[] = [
     caption: "핵심 배경 이미지",
   },
 ];
-const PROMPT_VERSIONS = { article: "article-v7", trend: "trend-article-v15" } as const;
+const PROMPT_VERSIONS = { article: "article-v7", trend: "trend-article-v16" } as const;
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -510,12 +510,28 @@ export function recentTags(approved: readonly Article[], now: number): readonly 
 
 async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const timestamp = new Date().toISOString();
+  const allowedCategories = TopicCategorySchema.options.filter(
+    (category) => !env.TOPIC_EXCLUDE.includes(category),
+  );
+  const preserveExcludedCategory =
+    input.previous !== null &&
+    env.TOPIC_EXCLUDE.some((excluded) => excluded === input.previous?.category);
+  const previousTopicCategory = TopicCategorySchema.options.find(
+    (category) => category === input.previous?.category,
+  );
+  const templateCategory = input.trend
+    ? preserveExcludedCategory && previousTopicCategory !== undefined
+      ? previousTopicCategory
+      : previousTopicCategory !== undefined && allowedCategories.includes(previousTopicCategory)
+        ? previousTopicCategory
+        : (allowedCategories[0] ?? "economy")
+    : "automation";
   const template = {
     id: input.id,
     slug: input.previous?.slug ?? SLUG_PLACEHOLDER,
     title: "한국어 제목",
     description: "한국어 설명",
-    category: input.trend ? "life" : "automation",
+    category: templateCategory,
     tags: [input.trend ? "트렌드" : "자동화"],
     language: "ko",
     publishedAt: input.previous?.publishedAt ?? timestamp,
@@ -554,6 +570,10 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     requirements: {
       minBodyChars: env.MIN_ARTICLE_CHARS,
       counted: "visible Korean prose; whitespace, code blocks, URLs and heading markers excluded",
+      ...(input.trend &&
+        !preserveExcludedCategory && {
+          allowedCategories,
+        }),
     },
     ...(input.expand !== undefined && {
       expandFrom: input.expand,
@@ -647,7 +667,16 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       },
     }),
   );
-  if (input.trend) modelOutput(() => TopicCategorySchema.parse(output.article.category));
+  const category =
+    preserveExcludedCategory && input.previous !== null
+      ? input.previous.category
+      : output.article.category;
+  if (input.trend) {
+    const topicCategory = modelOutput(() => TopicCategorySchema.parse(category));
+    if (!preserveExcludedCategory && env.TOPIC_EXCLUDE.includes(topicCategory)) {
+      throw new WorkerError("excluded-category");
+    }
+  }
   if (
     output.article.id !== template.id ||
     output.article.publishedAt !== template.publishedAt ||
@@ -663,6 +692,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   return modelOutput(() =>
     ArticleSchema.parse({
       ...output.article,
+      category,
       updatedAt: timestamp,
       generation: { ...template.generation, model },
     }),

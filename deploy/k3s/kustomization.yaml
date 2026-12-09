@@ -47,7 +47,7 @@ configMapGenerator:
       - SOURCE_MAX_BYTES=500000
       - SOURCE_MAX_AGE_HOURS=168
       - NEWS_MAX_AGE_HOURS=72
-      - GOOGLE_NEWS_FALLBACK=true
+      - GOOGLE_NEWS_FALLBACK=false
       - GOOGLE_NEWS_BASE_URL=https://news.google.com
       # data.go.kr gateways (public data blocks, policy-news feed); the key is Secret blog-opendata.
       - DATA_GO_KR_BASE_URL=https://apis.data.go.kr
@@ -55,8 +55,9 @@ configMapGenerator:
       - MAX_NEW_ARTICLES=1
       # Safe trend candidates in this category are tried first (none keeps traffic order).
       - TOPIC_PRIORITY=economy
-      # Classifier categories never written: celebrity news and match reports (AdSense review 2026-11-30).
-      - TOPIC_EXCLUDE=entertainment,sports
+      # Classifier categories never written: focus solely on economy/society practical guides (AdSense pivot 2026-12-09).
+      - TOPIC_EXCLUDE=entertainment,sports,tech,life
+      - TOPIC_REQUIRE_LASTING=true
       - PUBLISH_PERIOD=hour
       - MIN_ARTICLE_CHARS=1500
       - IMAGE_MODEL=gemini-nano-banana-2.1

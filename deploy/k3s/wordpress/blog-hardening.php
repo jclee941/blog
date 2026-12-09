@@ -469,7 +469,7 @@ add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
 function blog_sitemap_excluded_category_ids(): array {
 	$exclude = [(int) get_option('default_category')];
-	foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation', 'trends']) as $slug) {
+	foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation']) as $slug) {
 		$cat = get_category_by_slug($slug);
 		if ($cat instanceof WP_Term) {
 			$exclude[] = (int) $cat->term_id;
@@ -508,10 +508,10 @@ add_action('init', function () {
 
 // Categories whose posts and archives stay out of the index and out of both sitemaps. The evening
 // digest repeats the day's article descriptions, a thin near-duplicate; its own feed
-// (/category/digest/feed/) is how readers subscribe and is left alone. Celebrity news and match
-// reports retold other outlets with nothing of their own (AdSense "low value content", 2026-11-30);
-// the worker no longer writes them (TOPIC_EXCLUDE) and the published ones stay readable.
-const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports'];
+// (/category/digest/feed/) is how readers subscribe and is left alone. Off-topic or thin legacy
+// categories (entertainment, sports, trends, tech, life) stay excluded (TOPIC_EXCLUDE) so
+// published posts remain readable at their direct URLs while staying out of search and sitemaps.
+const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports', 'trends', 'tech', 'life'];
 
 function blog_is_unindexed_post(?WP_Post $post = null): bool {
 	return has_category(BLOG_UNINDEXED_CATEGORIES, $post);
@@ -808,7 +808,7 @@ add_action('send_headers', function () {
 // Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, BLOG_UNINDEXED_CATEGORIES) and
 // the posts in those categories stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(array_merge(BLOG_UNINDEXED_CATEGORIES, ['trends'])) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
+	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(BLOG_UNINDEXED_CATEGORIES) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}

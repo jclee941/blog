@@ -64,7 +64,7 @@ add_action('pre_get_posts', function (WP_Query $query) {
 		$query->set('orderby', ['date' => 'DESC', 'ID' => 'DESC']);
 		$query->set('ignore_sticky_posts', true);
 	} elseif ($query->is_archive() || $query->is_search()) {
-		if ($query->is_tag()) {
+		if ($query->is_tag() || $query->is_search()) {
 			foreach (blog_unindexed_exclusion() as $key => $value) {
 				$query->set($key, array_values(array_unique(array_merge((array) $query->get($key), $value))));
 			}
@@ -618,7 +618,7 @@ function bm_digest_subscription(string $content): string {
 		return $content;
 	}
 	return rtrim($content) . "\n" . sprintf(
-		'<p class="bm-digest-subscribe">매일 아침 7시와 저녁 7시 무렵에 주제를 고릅니다. 그날 발행한 글이 3편 이상이면 저녁에 하루 정리를 올립니다. <a href="%s">하루 정리 RSS 구독</a> · <a href="%s">전체 글 RSS 구독</a> · <a href="%s">구독 방법 보기</a></p>',
+		'<p class="bm-digest-subscribe">매일 아침 청약·대출·세금·연금·생활금융 분야의 실용 정보를 골라 정리합니다. <a href="%s">하루 정리 RSS 구독</a> · <a href="%s">전체 글 RSS 구독</a> · <a href="%s">구독 방법 보기</a></p>',
 		esc_url(home_url('/category/digest/feed/')), esc_url(get_feed_link()), esc_url(home_url('/subscribe/'))
 	);
 }
@@ -637,7 +637,7 @@ add_action('generate_after_entry_content', function () {
 	$categories = get_the_category();
 	$category = $categories ? $categories[0] : null;
 	echo '<aside class="bm-subscribe" aria-labelledby="bm-subscribe-title"><h2 id="bm-subscribe-title">구독하기</h2>',
-		'<p>매일 아침 7시와 저녁 7시 무렵에 주제를 고릅니다. 새 글이 나오면 RSS로 받아 볼 수 있습니다. 하루 정리는 그날 발행한 글이 3편 이상일 때 올립니다.</p><div class="bm-subscribe__links">',
+		'<p>매일 아침 청약·대출·세금·연금·생활금융 분야의 실용 정보를 골라 정리합니다. 새 글이 나오면 RSS로 받아 볼 수 있습니다.</p><div class="bm-subscribe__links">',
 		'<a class="bm-subscribe__primary" href="', esc_url(get_feed_link()), '">전체 글 RSS 구독</a>';
 	if ($category instanceof WP_Term) {
 		printf(
@@ -763,7 +763,7 @@ add_action('generate_after_entry_content', function () {
 
 function bm_article_disclosure(): string {
 	return sprintf(
-		'<p class="bm-disclosure">이 글은 주요 검색 트렌드와 언론 보도를 근거로 AI가 정리한 글입니다. 본문에 연결된 원문 기사를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
+		'<p class="bm-disclosure">이 글은 공공기관 보도자료와 언론 보도를 바탕으로 AI의 도움을 받아 정리한 글입니다. 본문에 연결된 원문 자료를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
 		esc_url(home_url('/about/')), esc_url(add_query_arg('article', get_the_ID(), home_url('/contact/')) . '#respond')
 	);
 }
@@ -841,19 +841,20 @@ add_action('generate_after_entry_content', function () {
 // --- Footer --------------------------------------------------------------------------------------
 
 // Categories left out of the header menu (wp-setup.sh) and the footer list: the default category,
-// the leftover "작업 자동화" from the blog's earlier technical posts, "트렌드", which the six
-// sections replaced, the sections the worker no longer writes (TOPIC_EXCLUDE: 연예, 스포츠) and
-// "하루 정리": two posts a day are below the three a digest needs, so none is published now.
-// Their posts and archive URLs stay published.
+// legacy "작업 자동화", and every BLOG_UNINDEXED_CATEGORIES slug (`digest`, `entertainment`,
+// `sports`, `trends`, `tech`, `life`) so navigation reflects the focused housing/loan/living-finance archive.
 function blog_nav_hidden_category_ids(): array {
 	$ids = [(int) get_option('default_category')];
-	foreach (['automation', 'trends', 'entertainment', 'sports', 'digest'] as $slug) {
+	$hidden = defined('BLOG_UNINDEXED_CATEGORIES')
+		? array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation'])
+		: ['automation'];
+	foreach ($hidden as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {
 			$ids[] = (int) $category->term_id;
 		}
 	}
-	return $ids;
+	return array_values(array_unique($ids));
 }
 
 add_action('generate_before_copyright', function () {

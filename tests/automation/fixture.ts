@@ -31,6 +31,8 @@ export async function fixture() {
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
     trendCategory: "life",
+    templateCategory: "",
+    allowedCategories: undefined as string[] | undefined,
     // Category of articles from the official source list; empty keeps the template's.
     sourceCategory: "",
     markdown: "",
@@ -273,12 +275,17 @@ export async function fixture() {
             today: z.string().optional(),
             existingTags: z.array(z.string()).default([]),
             trend: z.object({ keyword: z.string() }).optional(),
+            requirements: z
+              .object({ allowedCategories: z.array(z.string()).optional() })
+              .optional(),
             expandFrom: z.string().optional(),
             broadenFrom: z.string().optional(),
             repairFrom: ArticleSchema.optional(),
           })
           .parse(JSON.parse(content));
         const template = request.template;
+        state.templateCategory = template.category;
+        state.allowedCategories = request.requirements?.allowedCategories;
         const status = state.generationStatus[request.trend?.keyword ?? ""];
         if (status) return new Response("model failure", { status });
         if (state.proseTrends.includes(request.trend?.keyword ?? "")) {
