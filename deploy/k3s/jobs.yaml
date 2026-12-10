@@ -4,6 +4,8 @@
 # and is retried by backoffLimit instead of corrupting state. Times are Asia/Seoul.
 # A missing blog-llm or blog-wp-publisher Secret keeps the daily pod in CreateContainerConfigError:
 # nothing is published.
+# Each CronJob keeps only its newest successful Job, so Completed pods do not pile up: that Job's
+# log is the latest result ops/auto-loop reads. Failed Jobs stay longer to diagnose an outage.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -19,7 +21,7 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 6
+  successfulJobsHistoryLimit: 1
   # Each failed Job keeps up to three Error pods; two Jobs are enough to read the last outage.
   failedJobsHistoryLimit: 2
   jobTemplate:
@@ -173,7 +175,7 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 600
-  successfulJobsHistoryLimit: 2
+  successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
@@ -294,7 +296,7 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 5
   jobTemplate:
     spec:
@@ -441,7 +443,7 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
@@ -579,7 +581,7 @@ spec:
   timeZone: Asia/Seoul
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
-  successfulJobsHistoryLimit: 2
+  successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
