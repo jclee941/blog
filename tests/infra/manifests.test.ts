@@ -942,6 +942,9 @@ describe("blog runtime", () => {
       "blog-opendata",
       "blog-visitors",
     ]);
+    // Completed pods do not pile up: each CronJob keeps only its newest successful Job, whose log
+    // is the latest result ops/auto-loop reads.
+    expect(cronJobs.map((j) => j.spec["successfulJobsHistoryLimit"])).toEqual([1, 1, 1, 1, 1]);
     // The feed collector runs every 15 minutes with a short deadline. Its one credential is
     // optional: the data.go.kr key serves the policy-news feed alone.
     expect(only(cronPod("blog-feeds").containers, "feeds").command).toEqual([
@@ -977,10 +980,7 @@ describe("blog runtime", () => {
       "automation/cli.ts",
       "daily",
     ]);
-    expect([
-      named(cronJobs, "blog-daily").spec.suspend,
-      named(cronJobs, "blog-daily").spec["successfulJobsHistoryLimit"],
-    ]).toEqual([undefined, 6]);
+    expect(named(cronJobs, "blog-daily").spec.suspend).toBeUndefined();
     expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7 * * *");
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
