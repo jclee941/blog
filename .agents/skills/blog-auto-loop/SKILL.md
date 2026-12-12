@@ -5,7 +5,7 @@ description: T3 Code 자가 진화 자율 운영·개선 루프(관측·가설 �
 
 # Blog 자가 진화 자율 운영 루프 (v2)
 
-`ops/auto-loop/cli.ts` 원장·평가 엔진과 멀티 에이전트 교차 검증(`delegate_task`)을 결합해 **관측 → 가설 수립 → 구현 → 교차 리뷰·QA → PR·배포 → 전후 지표 평가(회귀 시 자동 롤백) → 지식 라이브러리 누적**을 완결하는 폐루프 운영 절차다.
+`ops/auto-loop/cli.ts` 원장·평가 엔진과 내장 서브에이전트 교차 검증을 결합해 **관측 → 가설 수립 → 구현 → 교차 리뷰·QA → PR·배포 → 전후 지표 평가(회귀 시 자동 롤백) → 지식 라이브러리 누적**을 완결하는 폐루프 운영 절차다.
 
 ## 실행 모드
 
@@ -66,15 +66,15 @@ description: T3 Code 자가 진화 자율 운영·개선 루프(관측·가설 �
    - `./ops/validate.sh --server` (`deploy/k3s/` 변경 시)
    - Apache/PHP 변경 시 `blog-wordpress-0` 내 임시 읽기 전용 문법 검사(`apache2 -t` / `php -l`)
 
-## 4. 멀티 에이전트 교차 리뷰 · QA 게이트 (Antigravity 2축 게이트)
+## 4. 네이티브 서브에이전트 리뷰 · QA 게이트
 
-PR 머지 전 `orchestrator_capabilities` 확인 후 **독립 Antigravity Gemini 2축**을 `delegate_task`로 병렬 호출한다(읽기 전용 점검, `isolation: "shared"`). 비활성 프로바이더(`claudeAgent`·`claude-diaqws08` 등)는 호출하지 않는다.
+PR 머지 전 현재 활성 런타임의 **내장 서브에이전트**를 세션 기본 프로바이더·모델 그대로 사용해 읽기 전용으로 코드·보안 리뷰와 QA 검증을 병렬 실행한다(커스텀 에이전트 정의나 특정 프로바이더·모델 고정 금지).
 
-1. **코드·보안 리뷰 (`role: "review"`):** `providerInstanceId: "antigravity"`, `model: "gemini-4-carbon"`, `options: { thought_level: "high" }` (한도/실패 시 `"antigravity_qws941701"` 또는 CPA `web2api` Carbon 축)
+1. **코드·보안 리뷰 (`role: "review"`):**
    - `git diff origin/main`을 `AGENTS.md` Code Review Rules(WordPress 슬러그·소유권 재시도, 스냅샷 출처·인용 검증, CI 권한 경계), 보안·비밀값 누출, 엣지 케이스 기준으로 감사하고 `approve` / `request-changes` 판정과 구체적 지적을 반환한다.
-2. **QA·가설·롤백 기준 검증 (`delegate_task` `role: "test"`, 원장 기록 시 `role: "qa"`):** `providerInstanceId: "antigravity_qws941701"`, `model: "gemini-4-neon"`, `options: { thought_level: "medium" }` (쿼터 제약 시 `"antigravity"`의 `gemini-4-neon`/`gemini-4-hydrogen` 또는 CPA `web2api` Neon 축)
+2. **QA·가설·롤백 기준 검증 (`role: "qa"`):**
    - 추가된 테스트의 빈틈, 가설과 측정 지표(`criteria`)의 정합성, 롤백 조건 누락 여부를 검증한다.
-3. **게이트 처리:** 어느 한쪽이라도 `request-changes`나 미해결 결함을 지적하면 주 에이전트가 직접 수정하고 `GIT_CONFIG_GLOBAL=/dev/null ./.cicd/check.sh`를 재통과시킨 뒤 PR을 생성한다. `record-deploy`는 최소 1건 이상의 리뷰(`reviews.length >= 1`)가 필요하며 미해결(`resolved: false`) 또는 `request-changes` 리뷰가 남아 있으면 배포 기록을 거부한다.
+3. **게이트 처리:** 어느 한쪽이라도 `request-changes`나 미해결 결함을 지적하면 주 에이전트가 직접 수정하고 `GIT_CONFIG_GLOBAL=/dev/null ./.cicd/check.sh`를 재통과시킨 뒤 PR을 생성한다. `record-deploy --reviews`에는 실제 검토를 수행한 활성 리뷰어 표시명을 포함해 최소 1건 이상의 리뷰(`reviews.length >= 1`)를 기록하며, 미해결(`resolved: false`) 또는 `request-changes` 리뷰가 남아 있으면 배포 기록을 거부한다.
 
 ## 5. PR 생성 · CI 감시 · 자동 스쿼시 머지 · 배포 (Ship)
 
