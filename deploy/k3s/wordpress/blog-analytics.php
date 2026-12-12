@@ -428,7 +428,7 @@ function blog_visitor_stats(string $from, string $to): array|WP_Error {
 	];
 }
 
-// Classify GA4 sessions into estimated human, bot, and other using the auto-loop heuristic.
+// Classify GA4 sessions into estimated human, bot, and other using the traffic heuristic.
 function blog_visitor_session_split(string $from, string $to): array {
 	$limit = 500;
 	$data = blog_sitekit_data('analytics-4', 'report', [

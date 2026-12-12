@@ -20,7 +20,6 @@
     "src/**/*",
     "automation/**/*.ts",
     ".cicd/**/*.ts",
-    "ops/auto-loop/**/*.ts",
     "tests/**/*.ts",
     "oxlint-plugin.ts"
   ],

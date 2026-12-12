@@ -4,8 +4,8 @@
 # and is retried by backoffLimit instead of corrupting state. Times are Asia/Seoul.
 # A missing blog-llm or blog-wp-publisher Secret keeps the daily pod in CreateContainerConfigError:
 # nothing is published.
-# Each CronJob keeps only its newest successful Job, so Completed pods do not pile up: that Job's
-# log is the latest result ops/auto-loop reads. Failed Jobs stay longer to diagnose an outage.
+# Each CronJob keeps only its newest successful Job, so Completed pods do not pile up while
+# keeping the latest run log available. Failed Jobs stay longer to diagnose an outage.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
