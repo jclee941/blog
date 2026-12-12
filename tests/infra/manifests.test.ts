@@ -942,8 +942,8 @@ describe("blog runtime", () => {
       "blog-opendata",
       "blog-visitors",
     ]);
-    // Completed pods do not pile up: each CronJob keeps only its newest successful Job, whose log
-    // is the latest result ops/auto-loop reads.
+    // Completed pods do not pile up: each CronJob keeps only its newest successful Job so the
+    // latest run log remains available for inspection.
     expect(cronJobs.map((j) => j.spec["successfulJobsHistoryLimit"])).toEqual([1, 1, 1, 1, 1]);
     // The feed collector runs every 15 minutes with a short deadline. Its one credential is
     // optional: the data.go.kr key serves the policy-news feed alone.
