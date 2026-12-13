@@ -26,7 +26,6 @@ export async function fixture() {
     imageModels: [] as string[],
     imagePrompts: [] as string[],
     unknownImageModels: [] as string[],
-    imageStatuses: {} as Record<string, number>,
     imageTransientOnce: false,
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -44,7 +43,6 @@ export async function fixture() {
     // Query string of the latest request for each news path.
     newsQueries: {} as Record<string, string>,
     newsAfterGeneration: {} as Record<string, { after: number; response: string | number }>,
-    newsRedirects: {} as Record<string, string>,
     generationStatus: {} as Record<string, number>,
     // Trends whose article reply runs out of max_tokens while the model is still reasoning.
     truncatedTrends: [] as string[],
@@ -115,8 +113,6 @@ export async function fixture() {
         const change = state.newsAfterGeneration[id];
         const after = change && state.generationCount >= change.after ? change.response : undefined;
         if (typeof after === "string") return Response.redirect(after, 302);
-        const redirect = state.newsRedirects[id];
-        if (redirect) return Response.redirect(new URL(redirect, req.url).href, 302);
         const page = after ?? state.news[id] ?? 404;
         return typeof page === "number"
           ? new Response("unavailable", { status: page })
@@ -159,8 +155,6 @@ export async function fixture() {
         if (state.unknownImageModels.includes(input.model)) {
           return Response.json({ error: { code: "model_not_found" } }, { status: 400 });
         }
-        const modelStatus = state.imageStatuses[input.model];
-        if (modelStatus) return new Response("model failure", { status: modelStatus });
         if (state.imageTransientOnce && state.imageCount === 1) {
           return new Response("temporary outage", { status: 503 });
         }
