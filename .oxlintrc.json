@@ -21,7 +21,9 @@
     "blog/require-suppression-reason": "error"
   },
   "overrides": [
-    { "files": ["src/**/*", "automation/**/*"], "rules": { "blog/no-em-dash-copy": "error" } }
+    { "files": ["src/**/*", "automation/**/*"], "rules": { "blog/no-em-dash-copy": "error" } },
+    { "files": ["tests/**/*"], "rules": { "blog/hermetic-test-process": "error" } },
+    { "files": ["tests/ci/sh.ts"], "rules": { "blog/hermetic-test-process": "off" } }
   ],
   "ignorePatterns": ["node_modules/**", ".data/**"]
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { shSync } from "../ci/sh";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -206,13 +207,9 @@ function parseDocs(yaml: string): Doc[] {
 }
 
 function render(path: string): Doc[] {
-  const result = Bun.spawnSync(["kubectl", "kustomize", path], {
-    cwd: root,
-    env: process.env,
-    stdin: "ignore",
-  });
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
-  return parseDocs(result.stdout.toString());
+  const result = shSync(["kubectl", "kustomize", path], { cwd: root });
+  expect(result.code, result.err).toBe(0);
+  return parseDocs(result.out);
 }
 
 function select<T extends z.ZodType>(docs: Doc[], kind: string, schema: T): z.output<T>[] {
@@ -414,8 +411,22 @@ describe("blog runtime", () => {
     expect(setup.metadata.name).toBe("blog-wp-setup");
   });
 
-  test("WordPress is a single-pod StatefulSet on port 80 with probes and only the port sysctl", () => {
-    expect(wordpress.spec.replicas).toBe(1);
+  // #173 gave every always-on pod a fixed name; with a single replica each config rollout was then
+  // an outage (seven in the week to 2026-12-12). Only a workload with its own volumeClaimTemplates
+  // data may run alone, and a replicated pod that mounts a ReadWriteOnce claim stays on one node.
+  test("stateless always-on workloads keep a Ready pod through a rolling update", () => {
+    for (const s of statefulSets) {
+      const name = s.metadata.name;
+      if (s.spec.volumeClaimTemplates.length > 0) continue;
+      expect(s.spec.replicas, name).toBeGreaterThanOrEqual(2);
+      expect(s.spec.updateStrategy?.type, name).toBe("RollingUpdate");
+      const pod = s.spec.template.spec;
+      if (pod.volumes.some((v) => v.persistentVolumeClaim !== undefined))
+        expect(pod.nodeSelector["kubernetes.io/hostname"], name).toBeDefined();
+    }
+  });
+
+  test("WordPress is a StatefulSet on port 80 with probes and only the port sysctl", () => {
     expect(wordpress.spec.serviceName).toBe("blog-wordpress");
     expect(wordpress.spec.podManagementPolicy).toBe("Parallel");
     expect(wordpress.spec.updateStrategy?.type).toBe("RollingUpdate");
@@ -607,8 +618,7 @@ describe("blog runtime", () => {
     expect(feeds.filter((feed) => excluded.has(feed.category))).toEqual([]);
   });
 
-  test("Cloudflared is a single-pod StatefulSet on metrics port 2000", () => {
-    expect(cloudflared.spec.replicas).toBe(1);
+  test("Cloudflared is a StatefulSet on metrics port 2000", () => {
     expect(cloudflared.spec.serviceName).toBe("blog-cloudflared");
     expect(cloudflared.spec.podManagementPolicy).toBe("Parallel");
     expect(cloudflared.spec.updateStrategy?.type).toBe("RollingUpdate");

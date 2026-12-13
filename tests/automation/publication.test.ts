@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ArticleSchema, BlogStore } from "../../src/core";
 import { renderPost } from "../../automation/render";
 import { run } from "../../automation/worker";
+import { spawnCli } from "./cli-process";
 import { dailyId, dailyKey, fixture, swallow } from "./fixture";
 
 const HASH = "a".repeat(64);
@@ -35,15 +36,7 @@ const sample = (fields: Record<string, unknown>) =>
 
 test("daily CLI publishes one WordPress post with mapped terms, sources and replays on rerun", async () => {
   const f = await fixture();
-  const child = Bun.spawn([process.execPath, "run", "job:daily"], {
-    env: {
-      ...process.env,
-      ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-    },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const child = spawnCli(["daily"], f.env);
   const output = await new Response(child.stdout).text();
   const diagnostic = await new Response(child.stderr).text();
   expect({ code: await child.exited, failed: diagnostic.includes('"status":"failed"') }).toEqual({
