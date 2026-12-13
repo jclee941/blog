@@ -20,7 +20,6 @@ export type Outcome =
 const QUIET_CODES: ReadonlySet<string> = new Set(["storage-busy"]);
 
 const OpenFailureSchema = z.strictObject({ code: z.string(), since: z.string() });
-const StateSchema = z.record(z.string(), OpenFailureSchema);
 type OpenFailure = z.infer<typeof OpenFailureSchema>;
 
 const jobLabels: Readonly<Record<string, string>> = {
@@ -28,16 +27,6 @@ const jobLabels: Readonly<Record<string, string>> = {
   digest: "하루 정리",
   "daily-model": "주 모델 요청",
 };
-
-function openFailure(path: string, dir: string, command: string): OpenFailure | null {
-  if (existsSync(path)) {
-    return OpenFailureSchema.nullable().parse(JSON.parse(readFileSync(path, "utf8")));
-  }
-  // Older workers kept every command in one file. A saved null masks a recovered legacy outage.
-  const legacy = join(dir, "alerts.json");
-  if (!existsSync(legacy)) return null;
-  return StateSchema.parse(JSON.parse(readFileSync(legacy, "utf8")))[command] ?? null;
-}
 
 export async function reportOutcome(
   command: string,
@@ -47,7 +36,9 @@ export async function reportOutcome(
   const target = slackChannel(env.SLACK_DIR);
   if (!target) return;
   const path = join(env.BLOG_DATA_DIR, `alerts-${encodeURIComponent(command)}.json`);
-  const open = openFailure(path, env.BLOG_DATA_DIR, command);
+  const open = existsSync(path)
+    ? OpenFailureSchema.nullable().parse(JSON.parse(readFileSync(path, "utf8")))
+    : null;
   const label = jobLabels[command] ?? command;
   const now = koreanTime(Date.now());
   let text: string;

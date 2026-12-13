@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, setSystemTime, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -62,21 +62,23 @@ test("overlapping daily and digest outages each report their own recovery once",
   ).toEqual(["이전 오류  daily", "이전 오류  digest"]);
 });
 
-test("outages from the shared legacy state recover once across command transitions", async () => {
+test("each command's state is its own file: a shared alerts.json from older workers is inert", async () => {
+  onTestFinished(() => setSystemTime());
+  setSystemTime(new Date("2026-12-13T00:00:00Z"));
   const s = await slack({ files: true });
   const prior = { code: "http-500", since: "2026-12-01 09:00 KST" };
   await Bun.write(
     join(s.env.BLOG_DATA_DIR, "alerts.json"),
     JSON.stringify({ daily: prior, digest: prior }),
   );
-  await reportOutcome("daily", { ok: false, code: prior.code }, s.env);
-  await reportOutcome("daily", { ok: true }, s.env);
   await reportOutcome("daily", { ok: true }, s.env);
   await reportOutcome("digest", { ok: true }, s.env);
-  expect(s.messages).toHaveLength(2);
-  expect(s.messages[0]?.text).toContain("정기 발행 복구");
-  expect(s.messages[1]?.text).toContain("하루 정리 복구");
-  expect(s.messages.every(({ text }) => text.includes(prior.since))).toBe(true);
+  await reportOutcome("daily", { ok: false, code: prior.code }, s.env);
+  expect(s.messages).toHaveLength(1);
+  const lines = s.messages[0]?.text.split("\n") ?? [];
+  expect(lines[0]).toContain("정기 발행 실패");
+  expect(lines).toContain("발생  2026-12-13 09:00:00 KST");
+  expect(lines).toContain("원인  http-500");
 });
 
 test("a send Slack refuses is not remembered, so the next run alerts again", async () => {
