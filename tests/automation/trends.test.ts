@@ -5,7 +5,7 @@ import { collectFeeds } from "../../automation/feeds";
 import { runEvents } from "../../automation/runlog";
 import { retellsStory } from "../../automation/trends";
 import { run } from "../../automation/worker";
-import { dailyKey, fixture, swallow } from "./fixture";
+import { dailyJob, fixture, swallow } from "./fixture";
 
 type FeedTrend = { readonly keyword: string; readonly traffic: string; readonly news: string[] };
 
@@ -54,6 +54,21 @@ test("trends daily posts the top safe, sourced trend in its classified category 
     f.wp.posts.map((p) => ({ categories: p.categories, references: references(p.content) })),
   ).toEqual([{ categories: [category?.id ?? -1], references: [f.url("a1"), f.url("a2")] }]);
   expect(runEvents()).toContainEqual({ status: "pick", keyword: "가을 단풍 명소" });
+});
+
+test("runEvents keeps only the latest run events across consecutive in-process runs", async () => {
+  const first = await trendsFixture();
+  await run({ command: "daily" }, first.env);
+  expect(runEvents().filter((event) => event.status === "pick")).toEqual([
+    { status: "pick", keyword: "가을 단풍 명소" },
+  ]);
+
+  const second = await trendsFixture();
+  second.state.modelDeny.push("가을 단풍 명소");
+  await run({ command: "daily" }, second.env);
+  expect(runEvents().filter((event) => event.status === "pick")).toEqual([
+    { status: "pick", keyword: "프로농구 개막" },
+  ]);
 });
 
 test.each([
@@ -254,9 +269,8 @@ test("permanent source failures without two fetchable pages give a replayable no
     ],
   });
   expect(await run({ command: "daily" }, f.env)).toBe(result);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect({
-    job: store.jobs.get(dailyKey())?.status,
+    job: dailyJob(f.env.BLOG_DATA_DIR)?.status,
     generations: f.state.generationCount,
     posts: f.wp.posts.length,
   }).toEqual({ job: "succeeded", generations: 0, posts: 0 });
@@ -352,8 +366,7 @@ test("a missing category fails permanently with wordpress-category-missing inste
   const f = await trendsFixture();
   f.wp.categories = f.wp.categories.filter((c) => c.slug !== "life");
   await run({ command: "daily" }, f.env).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "failed",
     error: "wordpress-category-missing",
   });

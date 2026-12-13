@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { run } from "../../automation/worker";
-import { dailyId, fixture, swallow } from "./fixture";
+import { dailyArticleId, fixture, swallow } from "./fixture";
 
 test("publication uploads two compact illustrations and places the disclosed body image before the second section", async () => {
   const f = await fixture();
@@ -76,7 +76,7 @@ test.each(["lookup", "generation", "upload"] as const)(
         {
           status: "warning",
           code: `article-image-${stage}-failed`,
-          articleId: dailyId(),
+          articleId: dailyArticleId(f.env.BLOG_DATA_DIR),
           role: "featured",
           cause: { lookup: "http-503", generation: "http-429", upload: "http-500" }[stage],
         },
@@ -110,7 +110,7 @@ test("a failed later body figure keeps the featured image and the figures before
       {
         status: "warning",
         code: "article-image-generation-failed",
-        articleId: dailyId(),
+        articleId: dailyArticleId(f.env.BLOG_DATA_DIR),
         role: "body-2",
         cause: "http-429",
       },
@@ -210,7 +210,7 @@ test.each([
         {
           status: "warning",
           code: "article-image-generation-failed",
-          articleId: dailyId(),
+          articleId: dailyArticleId(f.env.BLOG_DATA_DIR),
           role: "featured",
           cause,
         },
@@ -228,7 +228,10 @@ test("replay, refresh and retry of a lost post response reuse uploaded attachmen
   const id = await run({ command: "daily" }, f.env);
   expect(await run({ command: "daily" }, f.env)).toBe(id);
   f.state.revision = "second";
-  await run({ command: "refresh", articleId: dailyId(), key: "images-refresh" }, f.env);
+  await run(
+    { command: "refresh", articleId: dailyArticleId(f.env.BLOG_DATA_DIR), key: "images-refresh" },
+    f.env,
+  );
   expect({
     posts: f.wp.posts.length,
     media: f.wp.media.length,
@@ -244,7 +247,10 @@ test("a lost upload response is recovered by attachment slug on refresh", async 
   const f = await fixture();
   f.wp.loseNextMediaResponse = true;
   await run({ command: "daily" }, f.env);
-  await run({ command: "refresh", articleId: dailyId(), key: "recover-media" }, f.env);
+  await run(
+    { command: "refresh", articleId: dailyArticleId(f.env.BLOG_DATA_DIR), key: "recover-media" },
+    f.env,
+  );
   expect({ media: f.wp.media.length, images: f.state.imageCount }).toEqual({
     media: 2,
     images: 2,
@@ -272,7 +278,11 @@ test.each(["refresh", "adopt"] as const)(
     const update =
       mode === "adopt"
         ? daily
-        : ({ command: "refresh", articleId: dailyId(), key: "lookup-retry" } as const);
+        : ({
+            command: "refresh",
+            articleId: dailyArticleId(f.env.BLOG_DATA_DIR),
+            key: "lookup-retry",
+          } as const);
     f.wp.failMediaLookup = true;
     expect(await run(update, f.env).catch((error: unknown) => error)).toMatchObject({
       code: "http-503",

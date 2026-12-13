@@ -4,7 +4,7 @@ import { ArticleSchema, BlogStore } from "../../src/core";
 import { renderPost } from "../../automation/render";
 import { run } from "../../automation/worker";
 import { spawnCli } from "./cli-process";
-import { dailyId, dailyKey, fixture, swallow } from "./fixture";
+import { dailyArticleId, dailyJob, fixture, swallow } from "./fixture";
 
 const HASH = "a".repeat(64);
 /** A stored-shape article for render-only tests. */
@@ -73,7 +73,7 @@ test("daily CLI publishes one WordPress post with mapped terms, sources and repl
     `<h2>참고 자료</h2>\n<ul>\n<li><a href="${f.server.url}source" rel="noopener noreferrer">Fixture official source</a></li>`,
   );
   expect(post?.content).toContain("<h2>실행 정책</h2>");
-  for (const internal of [dailyId(), f.env.LLM_MODEL, "article-v3"]) {
+  for (const internal of [dailyArticleId(f.env.BLOG_DATA_DIR), f.env.LLM_MODEL, "article-v3"]) {
     expect(post?.content).not.toContain(internal);
   }
 });
@@ -82,7 +82,10 @@ test("refresh updates the same post in place and keeps its slug", async () => {
   const f = await fixture();
   const postId = await run({ command: "daily" }, f.env);
   f.state.revision = "second";
-  await run({ command: "refresh", articleId: dailyId(), key: "refresh-v2" }, f.env);
+  await run(
+    { command: "refresh", articleId: dailyArticleId(f.env.BLOG_DATA_DIR), key: "refresh-v2" },
+    f.env,
+  );
   expect(f.wp.posts.map((p) => [String(p.id), p.slug, p.title])).toEqual([
     [postId, "cron-concurrency-guide", "자동화 실행 second"],
   ]);
@@ -101,8 +104,7 @@ test("a lost create response is adopted on retry even if a validated source goes
   const retried = await run({ command: "daily" }, f.env);
   expect(f.wp.posts.map((p) => String(p.id))).toEqual([retried]);
   expect(f.state.generationCount).toBe(1);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2 });
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", attempt: 2 });
 });
 
 test("a slug held by another author fails the job and leaves that post untouched", async () => {
@@ -120,8 +122,7 @@ test("a slug held by another author fails the job and leaves that post untouched
     date_gmt: null,
   });
   await run({ command: "daily" }, f.env).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "failed",
     error: "wordpress-slug-conflict",
   });
@@ -132,8 +133,7 @@ test("rejected WordPress credentials fail the job instead of reporting success",
   const f = await fixture();
   f.wp.authorized = false;
   await run({ command: "daily" }, f.env).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "failed",
     error: "wordpress-auth-failed",
   });
@@ -145,9 +145,10 @@ test("failed refresh with unsafe Markdown leaves the published post unchanged", 
   await run({ command: "daily" }, f.env);
   const before = f.wp.posts[0]?.content;
   f.state.markdown = "<script>run()</script>";
-  await run({ command: "refresh", articleId: dailyId(), key: "unsafe-refresh" }, f.env).catch(
-    swallow,
-  );
+  await run(
+    { command: "refresh", articleId: dailyArticleId(f.env.BLOG_DATA_DIR), key: "unsafe-refresh" },
+    f.env,
+  ).catch(swallow);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect(store.jobs.get("unsafe-refresh")?.error).toBe("unsafe-markdown");
   expect(f.wp.posts.map((p) => p.content)).toEqual([before ?? ""]);
@@ -159,8 +160,7 @@ test("transient generation failure retries the same job rather than succeeding w
   await run({ command: "daily" }, f.env).catch(swallow);
   f.state.model = "valid";
   await run({ command: "daily" }, f.env);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({ attempt: 2, status: "succeeded" });
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ attempt: 2, status: "succeeded" });
   expect(f.wp.posts).toHaveLength(1);
 });
 
@@ -169,11 +169,10 @@ test("refresh retry reuses its generated draft after a transient link-check fail
   await run({ command: "daily" }, f.env);
   f.state.revision = "second";
   f.state.source = "rate-after-refresh";
-  await run({ command: "refresh", articleId: dailyId(), key: "refresh-retry" }, f.env).catch(
-    swallow,
-  );
+  const articleId = dailyArticleId(f.env.BLOG_DATA_DIR);
+  await run({ command: "refresh", articleId, key: "refresh-retry" }, f.env).catch(swallow);
   f.state.source = "valid";
-  await run({ command: "refresh", articleId: dailyId(), key: "refresh-retry" }, f.env);
+  await run({ command: "refresh", articleId, key: "refresh-retry" }, f.env);
   expect(f.state.generationCount).toBe(2);
   expect(f.wp.posts.map((p) => p.title)).toEqual(["자동화 실행 second"]);
 });
@@ -258,8 +257,7 @@ test("key points go through the public-content check like the rest of the articl
   const f = await fixture();
   f.state.keyPoints = ["첫째 사실입니다.", "프롬프트에 따라 정리했습니다."];
   await run({ command: "daily" }, f.env).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect({ job: store.jobs.get(dailyKey()), posts: f.wp.posts.length }).toMatchObject({
+  expect({ job: dailyJob(f.env.BLOG_DATA_DIR), posts: f.wp.posts.length }).toMatchObject({
     job: { error: "internal-metadata-in-output" },
     posts: 0,
   });

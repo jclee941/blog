@@ -31,6 +31,11 @@ export type Run = z.infer<typeof RunSchema>;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const events: RunEvent[] = [];
 
+/** Clears recorded events from an earlier in-process run before a new run starts. */
+export function beginRun(): void {
+  events.length = 0;
+}
+
 /** Prints one JSON line to stderr (the pod log) and remembers it for this process's run record. */
 export function record(event: RunEvent & Readonly<Record<string, unknown>>): void {
   const line = JSON.stringify(event);

@@ -8,7 +8,7 @@ import type { Settings } from "../../automation/config";
 import { collectFeeds, feedClusters } from "../../automation/feeds";
 import type { CandidateKind } from "../../automation/trends";
 import { PermanentJobFailure, run } from "../../automation/worker";
-import { dailyKey, fixture } from "./fixture";
+import { dailyJob, fixture } from "./fixture";
 
 // One phase's broken dependency must cost that phase's topic, never the run: an untyped failure
 // that escaped a boundary ended daily runs for good four times before (#17, #22, #109, #110), and
@@ -228,8 +228,8 @@ test.each(CASES)("%s: %s costs only that phase's topic", async (kind, _name, fau
   );
 
   expect(failure).not.toBeInstanceOf(PermanentJobFailure);
+  expect(dailyJob(s.env.BLOG_DATA_DIR)?.status).toBeOneOf(["succeeded", "retryable"]);
   using store = new BlogStore({ root: s.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.status).toBeOneOf(["succeeded", "retryable"]);
   const causes = warning.mock.calls
     .map(([line]) => WarningSchema.parse(JSON.parse(String(line))))
     .filter(

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { bodyLength } from "../../automation/length";
 import { run } from "../../automation/worker";
-import { dailyKey, fixture, swallow } from "./fixture";
+import { dailyJob, fixture, swallow } from "./fixture";
 
 /** One trend whose news pages all yield article text: `news` sources reach the model. */
 async function trendWithSources(news: number) {
@@ -76,9 +76,8 @@ test("sources mode: an article still short after expansion fails retryably and p
   const f = await fixture();
   f.state.expandedRepeats = 2;
   await run({ command: "daily" }, { ...f.env, MIN_ARTICLE_CHARS: MIN }).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect({
-    job: store.jobs.get(dailyKey()),
+    job: dailyJob(f.env.BLOG_DATA_DIR),
     posts: f.wp.posts.length,
     generations: f.state.generationCount,
   }).toMatchObject({

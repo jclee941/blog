@@ -4,7 +4,7 @@ import { BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
 import { spawnCli } from "./cli-process";
-import { dailyKey, fixture, REQUIRED_ENV, swallow } from "./fixture";
+import { dailyJob, fixture, REQUIRED_ENV, swallow } from "./fixture";
 
 test.each([
   ["invalid", "invalid-model-output", "retryable"],
@@ -19,8 +19,7 @@ test.each([
     (e: unknown) => e,
   );
   expect(error).toBeInstanceOf(Error);
-  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  const job = store.jobs.get(dailyKey());
+  const job = dailyJob(env.BLOG_DATA_DIR);
   expect({ status: job?.status, code: job?.error }).toEqual({ status, code });
   expect(f.wp.posts).toEqual([]);
 });
@@ -53,8 +52,8 @@ test("invalid model output recovers on the next same-day run with one article", 
   f.state.model = "valid";
   await run({ command: "daily" }, f.env);
   expect(f.state.generationCount).toBe(2);
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", attempt: 2 });
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2 });
   expect(store.content.listApproved()).toHaveLength(1);
 });
 
@@ -75,8 +74,7 @@ test("invalid model output fails permanently once attempts are exhausted", async
   const statuses: (string | undefined)[] = [];
   for (let attempt = 0; attempt < 4; attempt++) {
     await run({ command: "daily" }, f.env).catch(swallow);
-    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-    statuses.push(store.jobs.get(dailyKey())?.status);
+    statuses.push(dailyJob(f.env.BLOG_DATA_DIR)?.status);
   }
   f.state.model = "valid";
   await run({ command: "daily" }, f.env).catch(swallow);
@@ -99,8 +97,8 @@ test.each([
   const f = await fixture();
   f.state.markdown = markdown.replace("{LLM_MODEL}", f.env.LLM_MODEL);
   await run({ command: "daily" }, f.env).catch(swallow);
+  expect(dailyJob(f.env.BLOG_DATA_DIR)?.error).toBe(code);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.error).toBe(code);
   expect(store.content.listApproved()).toEqual([]);
   expect(f.wp.posts).toEqual([]);
 });
@@ -121,8 +119,8 @@ test("missing WordPress credentials fail before collecting or generating", async
   const f = await fixture();
   const { WP_APP_PASSWORD: _password, ...env } = f.env;
   await run({ command: "daily" }, env).catch(swallow);
+  expect(dailyJob(env.BLOG_DATA_DIR)?.error).toBe("wordpress-not-configured");
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.error).toBe("wordpress-not-configured");
   expect({ sources: store.content.listSources(), generated: f.state.generationCount }).toEqual({
     sources: [],
     generated: 0,
@@ -153,8 +151,7 @@ test("CLI stops retries after a permanent failure and recognizes its replay", as
     );
     expect(await child.exited).toBe(42);
   }
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "failed",
     error: "model-not-configured",
     attempt: 1,
@@ -174,8 +171,7 @@ test("CLI fails for good on an invalid setting and names only its keys", async (
     '{"status":"failed","code":"invalid-configuration"}',
   ]);
   expect(stderr).not.toContain("fortnight");
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toBeNull();
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toBeNull();
 });
 
 test("CLI can retry a busy lease and publish in the same hourly job", async () => {
@@ -217,11 +213,11 @@ test("CLI cancelled by SIGTERM records a retryable attempt and frees the lease a
   await stalled.promise;
   child.kill("SIGTERM");
   expect(await child.exited).toBe(1);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "retryable",
     error: "http-timeout-or-cancelled",
   });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   // A lease left behind would refuse this as busy for the rest of its 15 minutes.
   expect(() => store.release(store.acquire("next-run"))).not.toThrow();
 });
@@ -271,9 +267,12 @@ test("CLI logs a redacted error name and message before the final JSON line", as
 
 test("CLI names the unreachable host when a connection fails", async () => {
   const f = await fixture();
-  const closed = Bun.serve({ port: 0, fetch: () => new Response() });
-  const host = `127.0.0.1:${closed.port}`;
-  await closed.stop(true);
+  const breaker = createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve) => breaker.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => void breaker.close());
+  const address = breaker.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const host = `127.0.0.1:${port}`;
   const child = spawnCli(["daily"], f.env, {
     LLM_BASE_URL: `http://${host}/v1`,
     LLM_NETWORK_RETRY_MS: "20",
@@ -389,8 +388,7 @@ test("a failing last fallback model reports its own failure", async () => {
     { command: "daily" },
     { ...f.env, LLM_FALLBACK_MODEL: ["fixture-first", "fixture-second"] },
   ).catch(swallow);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.error).toBe("http-400");
+  expect(dailyJob(f.env.BLOG_DATA_DIR)?.error).toBe("http-400");
   expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-first", "fixture-second"]);
   expect(f.wp.posts).toEqual([]);
 });

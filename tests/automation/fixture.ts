@@ -1,11 +1,12 @@
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onTestFinished } from "bun:test";
 import { z } from "zod";
-import { ArticleSchema } from "../../src/core";
+import { ArticleSchema, BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
-import { publicationPeriod } from "../../automation/worker";
 import { wordpressFixture } from "./wordpress-fixture";
 import { googleNewsFixture } from "./google-news-fixture";
 import { openDataFixture } from "./opendata-fixture";
@@ -461,9 +462,34 @@ const completion = (output: unknown, fenced = false) =>
     ],
   });
 
-const period = () => publicationPeriod(new Date(), REQUIRED_ENV.PUBLISH_PERIOD);
-export const dailyKey = () => `daily:${period()}`;
-export const dailyId = () => `daily-${period().replace("T", "-")}`;
+/** Reads the sole scheduled daily job recorded in state.sqlite, or null before one is claimed. */
+export function dailyJob(dir: string) {
+  const path = join(dir, "state.sqlite");
+  if (!existsSync(path)) return null;
+  let key: string;
+  {
+    using db = new Database(path, { readonly: true });
+    const rows = db.query("SELECT key FROM jobs WHERE kind = 'daily'").all();
+    if (rows.length === 0) return null;
+    if (rows.length > 1) {
+      throw new Error(`expected at most one daily job in ${dir}, found ${rows.length}`);
+    }
+    key = z.object({ key: z.string() }).parse(rows[0]).key;
+  }
+  using store = new BlogStore({ root: dir });
+  return store.jobs.get(key);
+}
+
+/** Reads the sole approved article id written in state.sqlite. */
+export function dailyArticleId(dir: string) {
+  using store = new BlogStore({ root: dir });
+  const approved = store.content.listApproved();
+  if (approved.length !== 1 || !approved[0]) {
+    throw new Error(`expected one approved article in ${dir}, found ${approved.length}`);
+  }
+  return approved[0].id;
+}
+
 export const swallow = (error: unknown) => {
   if (!(error instanceof Error)) throw error;
 };
