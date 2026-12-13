@@ -925,6 +925,34 @@ describe("blog runtime", () => {
     expect(peers(policy("blog-worker").egress, 80, "to")).toEqual(["wordpress"]);
     expect(peers(policy("blog-wp-setup").egress, 3306, "to")).toEqual(["mariadb"]);
     expect(peers(policy("blog-wp-setup").egress, 6443, "to")).toEqual(["192.168.50.220/32"]);
+    // Egress into another namespace names neither its ports nor, for the model proxy, its pods:
+    // the pods behind LLM_BASE_URL moved from 8317 to 8316, then to cpa-admission on 8080
+    // (2026-11-20/21), and each pinned rule stopped every daily run. Cluster DNS keeps 53, the
+    // protocol's own port.
+    const elsewhere = (rule: z.infer<typeof PolicyRule>) =>
+      rule.to.some((peer) => peer["namespaceSelector"] !== undefined);
+    for (const { metadata, spec } of policies) {
+      for (const rule of spec.egress.filter(elsewhere)) {
+        const dns = rule.to.every(
+          (peer) => peer.podSelector?.matchLabels["k8s-app"] === "kube-dns",
+        );
+        expect(rule.ports, metadata.name).toEqual(
+          dns
+            ? [
+                { protocol: "UDP", port: 53 },
+                { protocol: "TCP", port: 53 },
+              ]
+            : [],
+        );
+      }
+    }
+    expect(policy("blog-worker").egress.filter(elsewhere)).toEqual([
+      {
+        from: [],
+        to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "youtube" } } }],
+        ports: [],
+      },
+    ]);
   });
 });
 
@@ -987,7 +1015,9 @@ describe("blog runner", () => {
     });
     expect(runner.policyTypes.toSorted()).toEqual(["Egress", "Ingress"]);
     expect(runner.ingress).toEqual([]);
-    expect(runner.egress.filter((rule) => rule.to.some((peer) => peer.ipBlock))).toEqual([
+    // Exactly the documented egress, the API server and public port 443 (release pins go over
+    // ssh.github.com:443): a further port must name its consumer here.
+    expect(runner.egress).toEqual([
       {
         from: [],
         to: [{ ipBlock: { cidr: "192.168.50.220/32" } }],
@@ -996,10 +1026,7 @@ describe("blog runner", () => {
       {
         from: [],
         to: [{ ipBlock: { cidr: "0.0.0.0/0", except: ["10.42.0.0/16", "10.43.0.0/16"] } }],
-        ports: [
-          { protocol: "TCP", port: 443 },
-          { protocol: "TCP", port: 5051 },
-        ],
+        ports: [{ protocol: "TCP", port: 443 }],
       },
     ]);
     const dns = named(policies, "blog-allow-dns").spec;
