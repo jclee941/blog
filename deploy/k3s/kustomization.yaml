@@ -26,8 +26,8 @@ labels:
 # instead of running something unintended.
 images:
   - name: ghcr.io/jclee941/blog/app
-    newTag: src-9e7d9ba9ce81ba90
-    digest: sha256:ac64446f11fc5085cc5692e8ade39d3c073820fc12ab71e4376fb0f7c02a138f
+    newTag: src-5c4c7e5832b78dcb
+    digest: sha256:5af96cd442576415fc1b1339e9519854cd4eee096b9d3955acbe695806a33bcf
 configMapGenerator:
   # Non-secret worker settings the deployment owns (automation/config.ts requires them), one file
   # shared with the image smoke test in .cicd/build.sh.
