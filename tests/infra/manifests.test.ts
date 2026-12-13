@@ -470,6 +470,35 @@ describe("blog runtime", () => {
     }
   });
 
+  test("Apache runs no more workers than the WordPress memory limit holds", () => {
+    // apache-blog.conf defines the worker and base budgets its bound was derived from.
+    const conf = configMap("blog-wordpress-apache").data["apache-blog.conf"] ?? "";
+    const values = (name: string) =>
+      [...conf.matchAll(new RegExp(`^[ \\t]*${name}[ \\t]+(.+?)[ \\t]*$`, "gm"))].map(
+        (m) => m[1] ?? "",
+      );
+    const number = (name: string) => Number(only(values(name), name));
+    const defined = (name: string) =>
+      Number(
+        only(
+          values("Define").filter((v) => v.startsWith(`${name} `)),
+          name,
+        ).slice(name.length + 1),
+      );
+    const workers = number("MaxRequestWorkers");
+    const perWorker = defined("BLOG_WORKER_MIB");
+    const base = defined("BLOG_BASE_MIB");
+    for (const n of [workers, perWorker, base]) expect(Number.isInteger(n) && n > 0).toBe(true);
+    // ServerLimit caps MaxRequestWorkers; keeping them equal makes a raise touch both.
+    expect(number("ServerLimit")).toBe(workers);
+    const c = only(wordpress.spec.template.spec.containers, "wordpress container");
+    const limit = String(c.resources.limits?.["memory"]);
+    const quantity = /^(\d+)(Mi|Gi)$/.exec(limit);
+    expect(quantity, `memory limit ${limit}`).not.toBeNull();
+    const limitMiB = Number(quantity?.[1]) * (quantity?.[2] === "Gi" ? 1024 : 1);
+    expect(workers * perWorker + base).toBeLessThanOrEqual(limitMiB);
+  });
+
   test("blog-hardening cache control evaluates every public, private, interactive and sitemap edge case", () => {
     const php = configMap("blog-wordpress-mu-plugins").data["blog-hardening.php"] ?? "";
     const setupSh = configMap("blog-wordpress-scripts").data["wp-setup.sh"] ?? "";
