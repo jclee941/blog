@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HttpUrlSchema } from "../src/core";
+import { localFailure } from "./boundary";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { many } from "./rss";
@@ -42,7 +43,7 @@ export type GoogleNewsCluster = {
 export async function* googleNews(env: Settings, signal: AbortSignal) {
   const start = Math.floor(Math.random() * SECTIONS.length);
   const feeds: z.infer<typeof ItemSchema>[][] = [];
-  let failure: WorkerError | z.ZodError | SyntaxError | undefined;
+  let failure: WorkerError | undefined;
   for (const section of [...SECTIONS.slice(start), ...SECTIONS.slice(0, start)]) {
     // Section URLs now redirect within news.google.com to /rss/topics/<id>. A section that still
     // fails is skipped: the fallback works from whatever sections answer.
@@ -58,16 +59,7 @@ export async function* googleNews(env: Settings, signal: AbortSignal) {
       );
       feeds.push(FeedSchema.parse(Bun.XML.parse(body)).rss.channel.item);
     } catch (error) {
-      signal.throwIfAborted();
-      if (
-        !(
-          error instanceof WorkerError ||
-          error instanceof z.ZodError ||
-          error instanceof SyntaxError
-        )
-      )
-        throw error;
-      failure ??= error;
+      failure ??= localFailure(error, signal);
     }
   }
   // An empty healthy feed is valid, but no readable feeds means discovery failed.
