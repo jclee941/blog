@@ -152,7 +152,7 @@ test("a transient image error retries only the selected model", async () => {
   const f = await fixture();
   f.state.imageTransientOnce = true;
   await run({ command: "daily" }, f.env);
-  expect(f.state.imageModels).toEqual(Array<string>(3).fill("gemini-nano-banana-2.1"));
+  expect(f.state.imageModels).toEqual(Array<string>(3).fill(f.env.IMAGE_MODEL));
   expect(f.wp.media).toHaveLength(2);
 });
 
@@ -203,7 +203,7 @@ test.each([
     const warning = spyOn(console, "warn");
     try {
       await run({ command: "daily" }, f.env);
-      expect(f.state.imageModels).toEqual(["gemini-nano-banana-2.1"]);
+      expect(f.state.imageModels).toEqual([f.env.IMAGE_MODEL]);
       expect(f.wp.posts.map(({ status }) => status)).toEqual(["publish"]);
       expect(f.wp.media).toHaveLength(0);
       expect(warning.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([

@@ -4,7 +4,7 @@ import { BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
 import { spawnCli } from "./cli-process";
-import { fixture } from "./fixture";
+import { fixture, REQUIRED_ENV } from "./fixture";
 
 test("scheduled runs in different UTC hours publish distinct articles", async () => {
   const f = await fixture();
@@ -46,15 +46,15 @@ test("scheduled runs in the same UTC hour replay without generation or uploads",
   }).toEqual({ posts: 1, generations: 1, media: 2 });
 });
 
-test("default day mode keeps the existing daily key and article identity across hours", async () => {
+test("day mode keeps the daily key and article identity across hours", async () => {
   const f = await fixture();
-  expect(f.env.PUBLISH_PERIOD).toBe("day");
+  const env = { ...f.env, PUBLISH_PERIOD: "day" as const };
   onTestFinished(() => setSystemTime());
   setSystemTime(new Date("2026-11-17T05:10:00Z"));
-  const first = await run({ command: "daily" }, f.env);
+  const first = await run({ command: "daily" }, env);
   setSystemTime(new Date("2026-11-17T06:10:00Z"));
-  expect(await run({ command: "daily" }, f.env)).toBe(first);
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(await run({ command: "daily" }, env)).toBe(first);
+  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
   expect(store.jobs.get("daily:2026-11-17")).toMatchObject({
     status: "succeeded",
     result: first,
@@ -98,7 +98,7 @@ test("hourly operator limits reset next hour and --force-new bypasses only the p
 });
 
 test("unknown publication periods fail the environment boundary", () => {
-  expect(() => settings({ PUBLISH_PERIOD: "minute" })).toThrow(z.ZodError);
+  expect(() => settings({ ...REQUIRED_ENV, PUBLISH_PERIOD: "minute" })).toThrow(z.ZodError);
 });
 
 test("an empty trend feed exits the daily CLI successfully with a clear skipped result", async () => {

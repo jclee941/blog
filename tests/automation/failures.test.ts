@@ -4,7 +4,7 @@ import { BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
 import { spawnCli } from "./cli-process";
-import { dailyKey, fixture, swallow } from "./fixture";
+import { dailyKey, fixture, REQUIRED_ENV, swallow } from "./fixture";
 
 test.each([
   ["invalid", "invalid-model-output", "retryable"],
@@ -20,7 +20,7 @@ test.each([
   );
   expect(error).toBeInstanceOf(Error);
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  const job = store.jobs.get(`daily:${new Date().toISOString().slice(0, 10)}`);
+  const job = store.jobs.get(dailyKey());
   expect({ status: job?.status, code: job?.error }).toEqual({ status, code });
   expect(f.wp.posts).toEqual([]);
 });
@@ -93,10 +93,11 @@ test.each([
   ["## 내용\n[참고](javascript:alert%281%29)", "unsafe-markdown"],
   ["## 내용\nfixture-only-key", "secret-in-output"],
   ["## 내용\n문서 식별자 기준으로 정리합니다.", "internal-metadata-in-output"],
-  ["## 내용\ngemini-4-neon 모델이 정리했습니다.", "internal-metadata-in-output"],
+  // The writing model's own id, whatever the environment names it.
+  ["## 내용\n{LLM_MODEL} 모델이 정리했습니다.", "internal-metadata-in-output"],
 ])("rejects generated executable or unsupported Markdown: %s", async (markdown, code) => {
   const f = await fixture();
-  f.state.markdown = markdown;
+  f.state.markdown = markdown.replace("{LLM_MODEL}", f.env.LLM_MODEL);
   await run({ command: "daily" }, f.env).catch(swallow);
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect(store.jobs.get(dailyKey())?.error).toBe(code);
@@ -158,6 +159,23 @@ test("CLI stops retries after a permanent failure and recognizes its replay", as
     error: "model-not-configured",
     attempt: 1,
   });
+});
+
+test("CLI fails for good on an invalid setting and names only its keys", async () => {
+  const f = await fixture();
+  const child = spawnCli(["daily"], f.env, {
+    PUBLISH_PERIOD: "fortnight",
+    LLM_MODEL: "",
+  });
+  const stderr = await new Response(child.stderr).text();
+  expect(await child.exited).toBe(42);
+  expect(stderr.trim().split("\n")).toEqual([
+    "Worker error: WorkerError: invalid-configuration (PUBLISH_PERIOD, LLM_MODEL)",
+    '{"status":"failed","code":"invalid-configuration"}',
+  ]);
+  expect(stderr).not.toContain("fortnight");
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
+  expect(store.jobs.get(dailyKey())).toBeNull();
 });
 
 test("CLI can retry a busy lease and publish in the same hourly job", async () => {
@@ -348,7 +366,10 @@ test("a model id the gateway no longer serves falls back to LLM_FALLBACK_MODEL a
 test("fallback models are asked in order until one answers", async () => {
   const f = await fixture();
   f.state.unknownModels = [f.env.LLM_MODEL, "fixture-first"];
-  const chain = settings({ LLM_FALLBACK_MODEL: " fixture-first , fixture-second ," });
+  const chain = settings({
+    ...REQUIRED_ENV,
+    LLM_FALLBACK_MODEL: " fixture-first , fixture-second ,",
+  });
   await run({ command: "daily" }, { ...f.env, LLM_FALLBACK_MODEL: chain.LLM_FALLBACK_MODEL });
   expect(f.wp.posts).toHaveLength(1);
   expect(f.state.models).toEqual([f.env.LLM_MODEL, "fixture-first", "fixture-second"]);

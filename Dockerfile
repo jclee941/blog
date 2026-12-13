@@ -22,9 +22,9 @@ LABEL org.opencontainers.image.title="jclee-blog" \
       org.opencontainers.image.revision="${BLOG_REVISION}" \
       org.opencontainers.image.version="${BLOG_IMAGE_ID}"
 WORKDIR /app
+# Process settings only: the root filesystem is read-only and /tmp is the writable mount. Worker
+# settings come from the deployment (deploy/k3s/worker.env), never from the image.
 ENV NODE_ENV=production \
-    BLOG_DATA_DIR=/data \
-    SOURCE_CONFIG_PATH=/app/config/sources.json \
     HOME=/tmp \
     TMPDIR=/tmp
 # Everything under /app is root-owned and read-only for the runtime user (UID/GID 1000).

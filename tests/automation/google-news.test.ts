@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { run } from "../../automation/worker";
 import { settings } from "../../automation/config";
-import { fixture } from "./fixture";
+import { fixture, REQUIRED_ENV } from "./fixture";
 
 const HEADLINE = "새로운 우주 관측 장비 공개";
 const PAGE = `<article><p>${"예약 작업은 동시 실행을 제어해야 합니다. ".repeat(20)}</p></article>`;
@@ -101,7 +101,8 @@ test("disabled fallback preserves the skipped result and makes no Google request
     { command: "daily" },
     {
       ...f.env,
-      GOOGLE_NEWS_FALLBACK: settings({ GOOGLE_NEWS_FALLBACK: "false" }).GOOGLE_NEWS_FALLBACK,
+      GOOGLE_NEWS_FALLBACK: settings({ ...REQUIRED_ENV, GOOGLE_NEWS_FALLBACK: "false" })
+        .GOOGLE_NEWS_FALLBACK,
     },
   );
   expect(JSON.parse(result)).toEqual({
@@ -110,10 +111,6 @@ test("disabled fallback preserves the skipped result and makes no Google request
     rejected: [],
   });
   expect({ posts: f.wp.posts, sections: f.google.sections }).toEqual({ posts: [], sections: [] });
-});
-
-test("Google News fallback defaults to enabled at the environment boundary", () => {
-  expect(settings({}).GOOGLE_NEWS_FALLBACK).toBe(true);
 });
 
 test("a cluster with one distinct outlet is skipped before decoding", async () => {

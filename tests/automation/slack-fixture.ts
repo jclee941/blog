@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { settings } from "../../automation/config";
+import { REQUIRED_ENV } from "./fixture";
 
 const MessageSchema = z.strictObject({
   channel: z.string(),
@@ -51,6 +52,7 @@ export async function slack(options: {
   });
   onTestFinished(() => void server.stop(true));
   const env = settings({
+    ...REQUIRED_ENV,
     BLOG_DATA_DIR: root,
     SLACK_DIR: secrets,
     SLACK_API_URL: `${server.url.href}api`,

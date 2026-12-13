@@ -4,7 +4,7 @@ import { selectArticle } from "../../automation/candidates";
 import { settings } from "../../automation/config";
 import { WorkerError } from "../../automation/http";
 import { failureCode, run } from "../../automation/worker";
-import { dailyKey, fixture } from "./fixture";
+import { dailyKey, fixture, REQUIRED_ENV } from "./fixture";
 
 const A = "새로운 우주 관측 장비";
 const B = "프로농구 경기 소식";
@@ -408,6 +408,6 @@ test("writer output in an excluded category is rejected before publishing", asyn
 
 test("TOPIC_EXCLUDE rejects configurations that exclude every category", () => {
   expect(() =>
-    settings({ TOPIC_EXCLUDE: "entertainment,sports,economy,society,tech,life" }),
-  ).toThrow();
+    settings({ ...REQUIRED_ENV, TOPIC_EXCLUDE: "entertainment,sports,economy,society,tech,life" }),
+  ).toThrow("TOPIC_EXCLUDE must leave at least one category enabled");
 });

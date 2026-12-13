@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { CommandSchema, failureCode, PermanentJobFailure, run } from "./worker";
 import { settings, type Settings } from "./config";
 import { WorkerError } from "./http";
@@ -27,6 +28,21 @@ function operationalDiagnostic(error: unknown): string {
   const redacted = (text: string) =>
     patterns.length ? text.replace(new RegExp(patterns.join("|"), "g"), "[redacted]") : text;
   return `${redacted(cause.name)}: ${redacted(cause.message)}`.replace(/\s+/g, " ").slice(0, 300);
+}
+
+/**
+ * Every pod of a Job starts with the same environment, so a missing or invalid setting fails each
+ * retry alike: a permanent failure that names the keys, never their values.
+ */
+function configuration(): Settings {
+  try {
+    return settings();
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    const keys = [...new Set(error.issues.map(({ path }) => path.join(".")))].join(", ");
+    const code = "invalid-configuration";
+    throw new PermanentJobFailure(code, new WorkerError(code, false, keys));
+  }
 }
 
 async function alert(env: Settings, name: string, outcome: Outcome) {
@@ -120,7 +136,7 @@ try {
   const forceNew = process.argv.includes("--force-new");
   const args = process.argv.filter((arg) => arg !== "--force-new");
   command = CommandSchema.parse(args[2]);
-  env = settings();
+  env = configuration();
   const articleId = args[3];
   // digest [YYYY-MM-DD] [key], runs [YYYY-MM-DD]: the Korean day to summarize, today when omitted.
   // daily <ignored> <key> [--force-new]: --force-new writes a post despite this period's limit.
