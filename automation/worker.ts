@@ -36,7 +36,7 @@ export class PermanentJobFailure extends WorkerError {
 }
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
-const PERIOD_LENGTH = { day: 10, hour: 13 } as const;
+const HOUR_PREFIX_LENGTH = 13;
 const LEASE_POLL_MS = 1000;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
@@ -65,19 +65,36 @@ type RunInput = {
   /** digest and runs: the Korean calendar day (YYYY-MM-DD) to summarize; defaults to today. */
   readonly day?: string;
 };
+/**
+ * A scheduled command's own time limit (a trends daily counts its lease wait against it). Its Job's
+ * activeDeadlineSeconds leaves SHUTDOWN_MS more to record the attempt, alert and release the lease
+ * (tests/infra/config-contract.test.ts).
+ */
+export const RUN_BUDGET_MS = { daily: 2_700_000, feeds: 600_000, opendata: 600_000 } as const;
+export const SHUTDOWN_MS = 300_000;
+/** The Korean calendar day (`day`) or UTC hour (`hour`) keying a scheduled daily run. */
+export function publicationPeriod(instant: Date, unit: Settings["PUBLISH_PERIOD"]): string {
+  return unit === "day" ? kstDay(instant) : instant.toISOString().slice(0, HOUR_PREFIX_LENGTH);
+}
 /** `stop` ends the run early (the CLI aborts it on SIGTERM); the writer lease is still released. */
 export async function run(input: RunInput, env: Settings, stop?: AbortSignal): Promise<string> {
   const stops = stop ? [stop] : [];
   // Feed collection keeps its own database and never contends for the writer lease.
   if (input.command === "feeds") {
     return JSON.stringify(
-      await collectFeeds(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
+      await collectFeeds(
+        env,
+        AbortSignal.any([...stops, AbortSignal.timeout(RUN_BUDGET_MS.feeds)]),
+      ),
     );
   }
   // Public data blocks go from data.go.kr straight to WordPress: no store, no lease, no model.
   if (input.command === "opendata") {
     return JSON.stringify(
-      await publishOpenData(env, AbortSignal.any([...stops, AbortSignal.timeout(600000)])),
+      await publishOpenData(
+        env,
+        AbortSignal.any([...stops, AbortSignal.timeout(RUN_BUDGET_MS.opendata)]),
+      ),
     );
   }
   const day = z.iso.date().parse(input.day ?? kstDay(new Date()));
@@ -87,7 +104,7 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
   }
   const started = Date.now();
   using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  const period = new Date().toISOString().slice(0, PERIOD_LENGTH[env.PUBLISH_PERIOD]);
+  const period = publicationPeriod(new Date(), env.PUBLISH_PERIOD);
   const key =
     input.key ??
     (input.command === "daily"
@@ -97,13 +114,13 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
         : `${input.command}:${input.articleId ?? crypto.randomUUID()}`);
   const lease = await acquireWhenFree(store, key, env.LEASE_WAIT_MS, stop);
   const cancellation = new AbortController();
-  // Leave five minutes for the Job to shut down before its 3000-second deadline; time spent
-  // waiting for the lease counts against the run.
+  // The budget ends the run while its Job still has time to shut down; time spent waiting for the
+  // lease counts against the run.
   const signal = AbortSignal.any([
     cancellation.signal,
     ...stops,
     ...(input.command === "daily" && env.TOPIC_MODE === "trends"
-      ? [AbortSignal.timeout(Math.max(1, 2700000 - (Date.now() - started)))]
+      ? [AbortSignal.timeout(Math.max(1, RUN_BUDGET_MS.daily - (Date.now() - started)))]
       : []),
   ]);
   let leaseFailure: unknown;
@@ -175,7 +192,7 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
             input.command === "daily" &&
             input.key !== undefined &&
             !input.forceNew &&
-            publishedInPeriod(store, period) >= env.MAX_NEW_ARTICLES
+            publishedInPeriod(store, period, env.PUBLISH_PERIOD) >= env.MAX_NEW_ARTICLES
           ) {
             throw new WorkerError("daily-limit-reached");
           }
@@ -297,8 +314,14 @@ function dailyId(period: string, operatorKey: string | undefined): string {
     ? `daily-${timestamp}`
     : `daily-${timestamp}-${digest(operatorKey).slice(0, 12)}`;
 }
-function publishedInPeriod(store: BlogStore, period: string): number {
-  return store.content.listApproved().filter((a) => a.publishedAt.startsWith(period)).length;
+function publishedInPeriod(
+  store: BlogStore,
+  period: string,
+  unit: Settings["PUBLISH_PERIOD"],
+): number {
+  return store.content
+    .listApproved()
+    .filter((a) => publicationPeriod(new Date(a.publishedAt), unit) === period).length;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

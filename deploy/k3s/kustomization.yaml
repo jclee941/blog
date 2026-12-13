@@ -29,52 +29,12 @@ images:
     newTag: src-9e7d9ba9ce81ba90
     digest: sha256:ac64446f11fc5085cc5692e8ade39d3c073820fc12ab71e4376fb0f7c02a138f
 configMapGenerator:
-  # Non-secret worker environment (automation/config.ts). Credentials are Secrets. Search Console,
-  # Analytics and AdSense are configured in WordPress through Site Kit, not here.
+  # Non-secret worker settings the deployment owns (automation/config.ts requires them), one file
+  # shared with the image smoke test in .cicd/build.sh.
   - name: blog-env
     namespace: blog
-    literals:
-      - TZ=Asia/Seoul
-      - HOME=/tmp
-      - TMPDIR=/tmp
-      - BLOG_DATA_DIR=/data
-      - SOURCE_CONFIG_PATH=/app/config/sources.json
-      - FEED_CONFIG_PATH=/app/config/feeds.json
-      - FEED_RETENTION_HOURS=168
-      - FEED_WINDOW_HOURS=12
-      - FEED_TOPICS=true
-      - HTTP_TIMEOUT_MS=15000
-      - SOURCE_MAX_BYTES=500000
-      - SOURCE_MAX_AGE_HOURS=168
-      - NEWS_MAX_AGE_HOURS=72
-      - GOOGLE_NEWS_FALLBACK=false
-      - GOOGLE_NEWS_BASE_URL=https://news.google.com
-      # data.go.kr gateways (public data blocks, policy-news feed); the key is Secret blog-opendata.
-      - DATA_GO_KR_BASE_URL=https://apis.data.go.kr
-      - ODCLOUD_BASE_URL=https://api.odcloud.kr/api
-      - MAX_NEW_ARTICLES=1
-      # Safe trend candidates in this category are tried first (none keeps traffic order).
-      - TOPIC_PRIORITY=economy
-      # Classifier categories never written: focus solely on economy/society practical guides (AdSense pivot 2026-12-09).
-      - TOPIC_EXCLUDE=entertainment,sports,tech,life
-      - TOPIC_REQUIRE_LASTING=true
-      - PUBLISH_PERIOD=hour
-      - MIN_ARTICLE_CHARS=1500
-      - IMAGE_MODEL=gemini-nano-banana-2.1
-      - LLM_BASE_URL=http://192.168.50.220:8317/v1
-      - LLM_MODEL=gemini-4-neon
-      # Asked in order while requests fail at the HTTP level (400 unknown id, outage, timeouts); measured
-      # 2026-11-26: hydrogen 54 s, argon 36 s, carbon 82 s; neon, ais-*, *-flash, xhigh failed or timed out.
-      # The three gemini-ais-4-* ids (AI Studio route, its own quota) answered again on 2026-11-30 and
-      # close the chain: they are asked only after the web ids, so a stall there costs nothing earlier.
-      - LLM_FALLBACK_MODEL=gemini-4-hydrogen,gemini-argon,gemini-4-carbon,gemini-ais-4-neon,gemini-ais-4-hydrogen,gemini-ais-4-carbon
-      # Per model request; a stalled request is sent once more, then the run moves to the next model
-      # for good (automation/model.ts chat()). Answers measured 2026-11-27..29 took 60-215 s.
-      - LLM_TIMEOUT_MS=240000
-      # Strict json_schema per reply. Carbon is slower with it (13:19 KST: 123 s vs 73 s for 1,500 chars).
-      - LLM_STRICT_JSON=true
-      # In-cluster WordPress REST endpoint for the automated writer (Service blog -> WordPress :80).
-      - WP_BASE_URL=http://blog.blog.svc.cluster.local:8080
+    envs:
+      - worker.env
   # WordPress configuration shared by the StatefulSet and the setup Job. wp-config.php reads every
   # WORDPRESS_* value at runtime; *_FILE values point at mounted Secret files, never values.
   - name: blog-wordpress-env

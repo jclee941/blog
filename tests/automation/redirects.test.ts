@@ -2,6 +2,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { fetchSource } from "../../automation/collect";
 import { WorkerError, request } from "../../automation/http";
 import { settings } from "../../automation/config";
+import { REQUIRED_ENV } from "./fixture";
 
 const PAGE = `<article><p>${"예약 작업은 동시 실행을 제어해야 합니다. ".repeat(20)}</p></article>`;
 
@@ -34,7 +35,7 @@ test("a news page follows three same-domain redirects and uses the final body", 
   const f = redirectsFixture();
   const source = await fetchSource(
     { url: `${f.base}1`, title: "News", format: "news" },
-    settings({}),
+    settings(REQUIRED_ENV),
     f.policy.signal,
   );
   expect(source.content).toBe("예약 작업은 동시 실행을 제어해야 합니다. ".repeat(20).trim());

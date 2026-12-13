@@ -5,6 +5,7 @@ import { onTestFinished } from "bun:test";
 import { z } from "zod";
 import { ArticleSchema } from "../../src/core";
 import { settings } from "../../automation/config";
+import { publicationPeriod } from "../../automation/worker";
 import { wordpressFixture } from "./wordpress-fixture";
 import { googleNewsFixture } from "./google-news-fixture";
 import { openDataFixture } from "./opendata-fixture";
@@ -26,7 +27,6 @@ export async function fixture() {
     imageModels: [] as string[],
     imagePrompts: [] as string[],
     unknownImageModels: [] as string[],
-    imageStatuses: {} as Record<string, number>,
     imageTransientOnce: false,
     imageBase64:
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -44,7 +44,6 @@ export async function fixture() {
     // Query string of the latest request for each news path.
     newsQueries: {} as Record<string, string>,
     newsAfterGeneration: {} as Record<string, { after: number; response: string | number }>,
-    newsRedirects: {} as Record<string, string>,
     generationStatus: {} as Record<string, number>,
     // Trends whose article reply runs out of max_tokens while the model is still reasoning.
     truncatedTrends: [] as string[],
@@ -115,8 +114,6 @@ export async function fixture() {
         const change = state.newsAfterGeneration[id];
         const after = change && state.generationCount >= change.after ? change.response : undefined;
         if (typeof after === "string") return Response.redirect(after, 302);
-        const redirect = state.newsRedirects[id];
-        if (redirect) return Response.redirect(new URL(redirect, req.url).href, 302);
         const page = after ?? state.news[id] ?? 404;
         return typeof page === "number"
           ? new Response("unavailable", { status: page })
@@ -159,8 +156,6 @@ export async function fixture() {
         if (state.unknownImageModels.includes(input.model)) {
           return Response.json({ error: { code: "model_not_found" } }, { status: 400 });
         }
-        const modelStatus = state.imageStatuses[input.model];
-        if (modelStatus) return new Response("model failure", { status: modelStatus });
         if (state.imageTransientOnce && state.imageCount === 1) {
           return new Response("temporary outage", { status: 503 });
         }
@@ -366,20 +361,18 @@ export async function fixture() {
     }),
   );
   const env = settings({
+    ...REQUIRED_ENV,
     BLOG_DATA_DIR: join(root, "data"),
     SLACK_DIR: join(root, "no-slack"),
     SLACK_API_URL: server.url.toString(),
     SOURCE_CONFIG_PATH: config,
     LLM_BASE_URL: `${server.url}gateway/v1`,
-    IMAGE_MODEL: "gemini-nano-banana-2.1",
     LLM_API_KEY: "fixture-only-key",
     WP_BASE_URL: server.url.toString(),
     WP_USER: "fixture-writer",
     WP_APP_PASSWORD: "fixture-app-password",
     TOPIC_MODE: "sources",
-    MIN_ARTICLE_CHARS: "1",
     TRENDS_RSS_URL: `${server.url}trends.xml`,
-    GOOGLE_NEWS_FALLBACK: "false",
     GOOGLE_NEWS_BASE_URL: server.url.toString(),
     DATA_GO_KR_SERVICE_KEY: SERVICE_KEY,
     DATA_GO_KR_BASE_URL: server.url.toString(),
@@ -409,6 +402,30 @@ const GeminiImageRequest = z.object({
   }),
 });
 
+/**
+ * A value for every setting EnvSchema requires, chosen here and never read from
+ * deploy/k3s/worker.env: unroutable paths, loopback endpoints and fixture-only model ids, so no test
+ * depends on a deployed value. fixture() points the endpoints and paths at its own server and root.
+ */
+export const REQUIRED_ENV = {
+  BLOG_DATA_DIR: "/nonexistent/blog-fixture-data",
+  LLM_BASE_URL: "http://127.0.0.1:9/v1",
+  WP_BASE_URL: "http://127.0.0.1:9",
+  LLM_MODEL: "fixture-model",
+  LLM_FALLBACK_MODEL: "",
+  // gemini-<name>-image takes the native Gemini route (image-provider.ts), the deployed one.
+  IMAGE_MODEL: "gemini-fixture-image",
+  LLM_TIMEOUT_MS: "120000",
+  LLM_STRICT_JSON: "true",
+  PUBLISH_PERIOD: "day",
+  MAX_NEW_ARTICLES: "1",
+  MIN_ARTICLE_CHARS: "1",
+  TOPIC_PRIORITY: "economy",
+  TOPIC_EXCLUDE: "entertainment,sports",
+  TOPIC_REQUIRE_LASTING: "false",
+  GOOGLE_NEWS_FALLBACK: "false",
+  FEED_TOPICS: "true",
+} as const;
 const FILLER = "예약 작업은 동시 실행을 제어해야 합니다. ";
 const SERVICE_KEY = "fixture-service-key";
 const XML = { "content-type": "text/xml; charset=utf-8" };
@@ -444,8 +461,9 @@ const completion = (output: unknown, fenced = false) =>
     ],
   });
 
-export const dailyKey = () => `daily:${new Date().toISOString().slice(0, 10)}`;
-export const dailyId = () => `daily-${new Date().toISOString().slice(0, 10)}`;
+const period = () => publicationPeriod(new Date(), REQUIRED_ENV.PUBLISH_PERIOD);
+export const dailyKey = () => `daily:${period()}`;
+export const dailyId = () => `daily-${period().replace("T", "-")}`;
 export const swallow = (error: unknown) => {
   if (!(error instanceof Error)) throw error;
 };

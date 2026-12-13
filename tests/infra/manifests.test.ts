@@ -666,14 +666,7 @@ describe("blog runtime", () => {
       expect(v).toStartWith("/run/secrets/");
     }
     expect(wpEnv["WORDPRESS_CONFIG_EXTRA"]).toContain("FORCE_SSL_ADMIN");
-    const env = configMap("blog-env").data;
-    expect(JSON.stringify(env)).not.toMatch(/API_KEY|SECRET|TOKEN/);
-    expect(
-      Object.keys(env)
-        .filter((key) => /ADSENSE|GOOGLE|PORT|SITE/.test(key))
-        .toSorted(),
-    ).toEqual(["GOOGLE_NEWS_BASE_URL", "GOOGLE_NEWS_FALLBACK"]);
-    expect(env["WP_BASE_URL"]).toBe("http://blog.blog.svc.cluster.local:8080");
+    expect(JSON.stringify(configMap("blog-env").data)).not.toMatch(/API_KEY|SECRET|TOKEN/);
   });
 
   test("state lives on explicit classes and cannot be pruned by Argo CD", () => {
@@ -696,17 +689,16 @@ describe("blog runtime", () => {
     // Completed pods do not pile up: each CronJob keeps only its newest successful Job so the
     // latest run log remains available for inspection.
     expect(cronJobs.map((j) => j.spec["successfulJobsHistoryLimit"])).toEqual([1, 1, 1, 1, 1]);
-    // The feed collector runs every 15 minutes with a short deadline. Its one credential is
-    // optional: the data.go.kr key serves the policy-news feed alone.
+    // Schedules, deadlines, lease waits and the settings they depend on are related to each other
+    // in config-contract.test.ts. The feed collector's one credential is optional: the data.go.kr
+    // key serves the policy-news feed alone.
     expect(only(cronPod("blog-feeds").containers, "feeds").command).toEqual([
       "bun",
       "automation/cli.ts",
       "feeds",
     ]);
     expect(named(cronJobs, "blog-feeds").spec.suspend).toBeUndefined();
-    expect(named(cronJobs, "blog-feeds").spec["schedule"]).toBe("*/15 * * * *");
     expect(named(cronJobs, "blog-feeds").spec.jobTemplate.spec["backoffLimit"]).toBe(1);
-    expect(named(cronJobs, "blog-feeds").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(900);
     expect(only(cronPod("blog-feeds").initContainers, "wait").name).toBe("wait-network");
     const feedsContainer = only(cronPod("blog-feeds").containers, "feeds");
     expect(feedsContainer.env).toEqual([
@@ -717,23 +709,13 @@ describe("blog runtime", () => {
         },
       },
     ]);
-    expect(feedsContainer.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
     expect(cronPod("blog-feeds").volumes.some((v) => v.secret !== undefined)).toBe(false);
-    const blogEnv = configMap("blog-env").data;
-    expect([
-      blogEnv["FEED_CONFIG_PATH"],
-      blogEnv["FEED_RETENTION_HOURS"],
-      blogEnv["FEED_WINDOW_HOURS"],
-      blogEnv["FEED_TOPICS"],
-    ]).toEqual(["/app/config/feeds.json", "168", "12", "true"]);
     expect(only(cronPod("blog-daily").containers, "daily").command).toEqual([
       "bun",
       "automation/cli.ts",
       "daily",
     ]);
     expect(named(cronJobs, "blog-daily").spec.suspend).toBeUndefined();
-    expect(named(cronJobs, "blog-daily").spec["schedule"]).toBe("10 7 * * *");
-    expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["activeDeadlineSeconds"]).toBe(3000);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
     expect(named(cronJobs, "blog-daily").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
       rules: [
@@ -743,21 +725,12 @@ describe("blog runtime", () => {
         },
       ],
     });
-    expect(configMap("blog-env").data["PUBLISH_PERIOD"]).toBe("hour");
-    expect(configMap("blog-env").data["TOPIC_PRIORITY"]).toBe("economy");
-    expect(configMap("blog-env").data["TOPIC_EXCLUDE"]).toBe("entertainment,sports,tech,life");
-    expect(configMap("blog-env").data["TOPIC_REQUIRE_LASTING"]).toBe("true");
-    expect(configMap("blog-env").data["GOOGLE_NEWS_FALLBACK"]).toBe("false");
-    expect(configMap("blog-env").data["IMAGE_MODEL"]).toBe("gemini-nano-banana-2.1");
-    expect(configMap("blog-env").data["IMAGE_FALLBACK_MODEL"]).toBeUndefined();
-    // The evening digest summarizes the Korean day after its last hourly posts.
     expect(only(cronPod("blog-digest").containers, "digest").command).toEqual([
       "bun",
       "automation/cli.ts",
       "digest",
     ]);
     expect(named(cronJobs, "blog-digest").spec.suspend).toBeUndefined();
-    expect(named(cronJobs, "blog-digest").spec["schedule"]).toBe("30 21 * * *");
     expect(named(cronJobs, "blog-digest").spec.jobTemplate.spec["backoffLimit"]).toBe(2);
     expect(named(cronJobs, "blog-digest").spec.jobTemplate.spec["podFailurePolicy"]).toEqual({
       rules: [
@@ -768,22 +741,6 @@ describe("blog runtime", () => {
       ],
     });
     expect(only(cronPod("blog-digest").initContainers, "wait").name).toBe("wait-network");
-    // The digest outwaits a 21:10 daily that runs to its deadline, within its own deadline.
-    const leaseWait = Number(
-      only(
-        only(cronPod("blog-digest").containers, "digest").env.filter(
-          (e) => e.name === "LEASE_WAIT_MS",
-        ),
-        "LEASE_WAIT_MS",
-      ).value,
-    );
-    const dailyDeadline = named(cronJobs, "blog-daily").spec.jobTemplate.spec[
-      "activeDeadlineSeconds"
-    ];
-    expect(leaseWait / 1000).toBeGreaterThanOrEqual(Number(dailyDeadline) - 20 * 60);
-    expect(
-      Number(named(cronJobs, "blog-digest").spec.jobTemplate.spec["activeDeadlineSeconds"]),
-    ).toBeGreaterThan(leaseWait / 1000);
     for (const j of cronJobs) {
       expect(j.spec.concurrencyPolicy).toBe("Forbid");
       expect(j.spec.timeZone).toBe("Asia/Seoul");
@@ -797,7 +754,6 @@ describe("blog runtime", () => {
     const pod = cronPod("blog-opendata");
     const c = only(pod.containers, "opendata container");
     expect(c.command).toEqual(["bun", "automation/cli.ts", "opendata"]);
-    expect(named(cronJobs, "blog-opendata").spec["schedule"]).toBe("40 6,20 * * *");
     expect(only(pod.initContainers, "wait").name).toBe("wait-network");
     const ref = (n: string) =>
       only(
@@ -811,13 +767,7 @@ describe("blog runtime", () => {
     expect(ref("WP_USER")).toEqual({ name: "blog-wp-publisher", key: "WP_USER" });
     expect(ref("WP_APP_PASSWORD")).toEqual({ name: "blog-wp-publisher", key: "WP_APP_PASSWORD" });
     expect(volumeNamed(pod.volumes, "data").persistentVolumeClaim?.claimName).toBe("blog-data");
-    expect(c.volumeMounts.find((m) => m.name === "data")?.mountPath).toBe("/data");
     expect(volumeNamed(pod.volumes, "slack").secret?.optional).toBe(true);
-    const blogEnv = configMap("blog-env").data;
-    expect([blogEnv["DATA_GO_KR_BASE_URL"], blogEnv["ODCLOUD_BASE_URL"]]).toEqual([
-      "https://apis.data.go.kr",
-      "https://api.odcloud.kr/api",
-    ]);
     // WordPress ships the route that stores a block and the page that shows the schedule.
     expect(configMap("blog-wordpress-mu-plugins").data?.["blog-opendata.php"]).toContain("blog/v1");
     expect(
@@ -857,11 +807,8 @@ describe("blog runtime", () => {
       const pod = cronPod(`blog-${name}`);
       const c = only(pod.containers, `${name} container`);
       expect(volumeNamed(pod.volumes, "slack").secret?.secretName).toBe("blog-slack");
-      expect(c.volumeMounts.find((m) => m.name === "slack")).toEqual({
-        name: "slack",
-        mountPath: "/run/secrets/blog-slack",
-        readOnly: true,
-      });
+      // Mounted at SLACK_DIR (config-contract.test.ts).
+      expect(c.volumeMounts.find((m) => m.name === "slack")).toMatchObject({ readOnly: true });
       expect(c.env.some((e) => e.name.startsWith("SLACK"))).toBe(false);
     }
   });

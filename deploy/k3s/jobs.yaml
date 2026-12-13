@@ -66,7 +66,9 @@ spec:
                 - bun
                 - -e
                 - |
-                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  const base = process.env.WP_BASE_URL;
+                  if (!base) throw new Error("wait-network: WP_BASE_URL is not set (ConfigMap blog-env)");
+                  const url = base + "/wp-json/";
                   for (let i = 0; i < 60; i++) {
                     try {
                       await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
@@ -103,12 +105,9 @@ spec:
                 - configMapRef:
                     name: blog-env
               env:
-                # Topic from Google Trends (KR) and its news links; "sources" uses config/sources.json.
-                - name: TOPIC_MODE
-                  value: trends
-                # Another worker (digest, an operator run, a pod still shutting down) may hold the
-                # writer lease for a moment; wait instead of spending the pod retries in a minute.
-                # The wait counts against the run's own 2700 s limit.
+                # No scheduled writer overlaps this run, but an operator run or a pod still shutting
+                # down may hold the writer lease for a moment; wait instead of spending the pod
+                # retries in a minute. The wait counts against the run's own limit (RUN_BUDGET_MS).
                 - name: LEASE_WAIT_MS
                   value: "300000"
                 - name: LLM_API_KEY
@@ -212,7 +211,9 @@ spec:
                 - bun
                 - -e
                 - |
-                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  const base = process.env.WP_BASE_URL;
+                  if (!base) throw new Error("wait-network: WP_BASE_URL is not set (ConfigMap blog-env)");
+                  const url = base + "/wp-json/";
                   for (let i = 0; i < 60; i++) {
                     try {
                       await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
@@ -341,7 +342,9 @@ spec:
                 - bun
                 - -e
                 - |
-                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  const base = process.env.WP_BASE_URL;
+                  if (!base) throw new Error("wait-network: WP_BASE_URL is not set (ConfigMap blog-env)");
+                  const url = base + "/wp-json/";
                   for (let i = 0; i < 60; i++) {
                     try {
                       await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });
@@ -378,10 +381,10 @@ spec:
                 - configMapRef:
                     name: blog-env
               env:
-                # The 21:10 daily may hold the writer lease until its 3000 s deadline (22:00); the
-                # 2026-11-22 run still held it at 21:30:36. Wait it out instead of failing.
+                # The daily ends hours earlier, so no scheduled writer holds the lease now; like the
+                # daily, wait a moment for an operator run or a pod still shutting down.
                 - name: LEASE_WAIT_MS
-                  value: "1800000"
+                  value: "300000"
                 # Written by the wp-setup PostSync Job; publishing through the REST API needs both.
                 - name: WP_USER
                   valueFrom:
@@ -618,7 +621,9 @@ spec:
                 - bun
                 - -e
                 - |
-                  const url = (process.env.WP_BASE_URL ?? "http://blog.blog.svc.cluster.local:8080") + "/wp-json/";
+                  const base = process.env.WP_BASE_URL;
+                  if (!base) throw new Error("wait-network: WP_BASE_URL is not set (ConfigMap blog-env)");
+                  const url = base + "/wp-json/";
                   for (let i = 0; i < 60; i++) {
                     try {
                       await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(3000) });

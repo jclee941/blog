@@ -150,7 +150,7 @@ hardening=(--network none --read-only --user 1000:1000 --cap-drop ALL --security
 data=(--tmpfs "/data:rw,uid=1000,gid=1000,mode=0700")
 want_failure='{"status":"failed","code":"wordpress-not-configured"}'
 set +e
-failure="$(docker run --rm "${hardening[@]}" "${data[@]}" "$image" 2>&1 >/dev/null)"
+failure="$(docker run --rm "${hardening[@]}" "${data[@]}" --env-file deploy/k3s/worker.env "$image" 2>&1 >/dev/null)"
 rc=$?
 set -e
 if [ "$rc" != 42 ] || ! printf '%s\n' "$failure" | grep -Fxq "$want_failure"; then
