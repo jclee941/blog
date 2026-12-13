@@ -130,3 +130,19 @@ foreach ($existing as $label => [$headers, $want]) {
 }
 wp_test_request($single($post));
 check('wp_headers: X-Pingback is dropped', array_key_exists('X-Pingback', apply_filters('wp_headers', ['X-Pingback' => 'https://blog.jclee.me/xmlrpc.php'], null)), false);
+
+check(
+	'blog_unindexed_categories derives only non-indexed slugs',
+	blog_unindexed_categories(),
+	['trends', 'entertainment', 'sports', 'tech', 'life', 'digest']
+);
+check(
+	'blog_unlisted_categories includes automation as well as unindexed slugs',
+	blog_unlisted_categories(),
+	['automation', 'trends', 'entertainment', 'sports', 'tech', 'life', 'digest']
+);
+
+$financeIntents = json_decode((string) file_get_contents(__DIR__ . '/finance-intent.json'), true, 512, JSON_THROW_ON_ERROR);
+foreach ($financeIntents as $subject => $intent) {
+	check("blog_finance_intent: $subject", blog_finance_intent((string) $subject), $intent);
+}

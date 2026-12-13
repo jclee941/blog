@@ -143,6 +143,9 @@ spec:
             - name: mu-plugins
               mountPath: /var/www/html/wp-content/mu-plugins
               readOnly: true
+            - name: assets
+              mountPath: /var/www/html/wp-content/blog-assets
+              readOnly: true
             - name: php-ini
               mountPath: /usr/local/etc/php/conf.d/zz-blog.ini
               subPath: php.ini
@@ -173,6 +176,9 @@ spec:
         - name: mu-plugins
           configMap:
             name: blog-wordpress-mu-plugins
+        - name: assets
+          configMap:
+            name: blog-wordpress-assets
         - name: php-ini
           configMap:
             name: blog-wordpress-php

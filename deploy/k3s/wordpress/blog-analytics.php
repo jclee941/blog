@@ -577,7 +577,7 @@ function blog_visibility_window(string $from, string $to): array {
 		foreach ($queries as $row) {
 			$query = $row['keys'][0];
 			if ($row['impressions'] > 0 && preg_match('/청약|분양|주택|아파트|전세|디딤돌|주담대/u', $query)
-				&& !preg_match('/공모주|공모\s*청약|상장|IPO|증거금/iu', $query)) {
+				&& !blog_is_ipo_text($query)) {
 				$housing[$query] = ($housing[$query] ?? 0) + (int) $row['impressions'];
 				$housingPages[$row['keys'][1]] = true;
 				if (preg_match('/청약|분양/u', $query)) {

@@ -15,11 +15,10 @@ const PostLinkSchema = z.object({
   link: HttpUrlSchema,
   featured_media: z.number().int().nonnegative().default(0),
 });
-const DIGEST_CATEGORY = { name: "하루 정리", slug: "digest" } as const;
 export const CATEGORY_NAMES = {
   "developer-tools": "개발 도구",
   "server-operation": "서버 운영",
-  automation: "자동화",
+  automation: "작업 자동화",
   entertainment: "연예",
   sports: "스포츠",
   economy: "경제",
@@ -27,7 +26,6 @@ export const CATEGORY_NAMES = {
   tech: "IT·과학",
   life: "생활·문화",
 } as const satisfies Record<Article["category"], string>;
-type CategoryTerm = { readonly name: string; readonly slug: string };
 type PostFields = PostBody & {
   readonly status: "publish";
   readonly categories: readonly number[];
@@ -104,9 +102,7 @@ export async function publishPost(article: Article, context: PublishContext): Pr
     return {
       ...renderPost(article, await articleImages(article, { ...context, updating })),
       status: "publish",
-      categories: [
-        await categoryId(call, { name: CATEGORY_NAMES[article.category], slug: article.category }),
-      ],
+      categories: [await categoryId(call, article.category)],
       tags,
     };
   });
@@ -126,7 +122,7 @@ export async function publishDigestPost(
   return savePost(context, target, async () => ({
     ...body,
     status: "publish",
-    categories: [await categoryId(context.call, DIGEST_CATEGORY)],
+    categories: [await categoryId(context.call, "digest")],
     tags: [],
   }));
 }
@@ -187,12 +183,12 @@ async function savePost(
   }
 }
 
-async function categoryId(call: WordPressCall, category: CategoryTerm): Promise<number> {
-  const { name, slug } = category;
+async function categoryId(call: WordPressCall, slug: string): Promise<number> {
   const match = TermsSchema.parse(await call("/categories?per_page=100")).find(
-    (term) => term.slug === slug || decode(term.name) === name,
+    (term) => term.slug === slug,
   );
-  return match?.id ?? CreatedSchema.parse(await call("/categories", { name, slug })).id;
+  if (!match) throw new WorkerError("wordpress-category-missing", false, slug);
+  return match.id;
 }
 
 async function tagId(call: WordPressCall, name: string): Promise<number> {

@@ -47,8 +47,7 @@ function bm_adjacent_excluded_terms($excluded) {
 add_filter('get_previous_post_excluded_terms', 'bm_adjacent_excluded_terms');
 add_filter('get_next_post_excluded_terms', 'bm_adjacent_excluded_terms');
 
-// Front page leaves out the unindexed categories (BLOG_UNINDEXED_CATEGORIES: the roundups and the
-// sections the worker no longer writes) and shows 1 lead + 15 cards = 5 neat 3-column rows.
+// Front page leaves out the unindexed categories (BLOG_CATEGORIES indexed=false) and shows 1 lead + 15 cards = 5 neat 3-column rows.
 // Archives and search show 15 cards per page for shallow crawl depth.
 add_action('pre_get_posts', function (WP_Query $query) {
 	if (is_admin() || !$query->is_main_query()) {
@@ -186,7 +185,7 @@ add_action('wp_enqueue_scripts', function () {
 		'blog-magazine',
 		WPMU_PLUGIN_URL . '/blog-magazine.css',
 		['generate-style'],
-		hash_file('sha256', __DIR__ . '/blog-magazine.css')
+		hash_file('sha256', WP_CONTENT_DIR . '/blog-assets/blog-magazine.css')
 	);
 }, 99);
 
@@ -476,21 +475,14 @@ add_filter('the_content', function ($content) {
 	}, $content);
 });
 
-// Link a story to one current tool using its own headline and summary. "청약" alone also describes
-// IPO subscriptions and commercial/pet/land lots; require a housing signal before offering the apartment schedule.
+// Link a story to one current tool via the shared classifier in blog-hardening.php.
 function bm_article_tool(string $subject): ?array {
-	if (preg_match('/(?:청약|당첨)\s*가점/u', $subject)) {
-		return ['housing-subscription-score', 'article_tool_score_click', '내 청약 가점 계산하고 최근 당첨 가점과 비교하기'];
-	}
-	if (!preg_match('/공모주|공모\s*청약|상장\s*청약|\bIPO\b|증거금/iu', $subject)
-		&& (preg_match('/청약홈|견본\s*주택|모델\s*하우스|아파트\s*분양|공공\s*분양|분양가\s*상한제|분상제|입주자\s*모집/u', $subject)
-			|| (preg_match('/청약|분양(?!가)|일반\s*분양|재공급|특별\s*공급/u', $subject) && preg_match('/아파트|공동\s*주택|민영\s*주택|공공\s*주택|주택|주거|주거\s*단지|아파트\s*단지|분양\s*단지|브랜드\s*단지|세대|가구|무주택|계약\s*취소|재건축|재개발/u', $subject)))) {
-		return ['housing-subscription-schedule', 'article_tool_schedule_click', '이번 주 아파트 청약 일정과 모집공고 보기'];
-	}
-	if (preg_match('/주담대|(?:주택\s*(?:담보\s*)?|전세\s*(?:자금\s*)?|디딤돌\s*|버팀목\s*|신생아\s*특례\s*|사잇돌\s*|신용\s*|가계\s*)대출|보금자리론|햇살론|대출\s*(?:금리|이자|상환|원리금|부담)|(?:월|추가)\s*상환액/u', $subject)) {
-		return ['loan-calculator', 'article_tool_loan_click', '대출 금리로 월 상환액 계산하기'];
-	}
-	return null;
+	return match (blog_finance_intent($subject)) {
+		'score' => ['housing-subscription-score', 'article_tool_score_click', '내 청약 가점 계산하고 최근 당첨 가점과 비교하기'],
+		'schedule' => ['housing-subscription-schedule', 'article_tool_schedule_click', '이번 주 아파트 청약 일정과 모집공고 보기'],
+		'loan' => ['loan-calculator', 'article_tool_loan_click', '대출 금리로 월 상환액 계산하기'],
+		default => null,
+	};
 }
 
 add_filter('the_content', function ($content) {
@@ -656,8 +648,7 @@ add_action('generate_after_entry_content', function () {
 // Housing needs a subject match: generic economy tags and IPO "청약" are not housing evidence.
 function bm_is_housing_post(WP_Post $post): bool {
 	$subject = blog_plain_text($post->post_title . ' ' . $post->post_excerpt);
-	return preg_match('/아파트|주택|청약홈|재건축|재개발|입주자\s*모집/u', $subject) === 1
-		&& preg_match('/청약|분양|재공급|입주자\s*모집|주택\s*공급|신규\s*택지|가구\s*(?:규모로\s*)?(?:공급|조성)/u', $subject) === 1;
+	return in_array(blog_finance_intent($subject), ['schedule', 'score'], true);
 }
 
 // Other related posts: shared tags first, then same-category posts closest in publish date (before and
@@ -840,14 +831,12 @@ add_action('generate_after_entry_content', function () {
 
 // --- Footer --------------------------------------------------------------------------------------
 
-// Categories left out of the header menu (wp-setup.sh) and the footer list: the default category,
-// legacy "작업 자동화", and every BLOG_UNINDEXED_CATEGORIES slug (`digest`, `entertainment`,
-// `sports`, `trends`, `tech`, `life`) so navigation reflects the focused housing/loan/living-finance archive.
+// Categories left out of the header menu (wp-setup.sh) and the footer list: the default category
+// and every unlisted category in BLOG_CATEGORIES (`listed => false`), so navigation reflects the
+// focused housing/loan/living-finance archive.
 function blog_nav_hidden_category_ids(): array {
 	$ids = [(int) get_option('default_category')];
-	$hidden = defined('BLOG_UNINDEXED_CATEGORIES')
-		? array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation'])
-		: ['automation'];
+	$hidden = function_exists('blog_unlisted_categories') ? blog_unlisted_categories() : ['automation'];
 	foreach ($hidden as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {

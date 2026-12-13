@@ -66,6 +66,9 @@ configMapGenerator:
       - wordpress/blog-magazine.php
       - wordpress/blog-followup.php
       - wordpress/blog-opendata.php
+  - name: blog-wordpress-assets
+    namespace: blog
+    files:
       - wordpress/blog-magazine.css
   - name: blog-wordpress-php
     namespace: blog

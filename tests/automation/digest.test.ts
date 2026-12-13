@@ -118,5 +118,5 @@ test("a day with fewer than three published articles is skipped without a post",
   const result = await run({ command: "digest" }, env(f));
   expect(JSON.parse(result)).toEqual({ status: "skipped", code: "too-few-articles", articles: 2 });
   expect(f.wp.posts).toHaveLength(2);
-  expect(f.wp.categories.some((c) => c.slug === "digest")).toBe(false);
+  expect(f.wp.posts.some((p) => p.slug.startsWith("digest-"))).toBe(false);
 });

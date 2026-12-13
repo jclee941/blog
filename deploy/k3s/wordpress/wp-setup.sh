@@ -124,32 +124,35 @@ esac
 # never published on its own.
 wp option update comment_moderation 1 >/dev/null
 
-# The optional third argument is the category description: search engines and link previews show it
-# for the category archive (blog-hardening.php), and the theme prints it under the archive title.
-# It is rewritten only when it differs, so the repository owns the text of the visible categories.
-ensure_category() {
-	if ! wp term get category "$1" --by=slug --field=term_id >/dev/null 2>&1; then
-		wp term create category "$2" --slug="$1" --porcelain >/dev/null
-		log "created category $1"
-	fi
-	[ -n "${3:-}" ] || return 0
-	if [ "$(wp term get category "$1" --by=slug --field=description)" != "$3" ]; then
-		wp term update category "$(wp term get category "$1" --by=slug --field=term_id)" \
-			--description="$3" >/dev/null
-		log "updated description of category $1"
-	fi
-}
-ensure_category developer-tools "개발 도구"
-ensure_category server-operation "서버 운영"
-ensure_category automation "작업 자동화"
-ensure_category trends "트렌드"
-ensure_category entertainment "연예" "화제가 된 방송, 영화, 음악과 연예계 소식을 배경부터 차분하게 정리합니다."
-ensure_category sports "스포츠" "경기 결과와 이적, 대회 소식을 맥락과 함께 알기 쉽게 정리합니다."
-ensure_category economy "경제" "주택 청약·분양과 대출 금리, 부동산 세금, 물가와 생활금융 변화를 실용 정보 중심으로 정리합니다."
-ensure_category society "사회" "연금·정년·근로 기준과 복지 지원금 등 생활에 직접 닿는 제도 변화를 공식 자료와 함께 정리합니다."
-ensure_category tech "IT·과학" "새로운 기술과 서비스, 과학 연구 소식을 어렵지 않게 풀어 정리합니다."
-ensure_category life "생활·문화" "날씨, 여행, 음식, 문화 행사처럼 일상과 맞닿은 이야기를 정리합니다."
-ensure_category digest "하루 정리" "하루 동안 올라온 글을 저녁마다 한 편으로 묶어 정리합니다."
+# Categories and their archive descriptions come from BLOG_CATEGORIES (blog-hardening.php), loaded
+# as an mu-plugin. Descriptions are rewritten only when they differ, so the repository owns them.
+wp eval '
+	foreach (BLOG_CATEGORIES as $slug => $meta) {
+		$term = get_term_by("slug", $slug, "category");
+		if (!$term instanceof WP_Term) {
+			$created = wp_insert_term($meta["name"], "category", [
+				"slug" => $slug,
+				"description" => $meta["description"],
+			]);
+			if (is_wp_error($created)) {
+				fwrite(STDERR, "wp-setup: failed to create category $slug: " . $created->get_error_message() . "\n");
+				exit(1);
+			}
+			echo "wp-setup: created category $slug\n";
+			continue;
+		}
+		if ($meta["description"] !== "" && $term->description !== $meta["description"]) {
+			$updated = wp_update_term((int) $term->term_id, "category", [
+				"description" => $meta["description"],
+			]);
+			if (is_wp_error($updated)) {
+				fwrite(STDERR, "wp-setup: failed to update category $slug: " . $updated->get_error_message() . "\n");
+				exit(1);
+			}
+			echo "wp-setup: updated description of category $slug\n";
+		}
+	}
+'
 
 # Review pages (AdSense): About, Contact, Privacy policy. Bodies are the page-*.html files next to
 # this script. A page is created when missing; one this script manages (meta _blog_managed) or the

@@ -39,6 +39,11 @@ for _ in $(seq 300); do
     ini="$(curl -fsS --get "${query[@]}" 'http://127.0.0.1/blog-gate.php')" ||
       fail "PHP did not answer"
     [ "$ini" = checked ] || fail "$ini"
+    css_want="$(sha256sum /var/www/html/wp-content/blog-assets/blog-magazine.css | awk '{print $1}')"
+    css_got="$(curl -fsS 'http://127.0.0.1/wp-content/mu-plugins/blog-magazine.css' | sha256sum | awk '{print $1}')" ||
+      fail "blog-magazine.css Alias did not answer"
+    [ "$css_got" = "$css_want" ] ||
+      fail "blog-magazine.css mismatch: served $css_got, expected $css_want"
     echo "apache: at most $workers workers; ${*:-no php.ini} in force"
     exit 0
   fi

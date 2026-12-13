@@ -51,7 +51,7 @@ $label = static function (string $value) use (&$labels): string {
 	$labels[$key] = trim((string) preg_replace('/[\s\p{Cc}]+/u', ' ', $value));
 	return $key;
 };
-$lines = ["오늘의 온도 · 방문 보고서", "어제 $yesterday (한국시간)"];
+$lines = [(string) get_bloginfo('name') . ' · 방문 보고서', "어제 $yesterday (한국시간)"];
 if ($gaError) {
 	$lines[] = 'GA4 방문자 통계 확인 실패';
 	fwrite(STDERR, "visitors: GA4 visitor report unavailable\n");

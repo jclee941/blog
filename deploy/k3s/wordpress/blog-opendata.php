@@ -231,7 +231,14 @@ add_shortcode('blog_data', static function ($atts): string {
 		$name === 'housing-schedule' ? ' data-regions="' . esc_attr(implode(' ', array_keys(BLOG_SUPPLY_REGIONS))) . '"' : '',
 		blog_data_notice_links($name, $block['html']),
 		esc_html(wp_date('Y년 n월 j일 H:i', (int) $block['checked'])),
-		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=') ? BLOG_SCHEDULE_FILTER : ''
+		$name === 'housing-schedule' && str_contains($block['html'], 'data-schedule-week=')
+			? strtr(BLOG_SCHEDULE_FILTER, [
+				'__BLOG_SCHEDULE_PRODID__' => (string) wp_json_encode(
+					'PRODID:-//' . (string) get_bloginfo('name') . '//청약 일정//KO',
+					JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+				),
+			])
+			: ''
 	);
 });
 
@@ -375,7 +382,7 @@ const BLOG_SCHEDULE_FILTER = <<<'HTML'
 		const description = '자료: 한국부동산원 청약홈 · ' + asOf + ' (KST) 기준'
 			+ (source ? '\n모집공고: ' + source : '\n청약홈에서 모집공고를 확인하세요.');
 		const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-		const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//오늘의 온도//청약 일정//KO'];
+		const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', __BLOG_SCHEDULE_PRODID__];
 		for (const {row, title} of events) {
 			const {eventKey, start, end} = row.dataset;
 			const exclusive = new Date(end + 'T00:00:00Z');
@@ -565,10 +572,12 @@ add_action('generate_after_content', static function () {
 	if (!$missing && !(is_search() && is_main_query() && $wp_query->post_count === 0)) {
 		return;
 	}
-	$query = $missing ? '' : blog_data_search_key(get_search_query(false));
-	$stock = str_contains($query, '공모주');
-	$housing = !$stock && (bool) preg_match('/청약|아파트|분양|단지|가점/u', $query);
-	$loan = (bool) preg_match('/대출|금리|상환|이자/u', $query);
+	$raw = $missing ? '' : trim(get_search_query(false));
+	$query = $missing ? '' : blog_data_search_key($raw);
+	$stock = blog_is_ipo_text($raw) || blog_is_ipo_text($query);
+	$intent = blog_finance_intent($raw) ?? blog_finance_intent($query);
+	$housing = !$stock && in_array($intent, ['schedule', 'score'], true);
+	$loan = $intent === 'loan';
 	echo '<nav aria-label="다른 페이지 찾기"><h2>', $housing ? '청약 정보를 찾으시나요?' : ($loan ? '대출 정보를 찾으시나요?' : '다른 페이지 둘러보기'), '</h2><ul>';
 	foreach (['housing-subscription-schedule', 'housing-subscription-score', 'loan-calculator'] as $slug) {
 		if ($stock || ($housing || $loan) && ($slug === 'loan-calculator' ? !$loan : !$housing)) {

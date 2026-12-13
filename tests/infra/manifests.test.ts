@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { CATEGORY_NAMES } from "../../automation/wordpress";
+import { CategorySchema, TopicCategorySchema } from "../../src/core/schema";
 import { shSync } from "../ci/sh";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -63,6 +65,7 @@ const Volume = z.looseObject({
     .looseObject({ claimName: z.string(), readOnly: z.boolean().optional() })
     .optional(),
   projected: z.looseObject({ sources: z.array(z.record(z.string(), z.unknown())) }).optional(),
+  configMap: z.looseObject({ name: z.string() }).optional(),
 });
 const Pod = z.looseObject({
   containers: z.array(Container),
@@ -443,7 +446,32 @@ describe("blog runtime", () => {
     expect(volumeNamed(pod.volumes, "wp-content").persistentVolumeClaim?.claimName).toBe(
       "wp-content",
     );
+    const assetsVolume = volumeNamed(pod.volumes, "assets");
+    expect(assetsVolume.configMap?.name).toStartWith("blog-wordpress-assets-");
+    expect(c.volumeMounts.find((m) => m.name === assetsVolume.name)).toMatchObject({
+      mountPath: "/var/www/html/wp-content/blog-assets",
+      readOnly: true,
+    });
+    expect(configMap("blog-wordpress-apache").data["apache-blog.conf"]).toContain(
+      "Alias /wp-content/mu-plugins/blog-magazine.css /var/www/html/wp-content/blog-assets/blog-magazine.css",
+    );
+    expect(configMap("blog-wordpress-mu-plugins").data["blog-magazine.php"]).toContain(
+      "WP_CONTENT_DIR . '/blog-assets/blog-magazine.css'",
+    );
     expect(only(pod.initContainers, "core init").image).toBe(c.image);
+  });
+
+  test("every ConfigMap fits inside Kubernetes's 256 KiB last-applied-configuration limit", () => {
+    const LAST_APPLIED_KEY = "kubectl.kubernetes.io/last-applied-configuration";
+    const ANNOTATION_LIMIT_BYTES = 262_144;
+    for (const cm of select(blog, "ConfigMap", ConfigMap)) {
+      const goJson = JSON.stringify(cm)
+        .replaceAll("<", "\\u003c")
+        .replaceAll(">", "\\u003e")
+        .replaceAll("&", "\\u0026");
+      const totalBytes = Buffer.byteLength(LAST_APPLIED_KEY) + Buffer.byteLength(goJson);
+      expect(totalBytes, cm.metadata.name).toBeLessThanOrEqual(ANNOTATION_LIMIT_BYTES);
+    }
   });
 
   test("Apache refuses dotfile probes and direct access to WordPress internal PHP files", () => {
@@ -545,11 +573,10 @@ describe("blog runtime", () => {
     expect(hardening).toContain("'@type' => 'CollectionPage'");
     expect(hardening).toContain("'@type' => 'WebPage'");
     expect(hardening).toContain("elseif ($post !== null && !$front)");
-    expect(hardening).toContain(
-      "const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports', 'trends', 'tech', 'life']",
-    );
-    expect(hardening).toContain("array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation'])");
-    expect(hardening).toContain("is_category(BLOG_UNINDEXED_CATEGORIES)");
+    expect(hardening).toContain("blog_unindexed_categories()");
+    expect(hardening).toContain("blog_unlisted_categories()");
+    expect(hardening).toContain("is_category(blog_unindexed_categories())");
+    expect(hardening).not.toContain("BLOG_UNINDEXED_CATEGORIES");
     expect(opendata).toContain("blog_unindexed_exclusion()");
     expect(hardening).toContain("$object_type === 'term'");
     expect(hardening).toContain("function blog_indexnow_ping(");
@@ -616,6 +643,256 @@ describe("blog runtime", () => {
       .object({ feeds: z.array(z.object({ url: z.string(), category: z.string() })) })
       .parse(JSON.parse(readFileSync(`${root}config/feeds.json`, "utf8")));
     expect(feeds.filter((feed) => excluded.has(feed.category))).toEqual([]);
+  });
+
+  test("BLOG_CATEGORIES is the single taxonomy registry aligned with TypeScript, prompts, and TOPIC_EXCLUDE", () => {
+    const hardening = configMap("blog-wordpress-mu-plugins").data["blog-hardening.php"] ?? "";
+    const setupSh = configMap("blog-wordpress-scripts").data["wp-setup.sh"] ?? "";
+    const block = /const BLOG_CATEGORIES = \[([\s\S]*?)\n\];/.exec(hardening)?.[1];
+    expect(block, "BLOG_CATEGORIES constant in blog-hardening.php").toBeDefined();
+
+    const categories = new Map<
+      string,
+      { readonly name: string; readonly indexed: boolean; readonly listed: boolean }
+    >();
+    for (const match of (block ?? "").matchAll(/'([a-z-]+)'\s*=>\s*\[([^\]]*)\]/g)) {
+      const slug = match[1] ?? "";
+      const body = match[2] ?? "";
+      const name = /'name'\s*=>\s*'([^']+)'/.exec(body)?.[1];
+      const indexed = /'indexed'\s*=>\s*(true|false)/.exec(body)?.[1];
+      const listed = /'listed'\s*=>\s*(true|false)/.exec(body)?.[1];
+      expect(name, slug).toBeDefined();
+      expect(indexed, slug).toBeDefined();
+      expect(listed, slug).toBeDefined();
+      categories.set(slug, {
+        name: name ?? "",
+        indexed: indexed === "true",
+        listed: listed === "true",
+      });
+    }
+    expect(categories.size).toBeGreaterThan(0);
+    expect(setupSh).toContain("foreach (BLOG_CATEGORIES as $slug => $meta)");
+
+    const excluded = new Set(
+      (configMap("blog-env").data["TOPIC_EXCLUDE"] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const activeTopics: ReadonlySet<string> = new Set(
+      TopicCategorySchema.options.filter((s) => !excluded.has(s)),
+    );
+    const expectedUnindexed = [...categories.keys()]
+      .filter(
+        (slug) =>
+          !activeTopics.has(slug) &&
+          slug !== "developer-tools" &&
+          slug !== "server-operation" &&
+          slug !== "automation",
+      )
+      .toSorted();
+    const actualUnindexed = [...categories.entries()]
+      .filter(([, meta]) => !meta.indexed)
+      .map(([slug]) => slug)
+      .toSorted();
+    expect(actualUnindexed).toEqual(expectedUnindexed);
+
+    const expectedUnlisted = new Set([...expectedUnindexed, "automation"]);
+    const actualUnlisted = [...categories.entries()]
+      .filter(([, meta]) => !meta.listed)
+      .map(([slug]) => slug)
+      .toSorted();
+    expect(actualUnlisted).toEqual([...expectedUnlisted].toSorted());
+
+    for (const slug of [...CategorySchema.options, "digest"]) {
+      expect(categories.has(slug), `missing category ${slug}`).toBe(true);
+    }
+    for (const [slug, name] of Object.entries(CATEGORY_NAMES)) {
+      expect(categories.get(slug)?.name, slug).toBe(name);
+    }
+    const trendSafety = readFileSync(`${root}prompts/trend-safety.md`, "utf8");
+    for (const slug of TopicCategorySchema.options) {
+      expect(trendSafety).toContain(`"${slug}"`);
+    }
+  });
+
+  test("IPO and housing intent regexes live only inside blog_is_ipo_text and blog_finance_intent", () => {
+    const phpDir = `${root}deploy/k3s/wordpress`;
+    const phpFiles = readdirSync(phpDir)
+      .filter((name) => name.endsWith(".php"))
+      .toSorted();
+    expect(phpFiles).toContain("blog-hardening.php");
+
+    const hardening = readFileSync(`${phpDir}/blog-hardening.php`, "utf8");
+    expect(hardening).toContain("function blog_is_ipo_text(");
+    expect(hardening).toContain("function blog_finance_intent(");
+    const outsideClassifier = hardening
+      .replace(/^function blog_is_ipo_text\b[\s\S]*?^\}/gm, "")
+      .replace(/^function blog_finance_intent\b[\s\S]*?^\}/gm, "");
+
+    const duplicateIntentPattern =
+      /공모주|공모\\s\*청약|상장\\s\*청약|증거금|청약홈\|견본|보금자리론\|햇살론|청약\|아파트\|분양\|단지\|가점|대출\|금리\|상환\|이자/;
+    for (const file of phpFiles) {
+      const source =
+        file === "blog-hardening.php"
+          ? outsideClassifier
+          : readFileSync(`${phpDir}/${file}`, "utf8");
+      expect(source, `${file} duplicated IPO/housing regex`).not.toMatch(duplicateIntentPattern);
+    }
+  });
+
+  test("every WordPress asset file is mounted once by Kustomize and pages match across PHP and setup", () => {
+    const wpDir = `${root}deploy/k3s/wordpress`;
+    const diskFiles = readdirSync(wpDir).toSorted();
+    const kustomization = z
+      .looseObject({
+        configMapGenerator: z.array(
+          z.looseObject({ name: z.string(), files: z.array(z.string()).default([]) }),
+        ),
+      })
+      .parse(Bun.YAML.parse(readFileSync(`${root}deploy/k3s/kustomization.yaml`, "utf8")));
+    const mountedFiles = kustomization.configMapGenerator
+      .flatMap((gen) => gen.files)
+      .map((entry) => {
+        const eq = entry.indexOf("=");
+        return eq >= 0 ? entry.slice(eq + 1) : entry;
+      })
+      .filter((path) => path.startsWith("wordpress/"))
+      .map((path) => path.slice("wordpress/".length));
+    expect(new Set(mountedFiles).size, "duplicate wordpress files in kustomization.yaml").toBe(
+      mountedFiles.length,
+    );
+    expect(mountedFiles.toSorted()).toEqual(diskFiles);
+
+    const setupSh = configMap("blog-wordpress-scripts").data["wp-setup.sh"] ?? "";
+    const managedPages = new Map(
+      [...setupSh.matchAll(/^ensure_page\s+([a-z0-9-]+)\s+"([^"]+)"(?:\s+([a-z]+))?$/gm)].map(
+        ([, slug = "", title = ""]) => [slug, title],
+      ),
+    );
+    expect(managedPages.size).toBeGreaterThan(0);
+
+    const pageHtmlFiles = diskFiles.filter((f) => /^page-.+\.html$/.test(f));
+    expect(pageHtmlFiles.map((f) => f.slice("page-".length, -".html".length)).toSorted()).toEqual(
+      [...managedPages.keys()].toSorted(),
+    );
+
+    const menuSlugLists = [...setupSh.matchAll(/foreach\s*\(\[([^\]]+)\]\s+as\s+\$slug\)/g)];
+    expect(menuSlugLists.length).toBeGreaterThanOrEqual(2);
+    for (const [, list = ""] of menuSlugLists) {
+      for (const [, slug = ""] of list.matchAll(/'([a-z0-9-]+)'/g)) {
+        expect(managedPages.has(slug), `wp-setup menu slug ${slug}`).toBe(true);
+      }
+    }
+
+    const mu = configMap("blog-wordpress-mu-plugins").data;
+    const calculator = mu["blog-calculator.php"] ?? "";
+    const calcBlock = /const BLOG_CALCULATORS = \[([^\]]+)\];/.exec(calculator)?.[1] ?? "";
+    const calcSlugs = [...calcBlock.matchAll(/'([a-z0-9-]+)'\s*=>/g)].map((m) => m[1] ?? "");
+    expect(calcSlugs.length).toBeGreaterThan(0);
+    for (const slug of calcSlugs) {
+      expect(managedPages.has(slug), `BLOG_CALCULATORS slug ${slug}`).toBe(true);
+    }
+
+    const hardening = mu["blog-hardening.php"] ?? "";
+    const pageJsonLdBlock =
+      /\$slug = \$post->post_name;([\s\S]*?)blog_breadcrumbs\(\[\['홈', \$home\]/.exec(
+        hardening,
+      )?.[1] ?? "";
+    const jsonLdSlugs = [...pageJsonLdBlock.matchAll(/\$slug === '([a-z0-9-]+)'/g)].map(
+      (m) => m[1] ?? "",
+    );
+    expect(jsonLdSlugs.length).toBeGreaterThan(0);
+    for (const slug of jsonLdSlugs) {
+      expect(managedPages.has(slug), `JSON-LD slug ${slug}`).toBe(true);
+    }
+
+    const magazine = mu["blog-magazine.php"] ?? "";
+    const articleToolFn =
+      /function bm_article_tool\(string \$subject\): \?array \{([\s\S]*?)\n\}/.exec(
+        magazine,
+      )?.[1] ?? "";
+    const articleToolSlugs = [...articleToolFn.matchAll(/\['([a-z0-9-]+)',/g)].map(
+      (m) => m[1] ?? "",
+    );
+    expect(articleToolSlugs.length).toBeGreaterThan(0);
+    for (const slug of articleToolSlugs) {
+      expect(managedPages.has(slug), `bm_article_tool slug ${slug}`).toBe(true);
+    }
+
+    const footerToolsBlock =
+      /\$tools = \[\];\s*foreach \(\[([\s\S]*?)\] as \$slug => \$label\)/.exec(magazine)?.[1] ?? "";
+    const footerTools = [...footerToolsBlock.matchAll(/'([a-z0-9-]+)'\s*=>\s*'([^']+)'/g)];
+    expect(footerTools.length).toBeGreaterThan(0);
+    for (const [, slug = "", label = ""] of footerTools) {
+      expect(managedPages.get(slug), `footer tool ${slug}`).toBe(label);
+    }
+
+    const opendata = mu["blog-opendata.php"] ?? "";
+    const homeToolsBlock =
+      /foreach \(\[([\s\S]*?)\] as \$slug => \[\$title, \$hint\]\)/.exec(opendata)?.[1] ?? "";
+    const homeTools = [...homeToolsBlock.matchAll(/'([a-z0-9-]+)'\s*=>\s*\[\s*'([^']+)'/g)];
+    expect(homeTools.length).toBeGreaterThan(0);
+    for (const [, slug = "", title = ""] of homeTools) {
+      expect(managedPages.get(slug), `home tool ${slug}`).toBe(title);
+    }
+
+    for (const [name, content] of Object.entries(mu)) {
+      for (const [, slug = ""] of content.matchAll(
+        /(?:get_page_by_path|is_page|blog_data_search_page)\(\s*'([a-z0-9-]+)'/g,
+      )) {
+        expect(managedPages.has(slug), `${name} page slug ${slug}`).toBe(true);
+      }
+    }
+
+    const blocksMatch = /const BLOG_DATA_BLOCKS = \[([^\]]+)\];/.exec(opendata)?.[1] ?? "";
+    const declaredBlocks = [...blocksMatch.matchAll(/'([a-z-]+)'/g)].map((m) => m[1] ?? "");
+    expect(declaredBlocks.length).toBeGreaterThan(0);
+    const shortcodes = pageHtmlFiles.flatMap((file) => {
+      const html = readFileSync(`${wpDir}/${file}`, "utf8");
+      return [...html.matchAll(/\[blog_data name="([a-z-]+)"\]/g)].map((m) => m[1] ?? "");
+    });
+    expect(shortcodes.toSorted()).toEqual(declaredBlocks.toSorted());
+  });
+
+  test("every direct feed outlet in feeds.json matches bm_source_publisher host mapping", () => {
+    const magazine = configMap("blog-wordpress-mu-plugins").data["blog-magazine.php"] ?? "";
+    const mapBlock =
+      /function bm_source_publisher[\s\S]*?\$publishers = \[([\s\S]*?)\];/.exec(magazine)?.[1] ??
+      "";
+    const publishers = new Map(
+      [...mapBlock.matchAll(/'([a-z0-9.-]+)'\s*=>\s*'([^']+)'/g)].map(
+        ([, domain = "", outlet = ""]) => [domain, outlet],
+      ),
+    );
+    expect(publishers.size).toBeGreaterThan(0);
+
+    const { feeds } = z
+      .object({
+        feeds: z.array(
+          z.object({
+            url: z.string(),
+            outlet: z.string(),
+            service: z.string().optional(),
+          }),
+        ),
+      })
+      .parse(JSON.parse(readFileSync(`${root}config/feeds.json`, "utf8")));
+
+    for (const feed of feeds) {
+      if (feed.service !== undefined) continue;
+      const host = new URL(feed.url).hostname.toLowerCase().replace(/\.$/, "");
+      let matched: string | undefined;
+      for (
+        let domain = host;
+        domain.includes(".");
+        domain = domain.slice(domain.indexOf(".") + 1)
+      ) {
+        matched = publishers.get(domain);
+        if (matched !== undefined) break;
+      }
+      expect(matched, `${feed.outlet} (${feed.url})`).toBe(feed.outlet);
+    }
   });
 
   test("Cloudflared is a StatefulSet on metrics port 2000", () => {

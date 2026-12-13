@@ -49,6 +49,7 @@ test("daily CLI publishes one WordPress post with mapped terms, sources and repl
   expect(f.wp.posts).toHaveLength(1);
   const [post] = f.wp.posts;
   const created = f.wp.tags.find((t) => t.name === "크론");
+  const automationCategory = f.wp.categories.find((c) => c.slug === "automation");
   expect({
     id: String(post?.id),
     slug: post?.slug,
@@ -64,7 +65,7 @@ test("daily CLI publishes one WordPress post with mapped terms, sources and repl
     status: "publish",
     title: "자동화 실행 first",
     excerpt: "실제 출처를 바탕으로 예약 작업을 설명합니다.",
-    categories: [7],
+    categories: [automationCategory?.id ?? -1],
     tags: [3, created?.id ?? -1],
     date: 19,
   });
