@@ -5,6 +5,7 @@ import { z } from "zod";
 import { reportOutcome, reportRuns, summarizeRuns } from "../../automation/alerts";
 import { kstDay } from "../../automation/digest";
 import { readRuns } from "../../automation/runlog";
+import { spawnCli } from "./cli-process";
 import { fixture } from "./fixture";
 import { slack } from "./slack-fixture";
 
@@ -102,18 +103,6 @@ test("an HTTP 200 ok:false Slack reply throws slack-unconfirmed and does not rec
   expect(existsSync(s.dailyState)).toBe(false);
 });
 
-function cli(command: string, env: object) {
-  return Bun.spawn([process.execPath, "automation/cli.ts", command], {
-    env: {
-      ...process.env,
-      ...Object.fromEntries(Object.entries(env).map(([key, value]) => [key, String(value)])),
-    },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-}
-
 test("a daily run leaves a record that the runs command and the evening summary count", async () => {
   const s = await slack({ files: true });
   const f = await fixture();
@@ -124,9 +113,9 @@ test("a daily run leaves a record that the runs command and the evening summary 
     SLACK_API_URL: s.env.SLACK_API_URL,
   };
   f.state.model = "rate";
-  expect(await cli("daily", env).exited).toBe(1);
+  expect(await spawnCli(["daily"], env).exited).toBe(1);
   f.state.model = "valid";
-  expect(await cli("daily", env).exited).toBe(0);
+  expect(await spawnCli(["daily"], env).exited).toBe(0);
   const runs = readRuns(f.env.BLOG_DATA_DIR);
   expect(runs.map((run) => [run.status, run.code, run.post])).toEqual([
     ["failed", "http-429", undefined],
@@ -137,12 +126,7 @@ test("a daily run leaves a record that the runs command and the evening summary 
     "ok",
   ]);
   const today = kstDay(runs[0]?.at ?? "");
-  const child = Bun.spawn([process.execPath, "automation/cli.ts", "runs", today], {
-    env: { ...process.env, BLOG_DATA_DIR: f.env.BLOG_DATA_DIR },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
+  const child = spawnCli(["runs", today], f.env);
   const printed = z
     .object({ result: z.string() })
     .parse(JSON.parse(await new Response(child.stdout).text()));
@@ -178,10 +162,10 @@ test("a recovered image retry publishes normally and sends a clean evening diges
     SLACK_API_URL: s.env.SLACK_API_URL,
   };
   f.state.imageTransientOnce = true;
-  expect(await cli("daily", env).exited).toBe(0);
+  expect(await spawnCli(["daily"], env).exited).toBe(0);
   expect(f.wp.media).toHaveLength(2);
   expect(s.messages).toHaveLength(0);
-  expect(await cli("digest", env).exited).toBe(0);
+  expect(await spawnCli(["digest"], env).exited).toBe(0);
   expect(s.messages).toHaveLength(1);
   expect(s.messages[0]?.text).toContain("성공 1회");
   expect(s.messages[0]?.text).not.toContain("이미지 실패");
@@ -210,9 +194,9 @@ test("an image warning in a failed publish attempt does not mark the successful 
   const f = await fixture();
   f.wp.failMediaUpload = true;
   f.wp.loseNextCreateResponse = true;
-  expect(await cli("daily", f.env).exited).toBe(1);
+  expect(await spawnCli(["daily"], f.env).exited).toBe(1);
   f.wp.failMediaUpload = false;
-  expect(await cli("daily", f.env).exited).toBe(0);
+  expect(await spawnCli(["daily"], f.env).exited).toBe(0);
   expect(f.wp.media).toHaveLength(2);
   const runs = readRuns(f.env.BLOG_DATA_DIR);
   expect(runs[0]?.events).toContainEqual({
@@ -235,13 +219,13 @@ test("a post written by a fallback because the gateway refused LLM_MODEL alerts 
   f.state.servedModels = ["fixture-renamed", "fixture-fallback"];
   const env = {
     ...f.env,
-    LLM_FALLBACK_MODEL: "fixture-fallback",
+    LLM_FALLBACK_MODEL: ["fixture-fallback"],
     SLACK_DIR: s.env.SLACK_DIR,
     SLACK_API_URL: s.env.SLACK_API_URL,
   };
-  expect(await cli("daily", env).exited).toBe(0);
+  expect(await spawnCli(["daily"], env).exited).toBe(0);
   // A replay of the succeeded key asks no model, so it neither repeats nor clears the alert.
-  expect(await cli("daily", env).exited).toBe(0);
+  expect(await spawnCli(["daily"], env).exited).toBe(0);
   expect(f.wp.posts).toHaveLength(1);
   expect(s.messages).toHaveLength(1);
   expect(s.messages[0]?.text).toContain("primary-model-http-400");
@@ -250,7 +234,7 @@ test("a post written by a fallback because the gateway refused LLM_MODEL alerts 
   f.state.unknownModels = [];
   f.state.revision = "second";
   f.state.slug = "cron-concurrency-second";
-  expect(await cli("daily", { ...env, PUBLISH_PERIOD: "hour" }).exited).toBe(0);
+  expect(await spawnCli(["daily"], { ...env, PUBLISH_PERIOD: "hour" }).exited).toBe(0);
   expect(s.messages).toHaveLength(2);
   expect(await Bun.file(join(f.env.BLOG_DATA_DIR, "alerts-daily-model.json")).json()).toBeNull();
 });

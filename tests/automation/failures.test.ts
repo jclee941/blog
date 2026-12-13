@@ -3,6 +3,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
+import { spawnCli } from "./cli-process";
 import { dailyKey, fixture, swallow } from "./fixture";
 
 test.each([
@@ -142,27 +143,10 @@ test.each([
   expect(f.state.generationCount).toBe(0);
 });
 
-function dailyCli(env: NodeJS.ProcessEnv) {
-  return Bun.spawn([process.execPath, "automation/cli.ts", "daily"], {
-    env: { ...process.env, ...env },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-}
-
 test("CLI stops retries after a permanent failure and recognizes its replay", async () => {
   const f = await fixture();
-  const env = {
-    BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
-    SOURCE_CONFIG_PATH: f.env.SOURCE_CONFIG_PATH,
-    WP_USER: "fixture-writer",
-    WP_APP_PASSWORD: "fixture-app-password",
-    LLM_API_KEY: "",
-    PUBLISH_PERIOD: "day",
-  };
   for (const code of ["model-not-configured", "job-already-failed"]) {
-    const child = dailyCli(env);
+    const child = spawnCli(["daily"], f.env, { LLM_API_KEY: "" });
     expect((await new Response(child.stderr).text()).trim()).toBe(
       JSON.stringify({ status: "failed", code }),
     );
@@ -179,13 +163,10 @@ test("CLI stops retries after a permanent failure and recognizes its replay", as
 test("CLI can retry a busy lease and publish in the same hourly job", async () => {
   const f = await fixture();
   using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  const env = {
-    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-    PUBLISH_PERIOD: "hour",
-  };
+  const env = { ...f.env, PUBLISH_PERIOD: "hour" as const };
   const lease = store.acquire("another-worker");
   try {
-    const child = dailyCli(env);
+    const child = spawnCli(["daily"], env);
     expect((await new Response(child.stderr).text()).trim()).toBe(
       '{"status":"failed","code":"storage-busy"}',
     );
@@ -193,7 +174,7 @@ test("CLI can retry a busy lease and publish in the same hourly job", async () =
   } finally {
     store.release(lease);
   }
-  const retry = dailyCli(env);
+  const retry = spawnCli(["daily"], env);
   expect(await retry.exited).toBe(0);
   expect(f.wp.posts).toHaveLength(1);
 });
@@ -214,10 +195,7 @@ test("CLI cancelled by SIGTERM records a retryable attempt and frees the lease a
   f.state.model = "timeout";
   const stalled = Promise.withResolvers<void>();
   f.state.onStall = stalled.resolve;
-  const child = dailyCli({
-    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-    LLM_TIMEOUT_MS: "600000",
-  });
+  const child = spawnCli(["daily"], f.env, { LLM_TIMEOUT_MS: "600000" });
   await stalled.promise;
   child.kill("SIGTERM");
   expect(await child.exited).toBe(1);
@@ -257,11 +235,8 @@ test("a model that timed out is not asked again in the same run", async () => {
 test("CLI logs a redacted error name and message before the final JSON line", async () => {
   const f = await fixture();
   const secret = "fixture-secret-in-path";
-  const child = dailyCli({
-    BLOG_DATA_DIR: f.env.BLOG_DATA_DIR,
+  const child = spawnCli(["daily"], f.env, {
     SOURCE_CONFIG_PATH: `${f.env.BLOG_DATA_DIR}/missing/${secret}/${"x".repeat(400)}`,
-    WP_USER: "fixture-writer",
-    WP_APP_PASSWORD: "fixture-app-password",
     LLM_API_KEY: secret,
   });
   const stderr = await new Response(child.stderr).text();
@@ -281,11 +256,9 @@ test("CLI names the unreachable host when a connection fails", async () => {
   const closed = Bun.serve({ port: 0, fetch: () => new Response() });
   const host = `127.0.0.1:${closed.port}`;
   await closed.stop(true);
-  const child = dailyCli({
-    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
+  const child = spawnCli(["daily"], f.env, {
     LLM_BASE_URL: `http://${host}/v1`,
     LLM_NETWORK_RETRY_MS: "20",
-    SLACK_DIR: `${f.env.BLOG_DATA_DIR}/no-slack`,
   });
   const lines = (await new Response(child.stderr).text()).trim().split("\n");
   const timings = lines.filter((line) => line.startsWith('{"status":"timing"'));
@@ -307,10 +280,7 @@ test("CLI names the unreachable host when a connection fails", async () => {
 test("CLI names the parse failure behind invalid-model-output", async () => {
   const f = await fixture();
   f.state.model = "prose";
-  const child = dailyCli({
-    ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-    SLACK_DIR: `${f.env.BLOG_DATA_DIR}/no-slack`,
-  });
+  const child = spawnCli(["daily"], f.env);
   const lines = (await new Response(child.stderr).text())
     .trim()
     .split("\n")
