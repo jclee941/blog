@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ArticleSchema,
+  digest,
   IllustrationBriefSchema,
   KeyPointSchema,
   MAX_EVIDENCE_QUOTE_CHARS,
@@ -130,7 +131,28 @@ const ILLUSTRATION_PLACEHOLDERS: readonly IllustrationBrief[] = [
     caption: "핵심 배경 이미지",
   },
 ];
-const PROMPT_VERSIONS = { article: "article-v7", trend: "trend-article-v16" } as const;
+// Every file in prompts/. A version is derived from the prompt's bytes, never written by hand, so an
+// edited prompt cannot keep recording the version of the text it replaced.
+export const PROMPTS = [
+  "article.md",
+  "trend-article.md",
+  "trend-safety.md",
+  "article-image.md",
+] as const;
+export type PromptName = (typeof PROMPTS)[number];
+
+/** `<name without .md>-<first 12 hex of sha256(bytes)>`: what `sha256sum prompts/<name>` shows. */
+export function promptVersion(name: PromptName, bytes: Uint8Array): string {
+  return `${name.slice(0, -".md".length)}-${digest(bytes).slice(0, 12)}`;
+}
+
+/** A prompt's text and the version of exactly that text. */
+export async function readPrompt(
+  name: PromptName,
+): Promise<{ readonly text: string; readonly version: string }> {
+  const bytes = await Bun.file(new URL(`../prompts/${name}`, import.meta.url)).bytes();
+  return { text: new TextDecoder().decode(bytes), version: promptVersion(name, bytes) };
+}
 
 // A web-app model sometimes never answers one request but answers the next (resend at once); a
 // proxy restart drops the connection and refuses new ones for a while (resend after a pause).
@@ -277,7 +299,7 @@ async function chatOnce(
   signal: AbortSignal,
 ): Promise<string> {
   if (!env.LLM_API_KEY) throw new WorkerError("model-not-configured");
-  const system = await Bun.file(new URL(`../prompts/${input.prompt}`, import.meta.url)).text();
+  const { text: system } = await readPrompt(input.prompt);
   const call = input.pass ? `${input.prompt}:${input.pass}` : input.prompt;
   // A fallback request names its model so the pod log shows the primary was skipped.
   const response = await timed(model === env.LLM_MODEL ? call : `${call}@${model}`, () =>
@@ -510,6 +532,7 @@ export function recentTags(approved: readonly Article[], now: number): readonly 
 
 async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   const timestamp = new Date().toISOString();
+  const prompt = input.trend ? "trend-article.md" : "article.md";
   const allowedCategories = TopicCategorySchema.options.filter(
     (category) => !env.TOPIC_EXCLUDE.includes(category),
   );
@@ -550,7 +573,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
     evidence: input.sources.map((s) => ({ sourceId: s.id, quote: s.content.slice(0, 100) })),
     generation: {
       model: env.LLM_MODEL,
-      promptVersion: input.trend ? PROMPT_VERSIONS.trend : PROMPT_VERSIONS.article,
+      promptVersion: (await readPrompt(prompt)).version,
       generatedAt: timestamp,
     },
   };
@@ -594,7 +617,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
   };
   const { content, model } = await chat(
     {
-      prompt: input.trend ? "trend-article.md" : "article.md",
+      prompt,
       pass:
         input.expand !== undefined
           ? "expand"

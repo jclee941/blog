@@ -1,5 +1,7 @@
-# Allow-list build context. The "!" entries below are ALSO the exact input set that
-# .cicd/build.sh hashes into the image tag, so the tag changes if and only if an image input changes.
+# Allow-list build context: nothing is sent unless a "!" rule below sends it. .cicd/build.sh reads
+# these rules itself (its header lists the syntax it accepts; any other rule fails) and hashes
+# exactly the files they send into the image tag, and its smoke test checks that the image holds
+# those files, so the tag changes if and only if an image input changes.
 *
 !Dockerfile
 !.dockerignore
@@ -10,3 +12,7 @@
 !config
 !prompts
 !automation
+# Documentation next to the code is not an image input, so editing it builds and releases nothing.
+# Left out by name: any other file, the prompts' Markdown included, still goes into the image.
+**/AGENTS.md
+**/README.md
