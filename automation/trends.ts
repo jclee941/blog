@@ -3,6 +3,7 @@ import { HttpUrlSchema } from "../src/core";
 import type { Article, ArticleId, BlogStore, Lease } from "../src/core";
 import { SourcesSchema } from "./config";
 import type { Settings } from "./config";
+import { localFailure } from "./boundary";
 import { fetchSource } from "./collect";
 import { request, WorkerError } from "./http";
 import { classify } from "./model";
@@ -155,6 +156,8 @@ const PickSchema = z.strictObject({
 });
 type Trend = z.output<typeof TrendSchema>;
 type Candidate = Trend | GoogleNewsCluster | FeedCluster;
+/** A topic provider; chooseTopics screens each in its own phase. */
+export type CandidateKind = Candidate["kind"];
 export type TrendPick = z.infer<typeof PickSchema>;
 export type TrendContext = {
   readonly store: BlogStore;
@@ -242,7 +245,7 @@ export function trendPick(store: BlogStore, id: ArticleId): TrendPick | null {
 export async function* chooseTopics(
   context: TrendContext,
   id: ArticleId,
-  onPhaseFailure: (phase: Candidate["kind"], error: unknown, classifying: boolean) => void,
+  onPhaseFailure: (phase: CandidateKind, error: unknown, classifying: boolean) => void,
 ) {
   const { store, env, signal } = context;
   const approved = store.content.listApproved();
@@ -251,7 +254,7 @@ export async function* chooseTopics(
   const excluded = new Set<string | null>(env.TOPIC_EXCLUDE);
   /** One provider's eligible, safety-approved topics outside TOPIC_EXCLUDE: lasting first, then TOPIC_PRIORITY. */
   async function screen(
-    phase: Candidate["kind"],
+    phase: CandidateKind,
   ): Promise<readonly { topic: Candidate; lasting: boolean; rank: number }[]> {
     let classifying = false;
     try {
@@ -430,15 +433,11 @@ async function fetchNews(trend: Candidate, env: Settings, signal: AbortSignal) {
         continue;
       sources.push(source);
     } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof WorkerError) {
-        // A partially usable cluster still works. If it cannot meet MIN_SOURCES, preserve a
-        // permanent failure over transient ones so exhaustion is classified accurately.
-        if (!failure || !error.transient) failure = error;
-        continue;
-      }
-      if (error instanceof z.ZodError || error instanceof SyntaxError) continue;
-      throw error;
+      const page = localFailure(error, signal);
+      // A partially usable cluster still works. If it cannot meet MIN_SOURCES, preserve a
+      // permanent failure over transient ones so exhaustion is classified accurately; a page
+      // that does not parse counts like one that is not UTF-8 (both invalid-external-data).
+      if (!failure || !page.transient) failure = page;
     }
   }
   if (sources.length < MIN_SOURCES && failure) throw failure;
