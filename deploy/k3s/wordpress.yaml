@@ -16,11 +16,13 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: wordpress
 spec:
-  # One replica with the fixed pod name blog-wordpress-0: wp-content is ReadWriteOnce local-path on
-  # this node, so pod 0 drains completely before its replacement is created. Parallel lets a
-  # corrected template replace a pod that never became Ready.
+  # Two replicas with fixed pod names (blog-wordpress-0 and -1): a rolling update replaces one pod
+  # at a time and waits until it is Ready, so the other keeps serving and a config rollout is no
+  # longer an outage. wp-content is ReadWriteOnce local-path: RWO is per node, and the nodeSelector
+  # keeps both pods on the node that holds it. Parallel lets a corrected template replace a pod
+  # that never became Ready.
   serviceName: blog-wordpress
-  replicas: 1
+  replicas: 2
   podManagementPolicy: Parallel
   updateStrategy:
     type: RollingUpdate
@@ -85,6 +87,12 @@ spec:
           ports:
             - name: http
               containerPort: 80
+          # Apache stops at once on SIGTERM. The pause lets the endpoint removal reach the Service
+          # first, so the tunnel stops routing to this pod before it stops answering.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           # The first start copies core into the emptyDir before Apache listens.
           startupProbe:
             tcpSocket:
