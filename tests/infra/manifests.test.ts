@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { shSync } from "../ci/sh";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -206,13 +207,9 @@ function parseDocs(yaml: string): Doc[] {
 }
 
 function render(path: string): Doc[] {
-  const result = Bun.spawnSync(["kubectl", "kustomize", path], {
-    cwd: root,
-    env: process.env,
-    stdin: "ignore",
-  });
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
-  return parseDocs(result.stdout.toString());
+  const result = shSync(["kubectl", "kustomize", path], { cwd: root });
+  expect(result.code, result.err).toBe(0);
+  return parseDocs(result.out);
 }
 
 function select<T extends z.ZodType>(docs: Doc[], kind: string, schema: T): z.output<T>[] {

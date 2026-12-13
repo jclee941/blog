@@ -36,8 +36,12 @@ the suites drive real processes, real SQLite and rendered manifests, each throug
 - Default fixture env is `TOPIC_MODE=sources`, `MIN_ARTICLE_CHARS=1`, `GOOGLE_NEWS_FALLBACK=false`;
   a trend test spreads `{ ...f.env, TOPIC_MODE: "trends" }` and fills `state.feed` / `state.news`.
 - Behavior of the CLI itself (exit codes, SIGTERM, alerts, run records) is tested by spawning
-  `automation/cli.ts` with `Bun.spawn([process.execPath, ...])` against the fixture server, never by
-  calling its internals.
+  `automation/cli.ts` with `spawnCli(args, f.env, overrides)` from `cli-process.ts` against the
+  fixture server, never by calling its internals.
+- Every process starts through `tests/ci/sh.ts` (`spawn`, `sh`, `must`, `shSync`): the child gets
+  only the host's `PATH` and `TMPDIR`, a throwaway `HOME`, `TZ=UTC`, no global or system git config
+  and what the test passes; `spawnCli` adds `bun --no-env-file`. Terraform providers persist in
+  `userCache("blog-terraform-plugins")`.
 - No sleeps. To act while the worker waits, hand the fixture a callback and await it
   (`state.onStall` resolves a `Promise.withResolvers()`); for dates use `setSystemTime` and restore
   it in `onTestFinished`. Timeouts are provoked with `LLM_TIMEOUT_MS: 50`, not by waiting.
@@ -54,3 +58,5 @@ the suites drive real processes, real SQLite and rendered manifests, each throug
 - Extending `manifests.test.ts` with a rule for one object when the convention is "every workload":
   loop over the rendered documents, as the existing tests do.
 - A test that publishes: `f.wp.posts` is the fake's memory, and no suite may reach a real endpoint.
+- `process.env`, `Bun.spawn`/`spawnSync`/`$` or `child_process` outside `tests/ci/sh.ts` (lint
+  `blog/hermetic-test-process`): the developer's env, git hooks and `.env` would decide the result.
