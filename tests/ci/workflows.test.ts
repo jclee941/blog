@@ -5,7 +5,13 @@ import { z } from "zod";
 import { root } from "./sh";
 
 // Machine-consumed workflow values that decide where code runs and with what privileges.
-const Step = z.object({ uses: z.string().optional() }).loose();
+const Step = z
+  .object({
+    uses: z.string().optional(),
+    run: z.string().optional(),
+    with: z.record(z.string(), z.unknown()).optional(),
+  })
+  .loose();
 const Job = z
   .object({
     "runs-on": z.union([z.string(), z.array(z.string())]),
@@ -82,6 +88,27 @@ test("the blog runner registers a blog-specific label, never the sns or youtube 
 
 test("ci has a read-only token", () => {
   expect(byName.get("ci.yml")?.permissions).toEqual({ contents: "read" });
+});
+
+test("ci checks the WordPress files in the image job, the job that has Docker", () => {
+  const runs = (job: string) =>
+    (byName.get("ci.yml")?.jobs[job]?.steps ?? []).flatMap((s) => s.run ?? []);
+  expect(runs("image")).toContain(".cicd/wordpress-check.sh");
+  expect(runs("check")).toContain(".cicd/check.sh");
+  expect(runs("check")).not.toContain(".cicd/wordpress-check.sh");
+});
+
+test("every setup-bun step installs the Bun that package.json pins", () => {
+  const { engines } = z
+    .object({ engines: z.object({ bun: z.string() }) })
+    .parse(JSON.parse(readFileSync(join(root, "package.json"), "utf8")));
+  const steps = workflows.flatMap(([, wf]) =>
+    Object.values(wf.jobs).flatMap((j) =>
+      j.steps.filter((s) => s.uses?.startsWith("oven-sh/setup-bun@")),
+    ),
+  );
+  expect(steps.length).toBeGreaterThan(0);
+  for (const s of steps) expect(s.with?.["bun-version"]).toBe(engines.bun);
 });
 
 test("release may write only repository contents and packages", () => {
