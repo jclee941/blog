@@ -1,7 +1,7 @@
-# Default deny both ways; every allowed flow is listed below. Enforcement by the node's network
-# plugin has not been proven for this cluster (see docs in ops/README.md); the rules are written to
-# be correct if it is enforced and harmless if it is not. Pod ports are matched (NetworkPolicy sees
-# the pod port after Service translation): WordPress 80, MariaDB 3306.
+# Default deny both ways; every allowed flow is listed below. The node's network policy controller
+# (kube-router in k3s) enforces them: a flow no rule allows is dropped, as every daily run was
+# while a rule missed the model proxy's new pod port (2026-11-20). Pod ports are matched
+# (NetworkPolicy sees the pod port after Service translation): WordPress 80, MariaDB 3306.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -125,10 +125,11 @@ spec:
 ---
 # daily worker: public HTTPS (official sources, trends.google.com and the
 # news sites a trend links to; private ranges excluded), the in-cluster model proxy, and the
-# WordPress REST API. Nothing may connect to them. Policy sees the translated pod port, so every
-# backend Service ytauto-cpa:8317 has pointed at is listed: the core pod (8317), its compat sidecar
-# (8316) and, since 2026-11-21, the cpa-admission gateway pods (8080). LLM_BASE_URL uses the
-# Service's externalIP 192.168.50.220:8317, which kube-proxy translates to those same pods.
+# WordPress REST API. Nothing may connect to them. LLM_BASE_URL is the externalIP
+# 192.168.50.220:8317 of Service youtube/ytauto-cpa, which kube-proxy translates to a youtube pod
+# before policy runs. Which pods and ports serve it is the YouTube automation's choice: they moved
+# twice in a day (8317, 8316, then cpa-admission 8080; 2026-11-20/21) and each pinned rule stopped
+# every daily run, so the rule names only the namespace.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -150,21 +151,6 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: youtube
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: cpa-core
-      ports:
-        - { protocol: TCP, port: 8316 }
-        - { protocol: TCP, port: 8317 }
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: youtube
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: cpa-admission
-      ports:
-        - { protocol: TCP, port: 8080 }
     - to:
         - podSelector:
             matchLabels:

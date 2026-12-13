@@ -3,7 +3,9 @@
 # Idempotent: every step checks state first. Opinionated defaults (theme, comments, permalinks,
 # timezone, Site Kit activation) are applied once, recorded in option blog_setup_version, so later
 # changes made in wp-admin are not reverted by the next sync. Categories, the publisher account and
-# its application password are ensured on every run.
+# its application password are ensured on every run. Converting what an earlier version left behind
+# (an old site name or tagline) is one-time work as well: it goes inside that gate with a new
+# setup_version, never into a step that every later sync repeats.
 # No secret value is printed or passed on a command line: secrets are read from mounted files and
 # passed on stdin or in 0600 files under $work.
 set -eu
@@ -26,8 +28,6 @@ app_name=blog-automation
 setup_version=2
 site_name="오늘의 온도"
 tagline="청약 일정과 대출 금리, 생활경제 소식을 정리합니다"
-old_site_name="오늘의 키워드"
-old_tagline="오늘 많이 찾아본 검색어, 무슨 일인지 정리합니다"
 
 log() { printf 'wp-setup: %s\n' "$*"; }
 
@@ -110,14 +110,11 @@ fi
 
 current_tagline=$(wp option get blogdescription 2>/dev/null || true)
 case "$current_tagline" in
-"" | "Just another WordPress site" | "또 다른 워드프레스 사이트" | "$old_tagline" | "지금 가장 뜨거운 이야기를 차분하게 정리합니다")
+"" | "Just another WordPress site" | "또 다른 워드프레스 사이트")
 	wp option update blogdescription "$tagline"
 	log "updated blogdescription"
 	;;
 esac
-
-# The site was renamed from "오늘의 키워드"; only the old name is replaced, so a title set in wp-admin stays.
-[ "$(wp option get blogname)" != "$old_site_name" ] || wp option update blogname "$site_name" >/dev/null
 
 # WordPress's English default date format ("November 17, 2026") reads wrong in Korean; only that
 # default is replaced, so a format chosen in wp-admin stays.
@@ -301,14 +298,7 @@ foreach (['housing-subscription-schedule', 'housing-subscription-score', 'loan-c
 	}
 }
 blog_menu_order($main, $order);
-$subscribe = get_page_by_path('subscribe');
 $footer = blog_menu('푸터', 'bm_footer');
-// The footer has its own subscribe column, so the page this script once listed here is taken out.
-foreach (wp_get_nav_menu_items($footer) ?: [] as $existing) {
-	if ($subscribe instanceof WP_Post && $existing->object === 'page' && (int) $existing->object_id === (int) $subscribe->ID) {
-		wp_delete_post((int) $existing->ID, true);
-	}
-}
 foreach (['about', 'contact', 'privacy-policy'] as $slug) {
 	$page = get_page_by_path($slug);
 	if ($page instanceof WP_Post) {

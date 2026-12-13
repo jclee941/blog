@@ -1,5 +1,5 @@
 # Nothing may connect to the runner. DNS comes from the shared blog-allow-dns policy. The runner can call the API
-# (Terraform state and the tunnel Secret), and reach GitHub / registries over the network; cluster
+# (Terraform state and the tunnel Secret), and reach GitHub and GHCR on port 443; cluster
 # pod and service ranges are excluded from public egress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -19,11 +19,10 @@ spec:
             cidr: 192.168.50.220/32
       ports:
         - { protocol: TCP, port: 6443 }
-    # GitHub, npm and Cloudflare over HTTPS; the LAN registry on 443 and 5051.
+    # Port 443 only: GitHub (HTTPS, and git over SSH to ssh.github.com:443), GHCR, npm, Cloudflare.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except: [10.42.0.0/16, 10.43.0.0/16]
       ports:
         - { protocol: TCP, port: 443 }
-        - { protocol: TCP, port: 5051 }
