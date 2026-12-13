@@ -36,7 +36,7 @@ export class PermanentJobFailure extends WorkerError {
 }
 // A daily key may spend this many attempts on unusable model output before it fails for good.
 const MAX_OUTPUT_ATTEMPTS = 3;
-const PERIOD_LENGTH = { day: 10, hour: 13 } as const;
+const HOUR_PREFIX_LENGTH = 13;
 const LEASE_POLL_MS = 1000;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
   "article-too-short",
@@ -72,9 +72,9 @@ type RunInput = {
  */
 export const RUN_BUDGET_MS = { daily: 2_700_000, feeds: 600_000, opendata: 600_000 } as const;
 export const SHUTDOWN_MS = 300_000;
-/** The UTC day or hour that keys a scheduled daily run (`daily:<period>`) and names its article. */
+/** The Korean calendar day (`day`) or UTC hour (`hour`) keying a scheduled daily run. */
 export function publicationPeriod(instant: Date, unit: Settings["PUBLISH_PERIOD"]): string {
-  return instant.toISOString().slice(0, PERIOD_LENGTH[unit]);
+  return unit === "day" ? kstDay(instant) : instant.toISOString().slice(0, HOUR_PREFIX_LENGTH);
 }
 /** `stop` ends the run early (the CLI aborts it on SIGTERM); the writer lease is still released. */
 export async function run(input: RunInput, env: Settings, stop?: AbortSignal): Promise<string> {
@@ -192,7 +192,7 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
             input.command === "daily" &&
             input.key !== undefined &&
             !input.forceNew &&
-            publishedInPeriod(store, period) >= env.MAX_NEW_ARTICLES
+            publishedInPeriod(store, period, env.PUBLISH_PERIOD) >= env.MAX_NEW_ARTICLES
           ) {
             throw new WorkerError("daily-limit-reached");
           }
@@ -314,8 +314,14 @@ function dailyId(period: string, operatorKey: string | undefined): string {
     ? `daily-${timestamp}`
     : `daily-${timestamp}-${digest(operatorKey).slice(0, 12)}`;
 }
-function publishedInPeriod(store: BlogStore, period: string): number {
-  return store.content.listApproved().filter((a) => a.publishedAt.startsWith(period)).length;
+function publishedInPeriod(
+  store: BlogStore,
+  period: string,
+  unit: Settings["PUBLISH_PERIOD"],
+): number {
+  return store.content
+    .listApproved()
+    .filter((a) => publicationPeriod(new Date(a.publishedAt), unit) === period).length;
 }
 function isRetryable(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;

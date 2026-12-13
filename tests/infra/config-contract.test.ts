@@ -4,6 +4,7 @@ import { z } from "zod";
 import { EnvSchema, type Settings } from "../../automation/config";
 import { kstDay } from "../../automation/digest";
 import { publicationPeriod, RUN_BUDGET_MS, SHUTDOWN_MS } from "../../automation/worker";
+import { shSync } from "../ci/sh";
 
 // Each worker setting has one owner: a code default in automation/config.ts, a line of
 // deploy/k3s/worker.env (ConfigMap blog-env), or a Job's own container env where Jobs differ. Values
@@ -137,12 +138,9 @@ function imageEnv(): Readonly<Record<string, string>> {
 }
 
 function render(): unknown[] {
-  const result = Bun.spawnSync(["kubectl", "kustomize", "deploy/k3s"], {
-    cwd: root,
-    stdin: "ignore",
-  });
-  if (result.exitCode !== 0) throw new Error(`kubectl kustomize: ${result.stderr.toString()}`);
-  const parsed: unknown = Bun.YAML.parse(result.stdout.toString());
+  const result = shSync(["kubectl", "kustomize", "deploy/k3s"]);
+  if (result.code !== 0) throw new Error(`kubectl kustomize: ${result.err}`);
+  const parsed: unknown = Bun.YAML.parse(result.out);
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
@@ -392,6 +390,7 @@ describe("cadence", () => {
     const runs = starts(daily);
     for (const start of runs) {
       expect(period(start + span(daily) - 1), new Date(start).toISOString()).toBe(period(start));
+      if (PUBLISH_PERIOD === "day") expect(period(start)).toBe(kstDay(new Date(start)));
     }
     expect(new Set(runs.map(period)).size).toBe(runs.length);
   });

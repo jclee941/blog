@@ -104,6 +104,7 @@ export const EnvSchema = z.object({
   SLACK_DIR: z.string().default("/run/secrets/blog-slack"),
   SLACK_API_URL: HttpUrlSchema.default("https://slack.com/api"),
 });
+export const ENV_KEYS: readonly string[] = Object.keys(EnvSchema.shape);
 export type Settings = z.infer<typeof EnvSchema>;
 export function settings(env: NodeJS.ProcessEnv = process.env): Settings {
   return EnvSchema.parse(env);

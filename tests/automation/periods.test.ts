@@ -64,6 +64,44 @@ test("day mode keeps the daily key and article identity across hours", async () 
   expect(f.wp.posts).toHaveLength(1);
 });
 
+test("day mode keys runs by Korean calendar day across the 07:10 KST slot and daytime retries", async () => {
+  const f = await fixture();
+  const env = { ...f.env, PUBLISH_PERIOD: "day" as const };
+  onTestFinished(() => setSystemTime());
+  // 2026-11-17 07:10 KST (UTC 22:10 on 2026-11-16): publishes daily:2026-11-17.
+  setSystemTime(new Date("2026-11-16T22:10:00.000Z"));
+  const first = await run({ command: "daily" }, env);
+  // 2026-11-17 08:30 KST (same KST day, before 09:00 KST): replays the same run.
+  setSystemTime(new Date("2026-11-16T23:30:00.000Z"));
+  expect(await run({ command: "daily" }, env)).toBe(first);
+  // 2026-11-17 10:00 KST (next UTC date 2026-11-17T01:00Z, still same KST day): still replays
+  // and enforces the daily limit against the KST-day post.
+  setSystemTime(new Date("2026-11-17T01:00:00.000Z"));
+  expect(await run({ command: "daily" }, env)).toBe(first);
+  const limited = await run({ command: "daily", key: "daytime-op" }, env).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(limited).toMatchObject({ code: "daily-limit-reached" });
+  // 2026-11-18 07:10 KST (next KST day): publishes a distinct article daily-2026-11-18.
+  setSystemTime(new Date("2026-11-17T22:10:00.000Z"));
+  f.state.revision = "next-kst-day";
+  f.state.slug = "next-kst-day-guide";
+  const second = await run({ command: "daily" }, env);
+  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
+  expect(
+    store.content
+      .listApproved()
+      .map((a) => String(a.id))
+      .toSorted(),
+  ).toEqual(["daily-2026-11-17", "daily-2026-11-18"]);
+  expect([
+    store.jobs.get("daily:2026-11-17")?.result,
+    store.jobs.get("daily:2026-11-18")?.result,
+  ]).toEqual([first, second]);
+  expect(f.wp.posts).toHaveLength(2);
+});
+
 test("hourly operator limits reset next hour and --force-new bypasses only the period limit", async () => {
   const f = await fixture();
   const env = { ...f.env, PUBLISH_PERIOD: "hour" as const };
