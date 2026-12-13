@@ -11,8 +11,10 @@ metadata:
     app.kubernetes.io/name: blog
     app.kubernetes.io/component: cloudflared
 spec:
+  # Two connectors on the same tunnel token (cloudflared supports replicas): a rolling update
+  # replaces one at a time, so the tunnel never loses its last connection.
   serviceName: blog-cloudflared
-  replicas: 1
+  replicas: 2
   podManagementPolicy: Parallel
   updateStrategy:
     type: RollingUpdate

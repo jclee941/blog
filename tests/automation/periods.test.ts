@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BlogStore } from "../../src/core";
 import { settings } from "../../automation/config";
 import { run } from "../../automation/worker";
+import { spawnCli } from "./cli-process";
 import { fixture } from "./fixture";
 
 test("scheduled runs in different UTC hours publish distinct articles", async () => {
@@ -103,17 +104,7 @@ test("unknown publication periods fail the environment boundary", () => {
 test("an empty trend feed exits the daily CLI successfully with a clear skipped result", async () => {
   const f = await fixture();
   f.state.feed = "<rss><channel><title>검색 동향</title></channel></rss>";
-  const child = Bun.spawn([process.execPath, "automation/cli.ts", "daily"], {
-    env: {
-      ...process.env,
-      ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-      TOPIC_MODE: "trends",
-      PUBLISH_PERIOD: "hour",
-    },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const child = spawnCli(["daily"], f.env, { TOPIC_MODE: "trends", PUBLISH_PERIOD: "hour" });
   const output = await new Response(child.stdout).text();
   const diagnostic = await new Response(child.stderr).text();
   expect({ exitCode: await child.exited, diagnostic }).toEqual({ exitCode: 0, diagnostic: "" });

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { shSync } from "../ci/sh";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -206,13 +207,9 @@ function parseDocs(yaml: string): Doc[] {
 }
 
 function render(path: string): Doc[] {
-  const result = Bun.spawnSync(["kubectl", "kustomize", path], {
-    cwd: root,
-    env: process.env,
-    stdin: "ignore",
-  });
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
-  return parseDocs(result.stdout.toString());
+  const result = shSync(["kubectl", "kustomize", path], { cwd: root });
+  expect(result.code, result.err).toBe(0);
+  return parseDocs(result.out);
 }
 
 function select<T extends z.ZodType>(docs: Doc[], kind: string, schema: T): z.output<T>[] {
@@ -414,8 +411,22 @@ describe("blog runtime", () => {
     expect(setup.metadata.name).toBe("blog-wp-setup");
   });
 
-  test("WordPress is a single-pod StatefulSet on port 80 with probes and only the port sysctl", () => {
-    expect(wordpress.spec.replicas).toBe(1);
+  // #173 gave every always-on pod a fixed name; with a single replica each config rollout was then
+  // an outage (seven in the week to 2026-12-12). Only a workload with its own volumeClaimTemplates
+  // data may run alone, and a replicated pod that mounts a ReadWriteOnce claim stays on one node.
+  test("stateless always-on workloads keep a Ready pod through a rolling update", () => {
+    for (const s of statefulSets) {
+      const name = s.metadata.name;
+      if (s.spec.volumeClaimTemplates.length > 0) continue;
+      expect(s.spec.replicas, name).toBeGreaterThanOrEqual(2);
+      expect(s.spec.updateStrategy?.type, name).toBe("RollingUpdate");
+      const pod = s.spec.template.spec;
+      if (pod.volumes.some((v) => v.persistentVolumeClaim !== undefined))
+        expect(pod.nodeSelector["kubernetes.io/hostname"], name).toBeDefined();
+    }
+  });
+
+  test("WordPress is a StatefulSet on port 80 with probes and only the port sysctl", () => {
     expect(wordpress.spec.serviceName).toBe("blog-wordpress");
     expect(wordpress.spec.podManagementPolicy).toBe("Parallel");
     expect(wordpress.spec.updateStrategy?.type).toBe("RollingUpdate");
@@ -470,11 +481,40 @@ describe("blog runtime", () => {
     }
   });
 
-  test("blog-hardening cache control evaluates every public, private, interactive and sitemap edge case", () => {
+  test("Apache runs no more workers than the WordPress memory limit holds", () => {
+    // apache-blog.conf defines the worker and base budgets its bound was derived from.
+    const conf = configMap("blog-wordpress-apache").data["apache-blog.conf"] ?? "";
+    const values = (name: string) =>
+      [...conf.matchAll(new RegExp(`^[ \\t]*${name}[ \\t]+(.+?)[ \\t]*$`, "gm"))].map(
+        (m) => m[1] ?? "",
+      );
+    const number = (name: string) => Number(only(values(name), name));
+    const defined = (name: string) =>
+      Number(
+        only(
+          values("Define").filter((v) => v.startsWith(`${name} `)),
+          name,
+        ).slice(name.length + 1),
+      );
+    const workers = number("MaxRequestWorkers");
+    const perWorker = defined("BLOG_WORKER_MIB");
+    const base = defined("BLOG_BASE_MIB");
+    for (const n of [workers, perWorker, base]) expect(Number.isInteger(n) && n > 0).toBe(true);
+    // ServerLimit caps MaxRequestWorkers; keeping them equal makes a raise touch both.
+    expect(number("ServerLimit")).toBe(workers);
+    const c = only(wordpress.spec.template.spec.containers, "wordpress container");
+    const limit = String(c.resources.limits?.["memory"]);
+    const quantity = /^(\d+)(Mi|Gi)$/.exec(limit);
+    expect(quantity, `memory limit ${limit}`).not.toBeNull();
+    const limitMiB = Number(quantity?.[1]) * (quantity?.[2] === "Gi" ? 1024 : 1);
+    expect(workers * perWorker + base).toBeLessThanOrEqual(limitMiB);
+  });
+
+  // blog_public_cache_control() and its wp_headers filter run in
+  // tests/wordpress/blog-hardening.test.php.
+  test("the edge-cached pages are exactly the closed-comment pages wp-setup.sh manages", () => {
     const php = configMap("blog-wordpress-mu-plugins").data["blog-hardening.php"] ?? "";
     const setupSh = configMap("blog-wordpress-scripts").data["wp-setup.sh"] ?? "";
-
-    // 1. Explicit allow-list stays synchronized with wp-setup.sh closed-comment pages (never contact).
     const allowMatch = /const BLOG_CACHEABLE_PAGES = \[([\s\S]*?)\];/.exec(php);
     expect(allowMatch).not.toBeNull();
     const cacheablePages = [...(allowMatch?.[1] ?? "").matchAll(/'([a-z0-9-]+)'/g)].map(
@@ -487,238 +527,6 @@ describe("blog runtime", () => {
       .map((m) => m[1] ?? "");
     expect(cacheablePages.toSorted()).toEqual(setupClosedPages.toSorted());
     expect(cacheablePages).not.toContain("contact");
-
-    // 2. Context keys read by blog_public_cache_control() must exactly match keys passed by the
-    // dedicated wp_headers cache callback (matching per-callback so an earlier wp_headers filter
-    // cannot mask a typo in the hook name).
-    const fnMatch =
-      /function blog_public_cache_control\(array \$context\): \?string \{([\s\S]*?)\n\}/.exec(php);
-    expect(fnMatch).not.toBeNull();
-    const fnBody = fnMatch?.[1] ?? "";
-    const wpHeaderCallbacks = [
-      ...php.matchAll(/add_filter\('wp_headers',\s*function \(\$headers\) \{([\s\S]*?)\n\}\);/g),
-    ].map((m) => m[1] ?? "");
-    const cacheCallbacks = wpHeaderCallbacks.filter((body) =>
-      body.includes("blog_public_cache_control(["),
-    );
-    expect(cacheCallbacks).toHaveLength(1);
-    const callerBody = cacheCallbacks[0] ?? "";
-    const argBlock = /blog_public_cache_control\(\[([\s\S]*?)\]\);/.exec(callerBody)?.[1] ?? "";
-    const readKeys = new Set(
-      [...fnBody.matchAll(/\$context\['([a-z0-9_]+)'\]/g)].map((m) => m[1] ?? ""),
-    );
-    const passedKeys = new Set(
-      [...argBlock.matchAll(/^\s*'([a-z0-9_]+)'\s*=>/gm)].map((m) => m[1] ?? ""),
-    );
-    expect([...readKeys].toSorted()).toEqual([...passedKeys].toSorted());
-    expect(callerBody).toContain("$headers['Cache-Control'] = $cacheControl;");
-    expect(callerBody).toContain("strcasecmp((string) $name, 'Cache-Control') === 0");
-    expect(callerBody).toContain("$sitemap = get_query_var('sitemap');");
-    expect(callerBody).toContain("$stylesheet = get_query_var('sitemap-stylesheet');");
-    expect(callerBody).toContain(
-      "$isSitemapStylesheet = is_string($stylesheet) && $stylesheet !== '';",
-    );
-    expect(callerBody).toContain("'logged_in' => is_user_logged_in(),");
-    expect(callerBody).toContain("'query_string' => (string) ($_SERVER['QUERY_STRING'] ?? ''),");
-    expect(callerBody).toContain("'is_sitemap_stylesheet' => $isSitemapStylesheet,");
-    expect(callerBody).toContain(
-      "'is_sitemap' => is_string($sitemap) && $sitemap !== '' && !$isSitemapStylesheet,",
-    );
-    expect(callerBody).toContain("'comments_open' => comments_open(),");
-    expect(callerBody).toContain("'is_hub_tag' => is_tag() && blog_hub_term() !== null,");
-    expect(callerBody).toContain("in_array($queried->post_name, BLOG_CACHEABLE_PAGES, true)");
-    expect(callerBody).toContain("$queried->post_parent === 0");
-    expect(callerBody).toContain(
-      "'has_password' => $queried instanceof WP_Post && $queried->post_password !== ''",
-    );
-
-    // 3. Parse and evaluate the actual PHP branches of blog_public_cache_control() directly.
-    type CacheContext = Readonly<Record<string, boolean | string>>;
-    const stripComments = fnBody.replace(/\/\/[^\n]*/g, "");
-    const statements: Array<{ readonly cond: string | null; readonly ret: string }> = [];
-    let pos = 0;
-    const skipWs = () => {
-      while (pos < stripComments.length && /\s/.test(stripComments[pos] ?? "")) pos++;
-    };
-    const readBalanced = (open: string, close: string): string => {
-      if (stripComments[pos] !== open) {
-        throw new Error(`Expected '${open}' at offset ${pos}`);
-      }
-      pos++;
-      const start = pos;
-      let depth = 1;
-      let inStr = false;
-      while (pos < stripComments.length && depth > 0) {
-        const ch = stripComments[pos] ?? "";
-        if (ch === "'" && stripComments[pos - 1] !== "\\") inStr = !inStr;
-        else if (!inStr) {
-          if (ch === open) depth++;
-          else if (ch === close) depth--;
-        }
-        pos++;
-      }
-      if (depth !== 0) throw new Error(`Unclosed '${open}'`);
-      return stripComments.slice(start, pos - 1).trim();
-    };
-    while (pos < stripComments.length) {
-      skipWs();
-      if (pos >= stripComments.length) break;
-      if (stripComments.startsWith("if", pos)) {
-        pos += 2;
-        skipWs();
-        const cond = readBalanced("(", ")");
-        skipWs();
-        const block = readBalanced("{", "}");
-        const retMatch = /^return\s+([\s\S]+);$/.exec(block);
-        if (!retMatch?.[1]) throw new Error(`Unsupported if-block body: ${block}`);
-        statements.push({ cond, ret: retMatch[1].trim() });
-      } else if (stripComments.startsWith("return", pos)) {
-        pos += 6;
-        const semi = stripComments.indexOf(";", pos);
-        if (semi < 0) throw new Error("Missing semicolon after return");
-        statements.push({ cond: null, ret: stripComments.slice(pos, semi).trim() });
-        pos = semi + 1;
-      } else {
-        throw new Error(`Unsupported PHP statement near: ${stripComments.slice(pos, pos + 40)}`);
-      }
-    }
-    expect(statements.length).toBeGreaterThanOrEqual(5);
-
-    const evalBool = (rawExpr: string, ctx: CacheContext): boolean => {
-      const expr = rawExpr.trim();
-      const splitTop = (op: "||" | "&&"): string[] => {
-        const parts: string[] = [];
-        let depth = 0;
-        let inStr = false;
-        let start = 0;
-        for (let i = 0; i < expr.length; i++) {
-          const ch = expr[i] ?? "";
-          if (ch === "'" && expr[i - 1] !== "\\") inStr = !inStr;
-          else if (!inStr) {
-            if (ch === "(" || ch === "[") depth++;
-            else if (ch === ")" || ch === "]") depth--;
-            else if (depth === 0 && expr.slice(i, i + 2) === op) {
-              parts.push(expr.slice(start, i));
-              i++;
-              start = i + 1;
-            }
-          }
-        }
-        parts.push(expr.slice(start));
-        return parts;
-      };
-      const orParts = splitTop("||");
-      if (orParts.length > 1) return orParts.some((p) => evalBool(p, ctx));
-      const andParts = splitTop("&&");
-      if (andParts.length > 1) return andParts.every((p) => evalBool(p, ctx));
-      if (expr.startsWith("(") && expr.endsWith(")")) {
-        let depth = 0;
-        let wrapsAll = true;
-        for (let i = 0; i < expr.length - 1; i++) {
-          if (expr[i] === "(") depth++;
-          else if (expr[i] === ")") {
-            depth--;
-            if (depth === 0) {
-              wrapsAll = false;
-              break;
-            }
-          }
-        }
-        if (wrapsAll) return evalBool(expr.slice(1, -1), ctx);
-      }
-      if (expr.startsWith("!")) return !evalBool(expr.slice(1), ctx);
-      const emptyMatch = /^empty\(\$context\['([a-z0-9_]+)'\]\)$/.exec(expr);
-      if (emptyMatch?.[1]) return !ctx[emptyMatch[1]];
-      const nonEmptyStrMatch = /^\(\$context\['([a-z0-9_]+)'\]\s*\?\?\s*''\)\s*!==\s*''$/.exec(
-        expr,
-      );
-      if (nonEmptyStrMatch?.[1]) return String(ctx[nonEmptyStrMatch[1]] ?? "") !== "";
-      const inArrayMatch =
-        /^in_array\(\$context\['([a-z0-9_]+)'\]\s*\?\?\s*'',\s*\[([^\]]+)\],\s*true\)$/.exec(expr);
-      if (inArrayMatch?.[1] && inArrayMatch[2]) {
-        const vals = [...inArrayMatch[2].matchAll(/'([^']*)'/g)].map((m) => m[1] ?? "");
-        return vals.includes(String(ctx[inArrayMatch[1]] ?? ""));
-      }
-      throw new Error(`Unsupported PHP boolean expression: ${expr}`);
-    };
-
-    const evalReturn = (rawRet: string, ctx: CacheContext): string | null => {
-      if (rawRet === "null") return null;
-      const lit = /^'([^']*)'$/.exec(rawRet);
-      if (lit?.[1] !== undefined) return lit[1];
-      const ternary = /^([\s\S]+?)\s*\?\s*'([^']*)'\s*:\s*null$/.exec(rawRet);
-      if (ternary?.[1] && ternary[2] !== undefined) {
-        return evalBool(ternary[1], ctx) ? ternary[2] : null;
-      }
-      throw new Error(`Unsupported PHP return expression: ${rawRet}`);
-    };
-
-    const evalPolicy = (overrides: Partial<Record<string, boolean | string>>): string | null => {
-      const ctx: Record<string, boolean | string> = {
-        has_cache_control: false,
-        logged_in: false,
-        method: "GET",
-        is_feed: false,
-        is_archive: false,
-        is_search: false,
-        is_singular: false,
-        is_comment_feed: false,
-        query_string: "",
-        is_404: false,
-        password_required: false,
-        has_password: false,
-        is_sitemap_stylesheet: false,
-        is_sitemap: false,
-        is_front_page: false,
-        is_home: false,
-        is_category: false,
-        is_post: false,
-        is_cacheable_page: false,
-        comments_open: false,
-        is_hub_tag: false,
-        ...overrides,
-      };
-      for (const stmt of statements) {
-        if (stmt.cond === null || evalBool(stmt.cond, ctx)) {
-          return evalReturn(stmt.ret, ctx);
-        }
-      }
-      return null;
-    };
-
-    const HTML_CC =
-      "public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400";
-    const SITEMAP_CC = "public, max-age=300, stale-if-error=86400";
-
-    // Allow-listed public targets
-    expect(evalPolicy({ is_cacheable_page: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_cacheable_page: true, method: "HEAD" })).toBe(HTML_CC);
-    expect(evalPolicy({ is_hub_tag: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_sitemap: true })).toBe(SITEMAP_CC);
-    expect(evalPolicy({ is_post: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_home: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_front_page: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_category: true })).toBe(HTML_CC);
-    expect(evalPolicy({ is_feed: true })).toBe("public, max-age=300");
-
-    // Safety exclusions (must return null)
-    expect(evalPolicy({})).toBeNull(); // unlisted page or non-hub tag
-    expect(evalPolicy({ is_cacheable_page: true, comments_open: true })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, has_cache_control: true })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, logged_in: true })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, method: "POST" })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, query_string: "region=서울" })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, password_required: true })).toBeNull();
-    expect(evalPolicy({ is_cacheable_page: true, has_password: true })).toBeNull();
-    expect(evalPolicy({ is_post: true, has_password: true })).toBeNull();
-    expect(evalPolicy({ is_home: true, is_404: true })).toBeNull();
-    expect(evalPolicy({ is_home: true, is_search: true })).toBeNull();
-    // WP 7.1.4 sets sitemap-stylesheet without sitemap and can leave is_home=true.
-    expect(evalPolicy({ is_sitemap_stylesheet: true, is_home: true })).toBeNull();
-    expect(evalPolicy({ is_sitemap_stylesheet: true, is_sitemap: true })).toBeNull();
-    expect(evalPolicy({ is_sitemap: true, query_string: "sitemap=index" })).toBeNull();
-    expect(evalPolicy({ is_sitemap: true, logged_in: true })).toBeNull();
-    expect(evalPolicy({ is_feed: true, is_archive: true })).toBeNull();
   });
 
   test("WordPress SEO, sitemap, opendata IndexNow, and internal tool linking invariants stay intact", () => {
@@ -784,7 +592,9 @@ describe("blog runtime", () => {
     expect(opendata).toContain("'housing-subscription-score'");
     expect(opendata).toContain("'loan-calculator'");
 
-    // Related posts exclude noindex categories, tag titles use filtered found_posts, tool CTA classifies accurately, and footer links tools.
+    // Related posts exclude noindex categories, tag titles use filtered found_posts, the tool CTA
+    // and footer keep their markup (tests/wordpress/blog-magazine.test.php runs the CTA's story
+    // classification).
     const relatedFn =
       /function bm_related_ids\(int \$current\): array \{([\s\S]*?)\n\}/.exec(magazine)?.[1] ?? "";
     expect(relatedFn).toContain("blog_unindexed_exclusion()");
@@ -792,64 +602,6 @@ describe("blog runtime", () => {
     expect(magazine).toContain("$wp_query->found_posts");
     expect(magazine).toContain('class="bm-tool-cta"');
     expect(magazine).toContain('aria-label="청약·대출 도구"');
-
-    // Parse and evaluate bm_article_tool() regex guards directly against real edge cases.
-    const toolFn =
-      /function bm_article_tool\(string \$subject\): \?array \{([\s\S]*?)\n\}/.exec(
-        magazine,
-      )?.[1] ?? "";
-    const returnSlugs = [...toolFn.matchAll(/return \['([a-z-]+)'/g)].map((m) => m[1] ?? "");
-    expect(returnSlugs).toEqual([
-      "housing-subscription-score",
-      "housing-subscription-schedule",
-      "loan-calculator",
-    ]);
-    const matches = [...toolFn.matchAll(/preg_match\('([^']+)'/g)].map((m) => m[1] ?? "");
-    expect(matches.length).toBe(6);
-    const [scoreRe, ipoGuardRe, strongHousingRe, housingActionRe, housingSubjectRe, loanRe] =
-      matches.map((p) => {
-        const flags = p.endsWith("/iu") ? "iu" : "u";
-        return new RegExp(p.replace(/^\/|\/[a-z]*$/gi, ""), flags);
-      });
-    if (
-      !scoreRe ||
-      !ipoGuardRe ||
-      !strongHousingRe ||
-      !housingActionRe ||
-      !housingSubjectRe ||
-      !loanRe
-    ) {
-      throw new Error("expected 6 regexes in bm_article_tool");
-    }
-    const classifyTool = (subject: string): string | null => {
-      if (scoreRe.test(subject)) return "housing-subscription-score";
-      if (
-        !ipoGuardRe.test(subject) &&
-        (strongHousingRe.test(subject) ||
-          (housingActionRe.test(subject) && housingSubjectRe.test(subject)))
-      ) {
-        return "housing-subscription-schedule";
-      }
-      if (loanRe.test(subject)) return "loan-calculator";
-      return null;
-    };
-    const toolCases: ReadonlyArray<readonly [string, string | null]> = [
-      ["청약 가점 계산 기준 안내", "housing-subscription-score"],
-      ["산업단지 인근 아파트 500세대 일반분양", "housing-subscription-schedule"],
-      ["호반써밋 에디션 위례 견본주택, 개관 3일간 6000여 명 방문", "housing-subscription-schedule"],
-      ["디에이치 반포124 분양가 3.3㎡당 9768만원…분상제 최고", "housing-subscription-schedule"],
-      ["디에이치 반포124, 12월 1801가구 일반분양", "housing-subscription-schedule"],
-      ["상가 일반분양 공고", null],
-      ["유기견 분양가 논란", null],
-      ["앤트로픽 상장 청약 7배 몰려, 공모가 78달러 넘길까", null],
-      ["화성시, 송산그린시티 국가산단 9필지 우선 분양 추천 공모", null],
-      ["폭설 피해 농가에 면세유 특별 공급", null],
-      ["신혼부부 아파트 특별공급 접수 시작", "housing-subscription-schedule"],
-      ["사잇돌대출 카드·캐피탈사 확대, 연 3500억 원 추가 공급", "loan-calculator"],
-    ];
-    for (const [title, expectedTool] of toolCases) {
-      expect(classifyTool(title), title).toBe(expectedTool);
-    }
   });
 
   test("configured feeds omit every category excluded by TOPIC_EXCLUDE", () => {
@@ -866,8 +618,7 @@ describe("blog runtime", () => {
     expect(feeds.filter((feed) => excluded.has(feed.category))).toEqual([]);
   });
 
-  test("Cloudflared is a single-pod StatefulSet on metrics port 2000", () => {
-    expect(cloudflared.spec.replicas).toBe(1);
+  test("Cloudflared is a StatefulSet on metrics port 2000", () => {
     expect(cloudflared.spec.serviceName).toBe("blog-cloudflared");
     expect(cloudflared.spec.podManagementPolicy).toBe("Parallel");
     expect(cloudflared.spec.updateStrategy?.type).toBe("RollingUpdate");

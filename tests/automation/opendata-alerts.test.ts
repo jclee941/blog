@@ -1,5 +1,6 @@
 import { expect, setSystemTime, test } from "bun:test";
 import { run } from "../../automation/worker";
+import { spawnCli } from "./cli-process";
 import { fixture } from "./fixture";
 import { DIDIMDOL, JEONSE, didimdol, jeonse, refusal, stocked } from "./opendata-samples";
 import { slack } from "./slack-fixture";
@@ -73,15 +74,9 @@ test("the opendata CLI retries rejected Slack alerts across runs, even when the 
   const response = { files: true, status: 200, ok: false };
   const s = await slack(response);
   const cli = async () => {
-    const child = Bun.spawn([process.execPath, "automation/cli.ts", "opendata"], {
-      env: {
-        ...process.env,
-        ...Object.fromEntries(Object.entries(f.env).map(([key, value]) => [key, String(value)])),
-        SLACK_DIR: s.env.SLACK_DIR,
-        SLACK_API_URL: s.env.SLACK_API_URL,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
+    const child = spawnCli(["opendata"], f.env, {
+      SLACK_DIR: s.env.SLACK_DIR,
+      SLACK_API_URL: s.env.SLACK_API_URL,
     });
     const [exit, stdout, stderr] = await Promise.all([
       child.exited,
