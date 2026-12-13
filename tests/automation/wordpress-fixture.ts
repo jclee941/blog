@@ -49,6 +49,19 @@ const DATA_BLOCKS: readonly string[] =
     )
     ?.groups?.["names"]?.match(/[a-z-]+/g) ?? [];
 
+const SEED_CATEGORIES: readonly Term[] = (() => {
+  const php = readFileSync(
+    new URL("../../deploy/k3s/wordpress/blog-hardening.php", import.meta.url),
+    "utf8",
+  );
+  const block = /const BLOG_CATEGORIES = \[([\s\S]*?)\n\];/.exec(php)?.[1] ?? "";
+  const categories = [...block.matchAll(/'([a-z-]+)'\s*=>\s*\[\s*'name'\s*=>\s*'([^']+)'/g)].map(
+    ([, slug = "", name = ""], index) => ({ id: index + 1, name, slug }),
+  );
+  if (categories.length === 0) throw new Error("BLOG_CATEGORIES not found in blog-hardening.php");
+  return categories;
+})();
+
 /**
  * In-memory WordPress REST subset behind Basic auth: wp/v2 posts, categories, tags, users/me and the
  * site's own blog/v1 data blocks.
@@ -59,8 +72,6 @@ export function wordpressFixture(credentials: {
 }) {
   const state = {
     authorized: true,
-    // An author-role account may not create categories.
-    forbidCategoryCreate: false,
     // Store the next created post, then answer 500 as if the response were lost.
     loseNextCreateResponse: false,
     failMediaLookup: false,
@@ -70,7 +81,7 @@ export function wordpressFixture(credentials: {
     posts: [] as FixturePost[],
     // HTML of every stored data block, by name.
     data: {} as Record<string, string>,
-    categories: [{ id: 7, name: "자동화", slug: "jadonghwa" }] as Term[],
+    categories: SEED_CATEGORIES.map((c) => ({ ...c })),
     tags: [{ id: 3, name: "Kubernetes", slug: "kubernetes" }] as Term[],
     nextId: 100,
   };
@@ -124,7 +135,7 @@ export function wordpressFixture(credentials: {
         const search = url.searchParams.get("search")?.toLowerCase() ?? "";
         return json(terms.filter((t) => t.name.toLowerCase().includes(search)));
       }
-      if (taxonomy === "categories" && state.forbidCategoryCreate) {
+      if (taxonomy === "categories") {
         return json({ code: "rest_cannot_create" }, 403);
       }
       const input = TermInputSchema.parse(await req.json());

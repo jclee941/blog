@@ -4,6 +4,13 @@
 // describes the request WordPress resolved with wp_test_request(); every conditional tag, query
 // var and visitor state it leaves out is false or empty.
 
+if (!defined('HOUR_IN_SECONDS')) {
+	define('HOUR_IN_SECONDS', 3600);
+}
+if (!defined('DAY_IN_SECONDS')) {
+	define('DAY_IN_SECONDS', 86400);
+}
+
 final class WP_Post {
 	public $ID = 0;
 	public $post_type = 'post';
@@ -179,4 +186,20 @@ function comments_open($post = null) {
 function post_password_required($post = null) {
 	global $wp_test_request;
 	return $wp_test_request['password_required'];
+}
+
+function wp_strip_all_tags($text, $remove_breaks = false) {
+	if (is_null($text)) {
+		return '';
+	}
+	$text = preg_replace('@<(script|style)[^>]*?>.*?</\\1>@si', '', (string) $text);
+	$text = strip_tags((string) $text);
+	if ($remove_breaks) {
+		$text = (string) preg_replace('/[\r\n\t ]+/', ' ', $text);
+	}
+	return trim($text);
+}
+
+function wp_json_encode($value, int $flags = 0, int $depth = 512) {
+	return json_encode($value, $flags, $depth);
 }

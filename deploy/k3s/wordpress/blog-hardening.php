@@ -102,9 +102,33 @@ function blog_plain_text(string $html): string {
 	return html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
+// Single housing/loan/IPO intent classifier shared by CTA selection, housing related-post
+// filtering, and empty-search/404 page suggestions.
+function blog_is_ipo_text(string $text): bool {
+	return preg_match('/공모주|공모\s*청약|상장\s*청약|\bIPO\b|증거금/iu', $text) === 1;
+}
+
+function blog_finance_intent(string $text): ?string {
+	if (blog_is_ipo_text($text)) {
+		return null;
+	}
+	if (preg_match('/(?:청약|당첨)\s*가점/u', $text) === 1) {
+		return 'score';
+	}
+	if (preg_match('/청약홈|견본\s*주택|모델\s*하우스|아파트\s*분양|공공\s*분양|분양가\s*상한제|분상제|입주자\s*모집/u', $text) === 1
+		|| (preg_match('/청약|분양(?!가)|일반\s*분양|재공급|특별\s*공급/u', $text) === 1
+			&& preg_match('/아파트|공동\s*주택|민영\s*주택|공공\s*주택|주택|주거|주거\s*단지|아파트\s*단지|분양\s*단지|브랜드\s*단지|세대|가구|무주택|계약\s*취소|재건축|재개발/u', $text) === 1)) {
+		return 'schedule';
+	}
+	if (preg_match('/주담대|(?:주택\s*(?:담보\s*)?|전세\s*(?:자금\s*)?|디딤돌\s*|버팀목\s*|신생아\s*특례\s*|사잇돌\s*|신용\s*|가계\s*)대출|보금자리론|햇살론|대출\s*(?:금리|이자|상환|원리금|부담)|(?:월|추가)\s*상환액/u', $text) === 1) {
+		return 'loan';
+	}
+	return null;
+}
+
 // Tags with at least BLOG_HUB_MIN_POSTS indexable posts, as term id => that number. Posts in
-// BLOG_UNINDEXED_CATEGORIES do not count: a tag made of match reports would be a hub of noindex
-// pages. One query for all tags, kept until a post or its terms change.
+// unindexed categories (BLOG_CATEGORIES indexed=false) do not count: a tag made of match reports
+// would be a hub of noindex pages. One query for all tags, kept until a post or its terms change.
 function blog_hub_counts(): array {
 	$cached = get_transient('blog_hub_counts');
 	if (is_array($cached)) {
@@ -249,7 +273,7 @@ add_filter('feed_links_show_comments_feed', '__return_false');
 add_filter('feed_links_extra_show_post_comments_feed', '__return_false');
 
 // Description, Open Graph / Twitter card (link previews in KakaoTalk, Naver, X) and JSON-LD:
-// NewsArticle with its breadcrumb on posts (every post explains a current news topic; Google article
+// Article with its breadcrumb on posts (every post explains a current news topic; Google article
 // rich results), CollectionPage with its breadcrumb and a canonical link on category archives and on
 // tag hubs, WebSite with a search action on the front page.
 add_action('wp_head', function () {
@@ -467,9 +491,73 @@ add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 // browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
 add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
+// Single category registry owned by the repository (wp-setup.sh creates/updates terms and
+// descriptions; manifests.test.ts verifies alignment with TS schemas and TOPIC_EXCLUDE).
+// - indexed: false keeps posts and archives out of search engines, home/search feeds and sitemaps.
+// - listed: false hides categories from navigation and taxonomy sitemaps (legacy 'automation'
+//   stays indexed at its archive URL while omitted from nav/sitemaps; 'digest' keeps its RSS).
+const BLOG_CATEGORIES = [
+	'developer-tools' => ['name' => '개발 도구', 'description' => '', 'indexed' => true, 'listed' => true],
+	'server-operation' => ['name' => '서버 운영', 'description' => '', 'indexed' => true, 'listed' => true],
+	'automation' => ['name' => '작업 자동화', 'description' => '', 'indexed' => true, 'listed' => false],
+	'trends' => ['name' => '트렌드', 'description' => '', 'indexed' => false, 'listed' => false],
+	'entertainment' => [
+		'name' => '연예',
+		'description' => '화제가 된 방송, 영화, 음악과 연예계 소식을 배경부터 차분하게 정리합니다.',
+		'indexed' => false,
+		'listed' => false,
+	],
+	'sports' => [
+		'name' => '스포츠',
+		'description' => '경기 결과와 이적, 대회 소식을 맥락과 함께 알기 쉽게 정리합니다.',
+		'indexed' => false,
+		'listed' => false,
+	],
+	'economy' => [
+		'name' => '경제',
+		'description' => '주택 청약·분양과 대출 금리, 부동산 세금, 물가와 생활금융 변화를 실용 정보 중심으로 정리합니다.',
+		'indexed' => true,
+		'listed' => true,
+	],
+	'society' => [
+		'name' => '사회',
+		'description' => '연금·정년·근로 기준과 복지 지원금 등 생활에 직접 닿는 제도 변화를 공식 자료와 함께 정리합니다.',
+		'indexed' => true,
+		'listed' => true,
+	],
+	'tech' => [
+		'name' => 'IT·과학',
+		'description' => '새로운 기술과 서비스, 과학 연구 소식을 어렵지 않게 풀어 정리합니다.',
+		'indexed' => false,
+		'listed' => false,
+	],
+	'life' => [
+		'name' => '생활·문화',
+		'description' => '날씨, 여행, 음식, 문화 행사처럼 일상과 맞닿은 이야기를 정리합니다.',
+		'indexed' => false,
+		'listed' => false,
+	],
+	'digest' => [
+		'name' => '하루 정리',
+		'description' => '하루 동안 올라온 글을 저녁마다 한 편으로 묶어 정리합니다.',
+		'indexed' => false,
+		'listed' => false,
+	],
+];
+
+const BLOG_NEWS_SITEMAP_WINDOW = 2 * DAY_IN_SECONDS;
+
+function blog_unindexed_categories(): array {
+	return array_keys(array_filter(BLOG_CATEGORIES, static fn (array $meta): bool => !$meta['indexed']));
+}
+
+function blog_unlisted_categories(): array {
+	return array_keys(array_filter(BLOG_CATEGORIES, static fn (array $meta): bool => !$meta['listed']));
+}
+
 function blog_sitemap_excluded_category_ids(): array {
 	$exclude = [(int) get_option('default_category')];
-	foreach (array_merge(BLOG_UNINDEXED_CATEGORIES, ['automation']) as $slug) {
+	foreach (blog_unlisted_categories() as $slug) {
 		$cat = get_category_by_slug($slug);
 		if ($cat instanceof WP_Term) {
 			$exclude[] = (int) $cat->term_id;
@@ -506,21 +594,14 @@ add_action('init', function () {
 	}
 }, 0);
 
-// Categories whose posts and archives stay out of the index and out of both sitemaps. The evening
-// digest repeats the day's article descriptions, a thin near-duplicate; its own feed
-// (/category/digest/feed/) is how readers subscribe and is left alone. Off-topic or thin legacy
-// categories (entertainment, sports, trends, tech, life) stay excluded (TOPIC_EXCLUDE) so
-// published posts remain readable at their direct URLs while staying out of search and sitemaps.
-const BLOG_UNINDEXED_CATEGORIES = ['digest', 'entertainment', 'sports', 'trends', 'tech', 'life'];
-
 function blog_is_unindexed_post(?WP_Post $post = null): bool {
-	return has_category(BLOG_UNINDEXED_CATEGORIES, $post);
+	return has_category(blog_unindexed_categories(), $post);
 }
 
 // Query arguments that leave those categories out. Empty when none of them exists yet.
 function blog_unindexed_exclusion(): array {
 	$ids = [];
-	foreach (BLOG_UNINDEXED_CATEGORIES as $slug) {
+	foreach (blog_unindexed_categories() as $slug) {
 		$category = get_category_by_slug($slug);
 		if ($category instanceof WP_Term) {
 			$ids[] = (int) $category->term_id;
@@ -656,7 +737,7 @@ function blog_news_sitemap(): string {
 		'orderby' => 'date',
 		'order' => 'DESC',
 		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
-		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
+		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - BLOG_NEWS_SITEMAP_WINDOW), 'inclusive' => true]],
 	] + blog_unindexed_exclusion());
 	$site = $xml(blog_plain_text((string) get_bloginfo('name')));
 	$out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -806,10 +887,10 @@ add_action('send_headers', function () {
 	header('Strict-Transport-Security: max-age=31536000');
 });
 
-// Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, BLOG_UNINDEXED_CATEGORIES) and
+// Thin listings (tags under BLOG_HUB_MIN_POSTS posts, date archives, unindexed categories) and
 // the posts in those categories stay out of the index; their links are still followed.
 add_filter('wp_robots', function ($robots) {
-	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(BLOG_UNINDEXED_CATEGORIES) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
+	if ((is_tag() && blog_hub_term() === null) || is_date() || is_category(blog_unindexed_categories()) || is_search() || is_404() || (is_singular('post') && blog_is_unindexed_post())) {
 		$robots['noindex'] = true;
 		$robots['follow'] = true;
 	}
@@ -882,7 +963,7 @@ function blog_sitemap_paths_for_post(WP_Post $post): array {
 		return ['/wp-sitemap.xml'];
 	}
 	$publishedAt = strtotime($post->post_date_gmt . ' UTC');
-	return $publishedAt !== false && $publishedAt >= (time() - 2 * DAY_IN_SECONDS)
+	return $publishedAt !== false && $publishedAt >= (time() - BLOG_NEWS_SITEMAP_WINDOW)
 		? ['/wp-sitemap.xml', '/news-sitemap.xml']
 		: ['/wp-sitemap.xml'];
 }
