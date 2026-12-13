@@ -8,8 +8,8 @@
 
 <!-- 제출 시 해당 `[x]` 항목만 남기고 미해당 빈 `[ ]` 줄은 삭제(무영향이면 `- [x] 없음: <근거>` 1줄만 유지). 비밀값 원문 금지 -->
 
-- [ ] 배포·이미지·인프라 <!-- `.dockerignore` 입력(`src/`, `automation/`, `prompts/`), `deploy/k3s/`, `infra/cloudflare/`, `.github/workflows/` -->
-- [ ] 데이터·출처·발행 계약 <!-- WordPress 슬러그 재시도·소유권, 스냅샷 인용 검증, `PROMPT_VERSIONS` -->
+- [ ] 배포·이미지·인프라 <!-- `.cicd/build.sh identity` 변경 여부(base 대비), `deploy/k3s/`, `infra/cloudflare/`, `.github/workflows/` -->
+- [ ] 데이터·출처·발행 계약 <!-- WordPress 슬러그 재시도·소유권, 스냅샷 인용 검증, 프롬프트·카테고리 계약 -->
 - [ ] 외부 API·권한·비밀값 <!-- Secret 키·권한·외부 모델/연동 경로 -->
 - [ ] 없음: <!-- 영향이 없는 근거 한 줄 -->
 

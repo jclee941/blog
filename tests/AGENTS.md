@@ -1,25 +1,25 @@
-# tests - five suites, each with its own harness
+# tests - six suites, each with its own harness
 
-**Why this file:** score 9 (33 files, own tsconfig, `fixture()` referenced 66x). Distinct domain:
-the suites drive real processes, real SQLite and rendered manifests, each through its own harness.
+Distinct domain: the suites drive real processes, real SQLite, rendered manifests, and PHP under the
+production WordPress images (`bunfig.toml` enforces `randomize = true` on every run).
 
 ## OVERVIEW
 
-`bun run test` runs everything; it needs `kubectl` (client-side kustomize) and `terraform` 1.15.8.
+`bun run test` runs everything; it needs `kubectl` (client-side kustomize) and `terraform` (`package.json` / `ci.yml` pin).
 
 ## WHERE TO LOOK
 
-| Suite        | Harness                                  | Notes                                                                            |
-| ------------ | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| `automation` | `fixture.ts`                             | One loopback `Bun.serve` plays model, sources, Trends, images, WordPress         |
-| `automation` | `wordpress-fixture.ts`                   | Wire-level REST subset; `wp.posts`, lost create/media responses                  |
-| `automation` | `google-news-fixture.ts`                 | RSS sections, article pages, batchexecute decode log                             |
-| `automation` | `opendata-fixture.ts`                    | data.go.kr: odcloud tables with `cond[...]` filters and pages, gateway documents |
-| `core`       | `fixtures.ts`                            | Real `BlogStore` on a temp dir; `clock.now` is the only clock                    |
-| `ci`         | `sh.ts` (`sh`, `must`, `root`)           | Spawns the `.cicd` shell scripts and reads workflow YAML                         |
-| `infra`      | `manifests.test.ts`                      | `kubectl kustomize` render of every root, Zod-parsed, then asserted              |
-| `domain`     | `run-terraform-tests.sh`, `*.tftest.hcl` | Mock-provider `terraform test` on a throwaway copy of `infra/cloudflare`         |
-| `domain`     | `ci.test.ts`                             | `.cicd/cloudflare/run.sh` with stubbed binaries on `PATH`                        |
+| Suite        | Harness / Guard                                                | Notes                                                                               |
+| ------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `automation` | `fixture.ts`, `cli-process.ts`                                 | Loopback HTTP fake (`dailyJob`, `dailyArticleId`); `cli-process.ts` spawns CLI      |
+| `automation` | `wordpress-fixture.ts`, `slack-fixture.ts`                     | Wire-level WP REST (`BLOG_CATEGORIES`, `BLOG_DATA_BLOCKS`) and Slack fake           |
+| `automation` | `google-news-fixture.ts`                                       | RSS sections, article pages, batchexecute decode log                                |
+| `automation` | `opendata-fixture.ts`, `opendata-samples.ts`                   | data.go.kr odcloud tables and XML gateway documents                                 |
+| `core`       | `fixtures.ts`                                                  | Real `BlogStore` on a temp dir; `clock.now` is the only clock                       |
+| `ci`         | `sh.ts`, `pins.test.ts`, `retired.test.ts`                     | Spawns `.cicd` scripts, asserts pinned tool versions and retired-symbol absence     |
+| `infra`      | `manifests.test.ts`, `config-contract.test.ts`, `docs.test.ts` | `kubectl kustomize` renders, worker env/cadence contracts, doc consistency guards   |
+| `domain`     | `run-terraform-tests.sh`, `*.tftest.hcl`, `ci.test.ts`         | Mock-provider `terraform test` on `infra/cloudflare` + `.cicd/cloudflare/run.sh`    |
+| `wordpress`  | `plan.ts`, `run.php`, `apache.sh`, `finance-intent.json`       | `.cicd/wordpress-check.sh`: runs mu-plugins + scripts under WordPress Docker images |
 
 ## CONVENTIONS
 
@@ -33,6 +33,8 @@ the suites drive real processes, real SQLite and rendered manifests, each throug
   `opendata.documents` (apis.data.go.kr XML or a status; an array answers request by request, counted
   in `opendata.requests`) play data.go.kr; `wp.data` holds the stored
   data blocks and accepts only the names `blog-opendata.php` lists.
+- Tests read persisted job state and approved IDs from SQLite (`dailyJob`, `dailyArticleId`) rather than
+  recomputing keys from wall-clock time; randomized order (`bunfig.toml`) must always pass.
 - Default fixture env is `TOPIC_MODE=sources`, `MIN_ARTICLE_CHARS=1`, `GOOGLE_NEWS_FALLBACK=false`;
   a trend test spreads `{ ...f.env, TOPIC_MODE: "trends" }` and fills `state.feed` / `state.news`.
 - Behavior of the CLI itself (exit codes, SIGTERM, alerts, run records) is tested by spawning
