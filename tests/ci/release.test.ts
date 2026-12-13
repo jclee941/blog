@@ -8,7 +8,6 @@ const script = join(root, ".cicd/release.sh");
 const repo = "ghcr.io/jclee941/blog/app";
 const digest = `sha256:${"ab".repeat(32)}`;
 const ref = `${repo}:src-0123456789abcdef@${digest}`;
-const git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"];
 
 let tmp = "";
 beforeEach(() => {
@@ -105,7 +104,7 @@ describe("--commit", () => {
     await must(["git", "clone", "--quiet", origin, work]);
     copyRoot(work);
     await must(["git", "add", "."], { cwd: work });
-    await must([...git, "commit", "--quiet", "-m", "base"], { cwd: work });
+    await must(["git", "commit", "--quiet", "-m", "base"], { cwd: work });
     await must(["git", "push", "--quiet", "origin", "HEAD:main"], { cwd: work });
     const built = await must(["git", "rev-parse", "HEAD"], { cwd: work });
     return { origin, work, dir: join(work, "deploy/k3s"), built };
@@ -135,7 +134,7 @@ describe("--commit", () => {
     const f = await gitFixture();
     const other = join(tmp, "other");
     await must(["git", "clone", "--quiet", f.origin, other]);
-    await must([...git, "commit", "--quiet", "--allow-empty", "-m", "newer"], { cwd: other });
+    await must(["git", "commit", "--quiet", "--allow-empty", "-m", "newer"], { cwd: other });
     await must(["git", "push", "--quiet", "origin", "HEAD:main"], { cwd: other });
     const newer = await must(["git", "--git-dir", f.origin, "rev-parse", "main"]);
     const before = readFileSync(join(f.dir, "kustomization.yaml"), "utf8");

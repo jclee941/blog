@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sh, userCache } from "../ci/sh";
 
 const root = join(import.meta.dir, "../..");
 const script = join(root, ".cicd/cloudflare/run.sh");
@@ -12,17 +13,10 @@ function stub(dir: string, name: string, body: string) {
   chmodSync(p, 0o755);
 }
 
-async function run(mode: string, env: Record<string, string>, bin?: string) {
-  const proc = Bun.spawn(["bash", script, mode], {
+function run(mode: string, env: Record<string, string>, bin?: string) {
+  return sh(["bash", script, mode], {
     env: { PATH: (bin ? bin + ":" : "") + "/usr/bin:/bin", ...env },
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  return { code: await proc.exited, out, err };
 }
 
 const trusted = {
@@ -32,8 +26,7 @@ const trusted = {
 };
 
 test("script is valid bash", async () => {
-  const p = Bun.spawn(["bash", "-n", script]);
-  expect(await p.exited).toBe(0);
+  expect((await sh(["bash", "-n", script])).code).toBe(0);
 });
 
 test("rejects an unknown mode", async () => {
@@ -115,11 +108,10 @@ exit 1`,
 });
 
 test("terraform mock-provider suite passes", async () => {
-  const p = Bun.spawn(["bash", join(root, "tests/domain/run-terraform-tests.sh")], {
-    stdout: "pipe",
-    stderr: "pipe",
+  // Providers stay in the user's cache between runs; a cold one (CI) downloads them.
+  const r = await sh(["bash", join(root, "tests/domain/run-terraform-tests.sh")], {
+    env: { TF_PLUGIN_CACHE_DIR: userCache("blog-terraform-plugins") },
   });
-  const out = await new Response(p.stdout).text();
-  expect(await p.exited).toBe(0);
-  expect(out).toContain("Success!");
+  expect(r.code, r.err).toBe(0);
+  expect(r.out).toContain("Success!");
 }, 120_000);
