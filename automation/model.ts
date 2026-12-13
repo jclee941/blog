@@ -8,6 +8,7 @@ import {
   TopicCategorySchema,
 } from "../src/core";
 import type { Article, IllustrationBrief, Source } from "../src/core";
+import { workerFailure } from "./boundary";
 import type { Settings } from "./config";
 import { request, timed, WorkerError } from "./http";
 import { bodyLength } from "./length";
@@ -361,9 +362,7 @@ function modelOutput<T>(parse: () => T): T {
   try {
     return parse();
   } catch (error) {
-    if (error instanceof z.ZodError || error instanceof SyntaxError)
-      throw new WorkerError("invalid-model-output", false, `${error.name}: ${error.message}`);
-    throw error;
+    throw workerFailure(error, "invalid-model-output") ?? error;
   }
 }
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HttpUrlSchema } from "../src/core";
+import { localFailure } from "./boundary";
 import type { Settings } from "./config";
 import { kstDay } from "./digest";
 import { request, WorkerError } from "./http";
@@ -1039,11 +1040,8 @@ export async function publishOpenData(env: Settings, signal: AbortSignal) {
         await call(`/data/${block}`, { html: await build() });
         published.push(block);
       } catch (error) {
-        signal.throwIfAborted();
-        if (error instanceof WorkerError) failed.push({ block, code: error.code });
-        else if (error instanceof z.ZodError || error instanceof SyntaxError)
-          failed.push({ block, code: "invalid-external-data" });
-        else throw error;
+        // No shared codes: a refused WordPress credential fails each block alone; each alerts.
+        failed.push({ block, code: localFailure(error, signal).code });
       }
       observedAt.set(block, Date.now());
     }

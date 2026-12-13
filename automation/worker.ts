@@ -10,6 +10,7 @@ import { connect, publishPost } from "./wordpress";
 import { rememberTrend, trendPick } from "./trends";
 import { selectArticle } from "./candidates";
 import { kstDay, publishDigest } from "./digest";
+import { workerFailure } from "./boundary";
 import { WorkerError } from "./http";
 import { collectFeeds } from "./feeds";
 import { publishOpenData } from "./opendata";
@@ -310,11 +311,11 @@ function isRetryable(error: unknown, attempt: number): boolean {
   );
 }
 export function failureCode(error: unknown): string {
-  if (error instanceof WorkerError) return error.code;
+  const failure = workerFailure(error);
+  if (failure) return failure.code;
   if (error instanceof StorageError) return `storage-${error.code}`;
   if (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name))
     return "http-timeout-or-cancelled";
-  if (error instanceof z.ZodError || error instanceof SyntaxError) return "invalid-external-data";
   return "worker-operational-failure";
 }
 function assertNever(value: never): never {
