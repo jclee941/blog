@@ -1,8 +1,9 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { digest, HttpUrlSchema, TopicCategorySchema } from "../src/core";
+import { localFailure } from "./boundary";
 import type { Settings } from "./config";
 import { request, WorkerError } from "./http";
 import { many } from "./rss";
@@ -213,20 +214,16 @@ function feedKey(feed: ConfiguredFeed): string {
 
 /** Current disruptions only, for the existing evening digest. Reading an older volume is harmless. */
 export function sustainedFeedIssues(env: Settings) {
-  const path = join(env.BLOG_DATA_DIR, "feeds.sqlite");
-  if (!existsSync(path)) return [];
-  using db = new Database(path, { readonly: true });
-  db.run("PRAGMA busy_timeout = 5000");
-  if (!db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'feed_health'").get())
-    return [];
-  return db
-    .query<
-      { id: string; outlet: string; category: string; code: string; streak: number },
-      [number]
-    >(
-      "SELECT id, outlet, category, code, streak FROM feed_health WHERE code IS NOT NULL AND streak >= ? ORDER BY streak DESC, outlet, category, id",
-    )
-    .all(SUSTAINED_POLLS);
+  return readFeeds(env, "feed_health", [], (db) =>
+    db
+      .query<
+        { id: string; outlet: string; category: string; code: string; streak: number },
+        [number]
+      >(
+        "SELECT id, outlet, category, code, streak FROM feed_health WHERE code IS NOT NULL AND streak >= ? ORDER BY streak DESC, outlet, category, id",
+      )
+      .all(SUSTAINED_POLLS),
+  );
 }
 
 export async function collectFeeds(env: Settings, signal: AbortSignal) {
@@ -310,12 +307,7 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
         .immediate();
       ok++;
     } catch (error) {
-      signal.throwIfAborted();
-      let code: string;
-      if (error instanceof WorkerError) code = error.code;
-      else if (error instanceof z.ZodError || error instanceof SyntaxError)
-        code = "invalid-external-data";
-      else throw error;
+      const { code } = localFailure(error, signal);
       db.transaction(() => observe(code, null)).immediate();
       failed.push({ outlet: feed.outlet, code });
     }
@@ -334,12 +326,13 @@ export async function collectFeeds(env: Settings, signal: AbortSignal) {
  * headline, so clusters never chain into each other. Each outlet is linked once (its newest item).
  */
 export function feedClusters(env: Settings, now = Date.now()): FeedCluster[] {
-  using db = openFeeds(env);
-  const rows = db
-    .query<FeedRow, [number]>(
-      "SELECT url, outlet, title, published_at AS publishedAt FROM feed_items WHERE published_at >= ? ORDER BY published_at DESC, url",
-    )
-    .all(now - env.FEED_WINDOW_HOURS * HOUR_MS);
+  const rows = readFeeds(env, "feed_items", [], (db) =>
+    db
+      .query<FeedRow, [number]>(
+        "SELECT url, outlet, title, published_at AS publishedAt FROM feed_items WHERE published_at >= ? ORDER BY published_at DESC, url",
+      )
+      .all(now - env.FEED_WINDOW_HOURS * HOUR_MS),
+  );
   const titles = rows.map((row) => new Set(storyTokens(row.title)));
   const counts = new Map<string, number>();
   for (const tokens of titles)
@@ -387,6 +380,33 @@ export function feedClusters(env: Settings, now = Date.now()): FeedCluster[] {
   return clusters
     .toSorted((a, b) => b.outlets - a.outlets || b.newest - a.newest)
     .map((entry) => entry.cluster);
+}
+
+/**
+ * `read` on feeds.sqlite opened read-only, or `empty` while the file or `table` does not exist yet.
+ * Only collectFeeds creates and writes it: a reader creating missing schema would wait on the feeds
+ * job's open write. The file is an optional source to every reader, so its SQLite failures are
+ * named here: still locked after the busy timeout is `feeds-database-busy` (the next run reads it),
+ * anything else (not a database, damaged, unreadable) `feeds-database-unavailable` until replaced.
+ */
+function readFeeds<T>(env: Settings, table: string, empty: T, read: (db: Database) => T): T {
+  const path = join(env.BLOG_DATA_DIR, "feeds.sqlite");
+  if (!existsSync(path)) return empty;
+  try {
+    using db = new Database(path, { readonly: true });
+    db.run("PRAGMA busy_timeout = 5000");
+    return db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table)
+      ? read(db)
+      : empty;
+  } catch (error) {
+    if (!(error instanceof SQLiteError)) throw error;
+    const busy = /^SQLITE_(?:BUSY|LOCKED)/.test(error.code ?? "");
+    throw new WorkerError(
+      busy ? "feeds-database-busy" : "feeds-database-unavailable",
+      busy,
+      error.code,
+    );
+  }
 }
 
 function openFeeds(env: Settings): Database {

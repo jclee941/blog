@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { digest, HttpUrlSchema } from "../src/core";
 import type { Article } from "../src/core";
+import { workerFailure } from "./boundary";
 import type { Settings } from "./config";
-import { WorkerError } from "./http";
 import { requestImage } from "./image-provider";
 import { readPrompt } from "./model";
 import type { WordPressCall } from "./wordpress";
@@ -197,12 +197,7 @@ async function articleImage(
       code: `article-image-${stage}-failed`,
       articleId: article.id,
       role,
-      cause:
-        error instanceof WorkerError
-          ? error.code
-          : error instanceof z.ZodError || error instanceof SyntaxError
-            ? "invalid-image-response"
-            : "image-processing-failed",
+      cause: workerFailure(error, "invalid-image-response")?.code ?? "image-processing-failed",
     });
     return undefined;
   }

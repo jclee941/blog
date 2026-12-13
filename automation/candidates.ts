@@ -1,5 +1,5 @@
-import { z } from "zod";
 import type { Article, ArticleId } from "../src/core";
+import { localFailure } from "./boundary";
 import type { collect } from "./collect";
 import { WorkerError } from "./http";
 import { record } from "./runlog";
@@ -33,19 +33,10 @@ const MODEL_CONFIGURATION_FAILURES: ReadonlySet<string> = new Set([
   "http-405",
   "http-415",
 ]);
+const MODEL_CALL_FAILURES = GLOBAL_FAILURES.union(MODEL_CONFIGURATION_FAILURES);
 
-function localFailure(error: unknown, signal: AbortSignal, modelCall: boolean): WorkerError {
-  signal.throwIfAborted();
-  if (error instanceof z.ZodError || error instanceof SyntaxError)
-    return new WorkerError("invalid-external-data");
-  if (
-    !(error instanceof WorkerError) ||
-    GLOBAL_FAILURES.has(error.code) ||
-    (modelCall && MODEL_CONFIGURATION_FAILURES.has(error.code))
-  )
-    throw error;
-  return error;
-}
+/** What a candidate or phase cannot route around: model configuration only from a model call. */
+const shared = (modelCall: boolean) => (modelCall ? MODEL_CALL_FAILURES : GLOBAL_FAILURES);
 
 class CandidateFailures extends WorkerError {
   constructor(
@@ -69,7 +60,7 @@ export async function selectArticle(
   let transientCount = 0;
   let phaseFailed = false;
   const candidates = chooseTopics(context, id, (phase, error, classifying) => {
-    const { code } = localFailure(error, context.signal, classifying);
+    const { code } = localFailure(error, context.signal, shared(classifying));
     phaseFailed = true;
     record({ status: "warning", code: "phase-rejected", articleId: id, phase, cause: code });
   });
@@ -88,7 +79,7 @@ export async function selectArticle(
       );
       return { status: "ready", article, pick: chosen.pick };
     } catch (error) {
-      const failure = localFailure(error, context.signal, generating);
+      const failure = localFailure(error, context.signal, shared(generating));
       rejected.push({ keyword: candidate.keyword, code: failure.code });
       // A later candidate may still publish, which leaves no other trace of this rejection.
       record({
