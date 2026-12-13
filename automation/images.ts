@@ -4,6 +4,7 @@ import type { Article } from "../src/core";
 import type { Settings } from "./config";
 import { WorkerError } from "./http";
 import { requestImage } from "./image-provider";
+import { readPrompt } from "./model";
 import type { WordPressCall } from "./wordpress";
 import { record } from "./runlog";
 
@@ -215,9 +216,7 @@ async function generateImage(
   excerpt: string | undefined,
   context: ImageContext,
 ): Promise<Blob> {
-  const instructions = await Bun.file(
-    new URL("../prompts/article-image.md", import.meta.url),
-  ).text();
+  const { text: instructions } = await readPrompt("article-image.md");
   const topic = {
     title: article.title,
     category: article.category,

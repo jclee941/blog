@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { root, sh } from "./sh";
+import { z } from "zod";
+import { must, root, sh } from "./sh";
 
 // The entrypoint runs against a runner directory whose config.sh/run.sh behave like the real ones at
 // the file level: config.sh consumes ACTIONS_RUNNER_INPUT_TOKEN and writes the three identity files.
@@ -119,4 +120,33 @@ test("refuses an identity registered for another repository", async () => {
   const r = await start();
   expect(r.code).toBe(78);
   expect(calls()).toBe("");
+});
+
+// The runner image is built and pushed by hand (ops/README.md), so nothing else notices a change to
+// its sources: the pinned tag must be `.cicd/build.sh identity .cicd/runner`, the app image's recipe.
+// Changing those sources fails here until an image built from them is pushed and pinned.
+test("deploy/k3s/runner.yaml pins the image built from the current .cicd/runner sources", async () => {
+  const Image = z.object({ image: z.string() }).loose();
+  const images = z
+    .array(z.unknown())
+    .parse(Bun.YAML.parse(readFileSync(join(root, "deploy/k3s/runner.yaml"), "utf8")))
+    .flatMap((doc) => {
+      const sts = z
+        .object({
+          kind: z.literal("StatefulSet"),
+          spec: z.object({
+            template: z.object({ spec: z.object({ containers: z.array(Image) }) }),
+          }),
+        })
+        .safeParse(doc);
+      return sts.success ? sts.data.spec.template.spec.containers.map((c) => c.image) : [];
+    });
+  const pinned = images.flatMap(
+    (image) =>
+      /^ghcr\.io\/jclee941\/blog\/github-runner:(src-[0-9a-f]{16})(@sha256:[0-9a-f]{64})?$/.exec(
+        image,
+      )?.[1] ?? [],
+  );
+  const built = await must(["bash", join(root, ".cicd/build.sh"), "identity", ".cicd/runner"]);
+  expect(pinned).toEqual([built]);
 });
