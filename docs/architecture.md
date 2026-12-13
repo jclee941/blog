@@ -2,11 +2,11 @@
 
 blog.jclee.me ("오늘의 온도", a Korean news explainer blog with a warm serif theme) is a WordPress
 site (theme GeneratePress, plugin Site Kit by Google) running in the k3s namespace `blog`
-(`deploy/k3s`, see `ops/README.md`). This repository additionally ships the automated writer: a
-Bun 1.4.4 worker that picks a trending Korean topic (Google Trends KR, then own feed clusters, then Google News), collects
-the news pages behind it, asks the model for one grounded Korean article per configured UTC period
-(one per hour in production), validates it, generates a featured image and in-body illustrations
-and publishes it through the WordPress REST API. Content
+(`deploy/k3s`, see `ops/README.md`). This repository additionally ships the automated writer: a Bun
+worker that picks a trending Korean topic (Google Trends KR, own feed clusters, and optionally
+Google News), collects the news pages behind it, generates one grounded Korean article per
+configured period (`deploy/k3s/worker.env` and `deploy/k3s/jobs.yaml`), validates it, generates a
+featured image and in-body illustrations and publishes it through the WordPress REST API. Content
 state is runtime data on the `blog-data` volume, never a Git checkout. No production articles or
 synthetic source snapshots ship in the repository.
 
@@ -15,43 +15,36 @@ Google settings or credentials.
 
 ## Runtime and dependency pins
 
-| Dependency                      | Exact version |
-| ------------------------------- | ------------- |
-| Bun runtime and package manager | 1.4.4         |
-| Zod                             | 4.6.7         |
-| ky                              | 2.2.0         |
-| @types/bun                      | 1.4.4         |
-| oxlint                          | 1.89.0        |
-| oxlint-tsgolint                 | 7.0.2005      |
+Exact runtime, package, toolchain, and base-image pins live solely in `package.json`, `bun.lock`,
+`Dockerfile`, `.github/workflows/ci.yml`, and `deploy/k3s/*.yaml` (enforced by
+`tests/ci/pins.test.ts` and `tests/ci/workflows.test.ts`).
 
-The Bun resolver generated `bun.lock`. Bun supplies SQLite, the test runner, TypeScript checking,
-formatting and Markdown rendering; do not install parallel packages for them.
-
-Worker base image:
-`docker.io/oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d`.
-WordPress, WP-CLI and MariaDB images are pinned by digest in `deploy/k3s`.
+Bun supplies SQLite, the test runner (`bunfig.toml` enforces `randomize = true`), TypeScript
+checking, formatting and Markdown rendering; do not install parallel packages for them.
 
 ## Commands
 
 Run from the repository root or `/app` in the image:
 
-| Command                                     | Behavior                                                                 |
-| ------------------------------------------- | ------------------------------------------------------------------------ |
-| `bun install --frozen-lockfile`             | Reproducible dependency installation                                     |
-| `bun run check`                             | Strict types of core + core tests, then automation + its tests           |
-| `bun run check:core`                        | Core and core-test strict type checking                                  |
-| `bun run check:types`                       | All TypeScript in the repository                                         |
-| `bun run lint`                              | Type-aware oxlint, warnings treated as failures                          |
-| `bun run format:check`                      | Bun formatter, using `.oxfmtrc.json`                                     |
-| `bun run test`                              | Every test suite (core, automation, CI, infra, domain)                   |
-| `bun run job:daily`                         | Collect, generate, validate, approve and publish at most one article     |
-| `bun run job:digest [YYYY-MM-DD]`           | Publish the Korean day's digest post (today when omitted)                |
-| `bun run job:opendata`                      | Build the public data blocks from data.go.kr and store them in WordPress |
-| `bun run worker publish <article-id> [key]` | Validate and publish a stored draft                                      |
-| `bun run worker refresh <article-id> <key>` | Regenerate an existing article from current sources, same post           |
+| Command                                     | Behavior                                                                      |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `bun install --frozen-lockfile`             | Reproducible dependency installation                                          |
+| `bun run check`                             | Strict types of core + core tests, then automation + its tests                |
+| `bun run check:core`                        | Core and core-test strict type checking                                       |
+| `bun run check:types`                       | All TypeScript in the repository                                              |
+| `bun run lint`                              | Type-aware oxlint, warnings treated as failures                               |
+| `bun run format:check`                      | Bun formatter, using `.oxfmtrc.json`                                          |
+| `bun run test`                              | Every test suite (`core`, `automation`, `ci`, `infra`, `domain`, `wordpress`) |
+| `bun run job:daily`                         | Collect, generate, validate, approve and publish at most one article          |
+| `bun run job:digest [YYYY-MM-DD]`           | Publish the Korean day's digest post (today when omitted)                     |
+| `bun run job:feeds`                         | Collect `config/feeds.json` into `feeds.sqlite`                               |
+| `bun run job:opendata`                      | Build the public data blocks from data.go.kr and store them in WordPress      |
+| `bun run worker publish <article-id> [key]` | Validate and publish a stored draft                                           |
+| `bun run worker refresh <article-id> <key>` | Regenerate an existing article from current sources, same post                |
 
-`.cicd/check.sh` runs check, check:types, lint, format:check and test; `.cicd/build.sh` builds and
-smoke-tests the worker image (`automation/README.md` documents worker configuration and failures).
+`.cicd/check.sh` runs check, check:types, lint, format:check and test; `.cicd/wordpress-check.sh`
+validates WordPress PHP/Apache/setup scripts inside containers; `.cicd/build.sh` builds and
+smoke-tests the worker image. `automation/README.md` documents worker configuration and failure codes.
 
 CLI work exits nonzero on missing model or WordPress configuration, validation failure, corrupt
 storage or a failed REST call, ending with a sanitized `{"status":"failed","code":...}` line.
@@ -62,47 +55,11 @@ A successful idempotent replay returns the original job result without creating 
 
 ## Environment contract (worker)
 
-| Variable                 | Default / meaning                                                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`          | `/data`; local persistent storage root                                                                                          |
-| `SOURCE_CONFIG_PATH`     | `/app/config/sources.json`; source allow-list                                                                                   |
-| `HTTP_TIMEOUT_MS`        | `15000`; bounded source and REST requests                                                                                       |
-| `SOURCE_MAX_BYTES`       | `500000`; bounded source response body                                                                                          |
-| `SOURCE_MAX_AGE_HOURS`   | `168`; publication freshness policy                                                                                             |
-| `MIN_ARTICLE_CHARS`      | `1500`; minimum visible body characters per article                                                                             |
-| `TOPIC_MODE`             | `trends` (default, Google Trends KR) or `sources` (`config/sources.json`)                                                       |
-| `TRENDS_RSS_URL`         | `https://trends.google.com/trending/rss?geo=KR`; Trends feed                                                                    |
-| `TRENDS_MAX_CANDIDATES`  | `8`; Trends candidates considered per run (max 20)                                                                              |
-| `TOPIC_PRIORITY`         | `economy`; safe candidates in this category are tried first, `none` disables                                                    |
-| `TOPIC_EXCLUDE`          | `entertainment,sports`; safe candidates in these categories are never written, empty disables                                   |
-| `NEWS_MAX_BYTES`         | `3000000`; bounded news page body (only extracted text is stored)                                                               |
-| `NEWS_MAX_AGE_HOURS`     | `72`; maximum known news age during trend selection; undated pages remain eligible                                              |
-| `SLACK_DIR`              | `/run/secrets/blog-slack`; mounted `blog-slack` Secret for daily, digest, and opendata alerts; needs a bot token and channel ID |
-| `SLACK_API_URL`          | `https://slack.com/api`                                                                                                         |
-| `GOOGLE_NEWS_FALLBACK`   | `true`; literal `true` or `false`, enabling Google News after Trends is exhausted                                               |
-| `FEED_CONFIG_PATH`       | `config/feeds.json`; feed list for the feed database                                                                            |
-| `FEED_RETENTION_HOURS`   | `168`; feed items kept in `feeds.sqlite` (max 720)                                                                              |
-| `FEED_WINDOW_HOURS`      | `12`; window of recent items clustered into stories (max 72)                                                                    |
-| `FEED_TOPICS`            | `true`; literal `true` or `false`, enabling feed clusters after Trends                                                          |
-| `GOOGLE_NEWS_BASE_URL`   | `https://news.google.com`; Google News feed and decoding endpoint base                                                          |
-| `DATA_GO_KR_SERVICE_KEY` | data.go.kr key (Secret `blog-opendata`): required by `opendata`, optional for `feeds` (policy-news feed)                        |
-| `DATA_GO_KR_BASE_URL`    | `https://apis.data.go.kr`; gateway that takes the key as a query parameter                                                      |
-| `ODCLOUD_BASE_URL`       | `https://api.odcloud.kr/api`; gateway that takes the key as an Authorization header                                             |
-| `MAX_NEW_ARTICLES`       | `1`; creation limit per configured period (`0` blocks creation)                                                                 |
-| `PUBLISH_PERIOD`         | `day` by default; `day` or `hour`; deployment sets `hour`                                                                       |
-| `LLM_BASE_URL`           | `http://192.168.50.220:8317/v1`                                                                                                 |
-| `LLM_MODEL`              | `gemini-4-neon`                                                                                                                 |
-| `LLM_FALLBACK_MODEL`     | comma-separated chain (unset by default); asked in order when `LLM_MODEL` fails at HTTP level                                   |
-| `IMAGE_MODEL`            | `gemini-nano-banana-2.1`; primary image generation model                                                                        |
-| `LLM_API_KEY`            | Required for generation; Secret `blog-llm`                                                                                      |
-| `LLM_TIMEOUT_MS`         | `120000`; bounded model request                                                                                                 |
-| `LLM_STRICT_JSON`        | `true` (deployed): strict `json_schema` per reply; `false`: JSON mode for models that stall                                     |
-| `WP_BASE_URL`            | `http://blog.blog.svc.cluster.local:8080`; must answer without a redirect                                                       |
-| `WP_USER`                | WordPress user of the application password; Secret `blog-wp-publisher`                                                          |
-| `WP_APP_PASSWORD`        | Application password; Secret `blog-wp-publisher` (written by wp-setup)                                                          |
-
-`automation/config.ts` parses these at the boundary and rejects invalid values; configuration
-objects containing secrets are never printed.
+Authoritative keys and defaults live in `automation/config.ts` (`EnvSchema`, `ENV_KEYS`), deployment
+overrides live in `deploy/k3s/worker.env` and `deploy/k3s/jobs.yaml`, and the complete key-by-role
+operator table lives in `automation/README.md` (`tests/infra/config-contract.test.ts` and
+`tests/infra/docs.test.ts` enforce consistency). Configuration objects containing secrets are never
+printed.
 
 ## Article and source interface
 
@@ -121,8 +78,8 @@ JSON envelopes with a Markdown `markdown` field.
 News collection extracts publication timestamps from `article:published_time`,
 `pubdate` or `datePublished` meta tags and JSON-LD, normalizing valid dates to UTC.
 Absent or unparsable dates remain `null`. Trend selection requires at least two
-news pages with publication times within `NEWS_MAX_AGE_HOURS` (default 72), or
-unknown dates. Dates without a UTC offset (common on Korean news pages) are read as KST (+09:00)
+news pages with publication times within `NEWS_MAX_AGE_HOURS`, or unknown dates.
+Dates without a UTC offset (common on Korean news pages) are read as KST (+09:00)
 before conversion to UTC. The later publication validation still applies
 `SOURCE_MAX_AGE_HOURS` to the stored publication time, falling back to fetch time
 only for undated sources. Model requests include the current Asia/Seoul date and
@@ -149,40 +106,15 @@ when their subjects match and the current article cites an additional numerical 
 The note quotes the current article's sentence and links to its source. It is rendered at
 read time and does not change which articles the worker publishes.
 
-Each candidate is prepared, generated and validated inside its own failure boundary: a
-candidate-local failure rejects that topic and the next one is tried. If every rejection was
-transient the job throws `all-candidates-transient` and stays retryable; otherwise exhaustion ends
-as the skipped result below, whose `rejected` list names each candidate keyword and rejection code.
-
-Daily trends selection yields candidates once per run, in traffic order from
-Trends, then at most six eligible clusters from the self-hosted feed database
-(`FEED_TOPICS=true`; the `feeds` CronJob fills `feeds.sqlite` every 15 minutes, and a cluster
-needs two distinct outlets), followed by at most six eligible Google News clusters when
-`GOOGLE_NEWS_FALLBACK=true`. The fallback fetches BUSINESS, SPORTS, ENTERTAINMENT,
-TECHNOLOGY, SCIENCE and HEALTH section feeds, rotating section priority and
-interleaving their items. Cluster descriptions provide separate outlet links.
-At least two distinct outlets are required before the shared coverage,
-rejection and safety checks. Only then are up to five Google redirect links
-decoded using the article-page signature and typed batchexecute response.
-Individual decoding failures drop only that link.
-
-Decoded publisher pages pass the existing news text and freshness filters.
-The same article-generation and source-revision rules apply; a fallback topic
-uses the lead headline as its keyword and `null` traffic. Remembered picks and
-coverage use the existing durable job keys, and skipped results report article
-rejections from both providers. The six-cluster budget survives article rejection.
-If any candidate fails transiently and none can publish, the job retries those still
-eligible. Permanent candidate rejections are not retried under that key.
-Fallback discovery adds at most six feeds, 60 decode requests and 30 publisher
-fetches; its model budget is one safety call and up to 18 article calls. The safety call also
-suggests a topic category and whether search demand lasts per keyword. Trends and the feed
-database are screened before any candidate is tried: lasting topics from both go first (Trends
-ahead of feeds), then the remaining Trends, then the remaining feed clusters, and Google News
-only after that. Candidates the classifier places in a `TOPIC_EXCLUDE` category (default
-`entertainment,sports`) are dropped. Within each group, safe candidates in `TOPIC_PRIORITY` (default `economy`,
-`none` disables it) are tried first and the rest keep their traffic or section order. A daily
-trends run has one shared 2700-second cancellation budget so the added work
-cannot overrun the 3000-second Job deadline.
+Each candidate is prepared, generated and validated inside its own failure boundary
+(`automation/boundary.ts` and `automation/candidates.ts`): a candidate-local failure rejects that
+topic and the next one is tried. If every rejection was transient the job throws
+`all-candidates-transient` and stays retryable; otherwise exhaustion ends as a skipped result naming
+each rejected keyword and code. Trends, self-hosted feed clusters (`FEED_TOPICS`, `feeds.sqlite`
+fed by `blog-feeds` from `config/feeds.json`), and optional Google News clusters
+(`GOOGLE_NEWS_FALLBACK`) share the same safety classifier (`prompts/trend-safety.md`), policy
+press-release enrichment (`automation/policy-release.ts`), freshness filters, `TOPIC_REQUIRE_LASTING`,
+`TOPIC_PRIORITY`, and `TOPIC_EXCLUDE` filtering under the `RUN_BUDGET_MS.daily` cancellation budget.
 
 `saveSource()` creates `Source` with `contentHash = sha256(content)` and
 `id = sha256(url + "\n" + contentHash)`. Identical URL/content returns the original immutable
@@ -216,14 +148,12 @@ prose is factually correct. The worker additionally owns parsed Markdown/link va
 freshness, bounded outbound link checks and the public-content check (no secrets, raw HTML, article
 ids, source hashes, model or prompt names in reader-visible text).
 
-The `daily` command uses the configured UTC period. Day mode preserves job key
-`daily:YYYY-MM-DD` and article id `daily-YYYY-MM-DD`; hour mode uses job key
-`daily:YYYY-MM-DDTHH` and article id `daily-YYYY-MM-DD-HH`. Existing day-mode
-state remains valid. The WordPress slug comes from the model. A draft is
+The `daily` command keys by `PUBLISH_PERIOD` (`deploy/k3s/worker.env`). Day mode uses the Korean
+calendar date (`kstDay`, `daily:YYYY-MM-DD` and article id `daily-YYYY-MM-DD`); hour mode uses UTC
+`daily:YYYY-MM-DDTHH` and `daily-YYYY-MM-DD-HH`. The WordPress slug comes from the model. A draft is
 persisted before approval and reused on retry. After approval, a daily retry resumes
 WordPress publication from the approved revision without rechecking its source URLs.
-Updates keep the article id,
-slug and first publication date.
+Updates keep the article id, slug and first publication date.
 
 When no fresh eligible trend remains, the job is recorded as succeeded with
 result `{"status":"skipped","code":"no-eligible-trend","rejected":[...]}` and the CLI exits zero.
@@ -232,18 +162,17 @@ Model, feed and storage failures retain their existing failure behavior.
 
 ## Model output repair
 
-The model proxy (`LLM_MODEL=gemini-4-neon` via ytauto-cpa, the CLIProxyAPI gemini-web plugin
-shared with the YouTube automation) behaves like a chat app. It rewrites bare URLs as `[url](url)`,
-restyles quotes and sometimes pastes a whole article as one quote. `generate()` in
-`automation/model.ts` therefore restores the `sources` records from the template and keeps only
-evidence quotes that occur verbatim in their source. Model-echoed machine data is never trusted.
-Optional `keyPoints` (2-3 plain lines of at most 80 characters, no links or angle brackets) are
-filtered the same way: a malformed or placeholder line is dropped, and fewer than two usable lines
-leave the field out instead of rejecting the article. When three or more sources were supplied
-but the draft cites one, `generateLongEnough` asks once for a version that uses the others; only a
-reply that cites more sources and passes the offline checks replaces the draft, otherwise the first
-draft continues with a `source-broadening-kept-draft` warning. Prompt changes bump
-`PROMPT_VERSIONS`.
+The model gateway configured in `deploy/k3s/worker.env` behaves like a chat app: it rewrites bare
+URLs as `[url](url)`, restyles quotes and sometimes pastes a whole article as one quote.
+`generate()` in `automation/model.ts` therefore restores the `sources` records from the template
+and keeps only evidence quotes that occur verbatim in their source. Model-echoed machine data is
+never trusted. Optional `keyPoints` (2-3 plain lines of at most 80 characters, no links or angle
+brackets) are filtered the same way: a malformed or placeholder line is dropped, and fewer than two
+usable lines leave the field out instead of rejecting the article. When three or more sources were
+supplied but the draft cites one, `generateLongEnough` asks once for a version that uses the others;
+only a reply that cites more sources and passes the offline checks replaces the draft, otherwise the
+first draft continues with a `source-broadening-kept-draft` warning. `promptVersion` hashes the
+contents of `prompts/*.md` automatically via `promptsHash`.
 
 ## Publication to WordPress
 
@@ -257,18 +186,18 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   refresh and republish update that post (`POST /posts/{id}`) and never change its slug.
 - Before any create, a post with the same slug by the same user is adopted (a lost create response
   cannot duplicate a post); a slug held by another author fails `wordpress-slug-conflict`.
-- Categories are matched by slug or Korean name and created if missing; tags are matched
-  case-insensitively and created if missing.
+- Categories match strictly by slug against the terms synced by `wp-setup.sh` (`BLOG_CATEGORIES`;
+  missing terms fail permanently with `wordpress-category-missing`). Tags match case-insensitively
+  and are created if missing.
 - To keep tag archives from fragmenting (one post per spelling), each generation request carries
   `existingTags`: up to 40 tags of approved articles from the last 30 days, most used first (ties
   by most recent use), read from the local store. The prompts tell the model to reuse an exact
   spelling for the same subject and to prefer 1-2 broad recurring tags.
-- Trend generation selects exactly one topic category from its Zod enum in the same
-  completion as the article. The old WordPress `trends` term remains available.
-- `IMAGE_MODEL` (default `gemini-nano-banana-2.1`) illustrations (a cover plus 1-2
-  body figures) use the existing model proxy and credentials, guided by optional `illustrations`
-  briefs or section context.
-  Bun converts images to WebP within 1600 pixels before uploading to `/media`.
+- Trend generation selects one topic category from `TopicCategorySchema` in the same
+  completion as the article. The legacy `trends` term remains unindexed for old archives.
+- `IMAGE_MODEL` (`deploy/k3s/worker.env`) generates a cover plus 1-2 body figures via the shared
+  gateway (`automation/images.ts` and `automation/image-provider.ts`), guided by optional
+  `illustrations` briefs or section context. Bun converts images to WebP before uploading to `/media`.
   The cover becomes `featured_media`; body figures are spaced across sections from the second
   on, with a visible AI disclosure caption and specific Korean alt text.
 - Stable attachment slugs recover uploads and reuse them across refreshes.
@@ -276,44 +205,32 @@ Basic authentication (application password) to `${WP_BASE_URL}/wp-json/wp/v2`:
   sanitized warning and allows publication without the new images. When updating an
   existing post, a transient media lookup failure leaves the published content intact
   for the next attempt.
-- 401/403 fail as `wordpress-auth-failed`; 429, 5xx and timeouts are retryable under the same key.
+- 401 fails as `wordpress-auth-failed` and 403 as `wordpress-forbidden`; 429, 5xx and timeouts are
+  retryable under the same key.
 
 The `wp-setup` PostSync Job (`deploy/k3s/wordpress/wp-setup.sh`) creates the `publisher` user, its
 application password and Secret `blog-wp-publisher`; the worker never creates WordPress users.
 
-Search metadata comes from the mu-plugin `deploy/k3s/wordpress/blog-hardening.php` (no SEO plugin):
+Search metadata and taxonomy rules come from `deploy/k3s/wordpress/blog-hardening.php` (no SEO plugin):
 posts carry `Article` (with `ImageObject` and `keywords`) and `BreadcrumbList` JSON-LD plus Open
-Graph and Twitter cards; category archives get a description (set by `wp-setup.sh`), a canonical
-link and `CollectionPage` JSON-LD; the paginated front page gets its own canonical. A tag archive
-with at least `BLOG_HUB_MIN_POSTS` (5) posts is an indexable topic hub: it gets the same canonical
-and `CollectionPage` JSON-LD, a description (`<tag> 관련 글 N편, 최근 M월 D일`) and a place in the
-tag sitemap; thinner tags stay `noindex,follow` and out of the sitemap. The homepage surfaces up to
-12 topic hubs directly (tags with 5+ indexable posts), excludes the unindexed categories, and shows 16 posts (1 lead + 15 cards). Posts link to up to six
-related articles. Housing subscription stories can show fewer when few other stories cover housing subscriptions.
-A Google News sitemap of the last 48 hours
-is served at `/news-sitemap.xml` and listed in `robots.txt` next to the core sitemap (which adds
-`lastmod` to index and taxonomy entries and excludes non-indexable categories), and every non-digest
-publish pings IndexNow (both the shared endpoint and Naver's own, omitting the root URL for Naver).
+Graph and Twitter cards; category archives get a description (synced by `wp-setup.sh` from
+`BLOG_CATEGORIES`), a canonical link and `CollectionPage` JSON-LD; the paginated front page gets its
+own canonical. A tag archive with at least `BLOG_HUB_MIN_POSTS` indexable posts is an indexable topic
+hub with the same canonical, `CollectionPage` JSON-LD and a place in the tag sitemap; thinner tags
+stay `noindex,follow`. The homepage and feeds exclude unindexed categories in `BLOG_CATEGORIES`, and
+related posts link to up to six related articles (using `blog_finance_intent()` / `bm_is_housing_post()`
+for housing-subscription context). A Google News sitemap (`/news-sitemap.xml`) covers
+`BLOG_NEWS_SITEMAP_WINDOW`, listed in `robots.txt` alongside core sitemaps, and non-digest publishes
+ping IndexNow and queue GSC Sitemaps submission (`blog-analytics.php`).
 
-WordPress adds a contextual link to an existing published tool when an indexable article's
-headline and excerpt identify apartment subscriptions, winning scores, or loan repayments.
-The link is rendered for existing articles as well as new ones. The home page links to the
-subscription calendar and displays its weekly summary while the stored block is fresh and
-belongs to the current Korean week.
+WordPress links indexable housing/loan articles to the matching tool page via `blog_finance_intent()`,
+renders `blog-magazine.css` from `blog-wordpress-assets` via Apache `Alias`, and links homepage and
+search traffic directly to `/housing-subscription-schedule/`, `/housing-subscription-score/`, and
+`/loan-calculator/`.
 
-Site search recognizes the three tool names with or without spaces. Housing data refreshes
-store each complex's name and destination fragment alongside the rendered block. A search can
-link directly to the current schedule card or winning-score row, including when no article
-matches. Previous and next article links use the same excluded categories as the home feed.
-
-The 22:00 KST visitor report tracks both pilot articles (Jamsil and Gochang), the three tool
-pages, and one eligible article per publication day. It checks the same URLs at 7 and 14 days,
-records the actual inspection date in WordPress, and reports Search Console visibility and GA4
-article-to-tool clicks by destination. Both the seven-day and 28-day search windows end on the
-latest confirmed Search Console reporting date. The first full 28-day pilot window starts the
-day after enrollment and can be saved once its last date is final. GA4 tool-click counts cover
-only dates on or after tracking began on December 1, 2026. Earlier windows show that measurement
-had not started.
+The nightly visitor report (`blog-visitors` CronJob, `/scripts/visitors.php`) tracks pilot articles,
+tool pages, and sampled articles using Search Console visibility and GA4 article-to-tool click counts
+(`blog-analytics.php`), sending the summary to Slack.
 
 ## Exported storage interface
 
@@ -366,31 +283,18 @@ unused `releases` table from the retired static site; existing databases keep it
 ## Container contract
 
 One worker image, working directory `/app`, UID/GID **1000:1000**, no listening port. Default
-command `["bun","run","job:daily"]`; Kubernetes calls `bun automation/cli.ts daily` directly
-twice a day at minute 10
-(`10 7,19 * * *`, `Asia/Seoul`, `PUBLISH_PERIOD=hour`, concurrency policy `Forbid`,
-active deadline 3000 seconds, below the hourly job-key period). The daily pod failure policy
-fails the Job on exit `42`; other failures use the normal retry budget of two.
-CronJob `digest` runs `bun automation/cli.ts digest` at 21:30 (`30 21 * * *`, `Asia/Seoul`,
-active deadline 900 seconds, the same exit-`42` pod failure policy). It needs only the
-publisher Secret: the digest is built from stored articles and their WordPress posts with no
-model call. Key `digest:YYYY-MM-DD` (Korean day) publishes one post titled
-`오늘의 온도 하루 정리 - M월 D일` with slug `digest-YYYY-MM-DD` in category `digest` (하루 정리):
-a `오늘 가장 많이 찾은 소식` list of the (at most three) posts with the highest trend search count,
-the day's articles grouped by category (largest group first), each with its link and
-description and a `<분야> 글 더 보기` link to `/category/<slug>/`,
-and the featured image of the most searched one as cover. Fewer than three
-published articles succeed as `{"status":"skipped","code":"too-few-articles","articles":n}`.
-The digest is not an `Article`, so it never counts toward `MAX_NEW_ARTICLES` or uses sources.
-WordPress adds the digest subscription links to web and feed views, including older digests.
-Regular articles carry the same AI disclosure and editorial links on the website and in full-text feeds.
-CronJob `opendata` runs `bun automation/cli.ts opendata` at 06:40 and 20:40 (`40 6,20 * * *`,
-`Asia/Seoul`, active deadline 900 seconds). It reads 청약홈 and 한국주택금융공사 data from data.go.kr
-with the key of Secret `blog-opendata` and stores four HTML blocks in WordPress through
-`POST /wp-json/blog/v1/data/<name>` (mu-plugin `blog-opendata.php`, publisher credential).
-Each block's last successful update and pending outage or recovery alerts live in
-`/data/opendata-alerts.sqlite`. A page shows a block where its body says `[blog_data name="..."]`:
-`/housing-subscription-schedule/`, `/housing-subscription-score/` and `/loan-calculator/`.
+command `["bun","run","job:daily"]`. `deploy/k3s/jobs.yaml` runs the scheduled worker CronJobs
+(`blog-daily`, `blog-digest`, `blog-feeds`, `blog-opendata` — schedules and deadlines live in
+`AGENTS.md` `## SCHEDULED JOBS`) with `concurrencyPolicy: Forbid` and exit-`42` pod failure policy
+on article writers.
+
+- `digest`: builds one post per Korean day (`digest:YYYY-MM-DD`) when at least `MIN_DIGEST_ARTICLES`
+  exist (`too-few-articles` otherwise) and sends the Slack day summary. Not an `Article`.
+- `feeds`: refreshes `/data/feeds.sqlite` from `config/feeds.json` without a model call or writer lease.
+- `opendata`: fetches 청약홈 and 한국주택금융공사 datasets from data.go.kr, stores `BLOG_DATA_BLOCKS`
+  into WordPress for `[blog_data name="..."]` shortcodes, and persists alert state in
+  `/data/opendata-alerts.sqlite` (`automation/opendata-alerts.ts`).
+
 The image contains `/app/src`, `/app/automation`,
 `/app/config`, `/app/prompts`, `/app/db`, `package.json`, `bun.lock` and production
 `node_modules`. `/app` stays read-only; workers need writable `/data` and `/tmp`.
@@ -430,12 +334,15 @@ duplicate posts on republish.
 
 Core tests use real SQLite connections and temporary files (fencing, immutable provenance, job
 transitions). Automation tests drive the CLI against a wire-level WordPress REST fixture and a
-loopback model/source server. Infra tests assert the rendered manifests; CI tests cover the image
-identity and release pinning. None of them claims a live WordPress, model or Google round trip.
+loopback model/source server, plus opendata HTML-to-PHP contract assertions. Infra tests assert the
+rendered manifests, env/cadence contracts, and documentation single-source invariants; CI tests cover
+the image identity, version pins, release pinning, merge train, and retired symbols. WordPress tests
+execute the mu-plugins, PHP unit cases, Apache configuration, and setup scripts inside pinned
+WordPress containers.
 
 Official references:
 
 - `https://bun.com/docs/runtime/sqlite`
 - `https://developer.wordpress.org/rest-api/reference/posts/`
 - `https://oxc.rs/docs/guide/usage/linter/js-plugins.html`
-- Official `docker.io/oven/bun:1.4.4` manifest, inspected with skopeo.
+- Official pinned Bun image manifest, inspected with skopeo.

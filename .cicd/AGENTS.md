@@ -1,18 +1,19 @@
 # .cicd - CI gate, release and merge train
 
-**Why this file:** distinct domain: trusted automation on the self-hosted runner, not the worker
-image (3 TS modules, Zod at the GitHub API edge; all 4 workflows in `.github/workflows` call in).
+Distinct domain: trusted automation on the self-hosted runner, not the worker image (Zod at the
+GitHub API edge; all workflows in `.github/workflows` call in).
 
 ## OVERVIEW
 
-Repository gate, image identity/release pinning, runner image, Cloudflare runner and the merge
-train. Job failures are deliberately not filed as GitHub issues (job-watch/job-fix-pr removed).
+Repository gate, WordPress asset container gate, image identity/release pinning, runner image,
+Cloudflare runner and the merge train. Job failures are deliberately not filed as GitHub issues.
 
 ## WHERE TO LOOK
 
 | Task                               | File                                        | Notes                                                               |
 | ---------------------------------- | ------------------------------------------- | ------------------------------------------------------------------- |
 | What CI runs                       | `check.sh`                                  | bun == `engines.bun`, then check, check:types, lint, fmt, test      |
+| WordPress PHP/Apache/setup gate    | `wordpress-check.sh`                        | runs in `image` job via `tests/wordpress/plan.ts` under Docker      |
 | Image tag / build / push           | `build.sh`                                  | `identity` needs no Docker; existing tags reused, never pushed over |
 | Pin image for Argo CD              | `release.sh`                                | Rewrites only `images:` in `deploy/k3s`; exit 64/65/66              |
 | Runner image + bootstrap           | `runner/Dockerfile`, `runner/entrypoint.sh` | One-time token -> identity on PVC; exit 78 on bad identity          |
@@ -24,8 +25,8 @@ train. Job failures are deliberately not filed as GitHub issues (job-watch/job-f
 ## CONVENTIONS
 
 - Merge-train logic is split pure (`merge-train-plan.ts`) vs I/O entry (`merge-train.ts`);
-  tests in `tests/ci` drive the pure part. It runs every 15 minutes and moves one PR per step; a
-  conflicting, failing or fork PR loses auto-merge and gets a PR comment.
+  tests in `tests/ci` drive the pure part. It runs at its configured workflow schedule and moves
+  one PR per step; a conflicting, failing or fork PR loses auto-merge and gets a PR comment.
 - Trust split: pull requests run `ci.yml` on GitHub-hosted runners without secrets; `release.yml`,
   `domain.yml` and `merge-train.yml` run on the self-hosted runner for `main` only.
 - The worker image is the private GHCR package `ghcr.io/jclee941/blog/app`. `release.yml` logs in
@@ -40,5 +41,5 @@ train. Job failures are deliberately not filed as GitHub issues (job-watch/job-f
 
 ## TESTS
 
-`bun test ./tests/ci` (workflow pins, runner labels, release pin, merge train); `tests/ci/sh.ts` is the
-shared `Bun.spawn` helper for driving the shell scripts.
+`bun test ./tests/ci` (workflow pins, runner labels, release pin, merge train, retired symbols);
+`tests/ci/sh.ts` is the shared hermetic process helper for driving shell scripts.

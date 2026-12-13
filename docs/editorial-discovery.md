@@ -1,8 +1,8 @@
 # Grounded headlines and sharing previews
 
-Reviewed on 2026-11-17 for 오늘의 온도, a Korean news explainer blog.
-The changes live in `prompts/trend-article.md`, recorded as `trend-article-v4`
-in `automation/model.ts`. They apply to future trend generations and explicit
+Historical editorial review recorded on 2026-11-17 for 오늘의 온도, a Korean news explainer blog.
+Current prompt rules live in `prompts/trend-article.md` (with `promptVersion` hashed
+automatically in `automation/model.ts`). They apply to future trend generations and explicit
 refreshes; existing published posts are not rewritten automatically.
 
 ## Adopted
@@ -26,7 +26,7 @@ These are editorial instructions rather than a new factuality guarantee.
 The existing source, evidence, link and public-content validation still applies.
 The description already becomes the WordPress excerpt, meta description and
 Open Graph description; the article title already supplies `og:title` and the
-`BlogPosting` headline. No parallel metadata field or distribution service is needed.
+`Article` headline. No parallel metadata field or distribution service is needed.
 
 ## Open-source review and attribution
 

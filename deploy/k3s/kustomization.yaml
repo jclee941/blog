@@ -19,7 +19,7 @@ labels:
   - pairs:
       app.kubernetes.io/part-of: blog
     includeSelectors: false
-# The only lines a release may edit: the worker image (daily and digest CronJobs). Replace this whole entry with the
+# The only lines a release may edit: the worker image (every worker CronJob). Replace this whole entry with the
 # immutable reference that was actually built and pushed, either
 #   newTag: <immutable tag>     or     digest: sha256:<64 hex>
 # Until an image is published the tag below does not exist, so pods stay in ImagePullBackOff

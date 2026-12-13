@@ -1,8 +1,7 @@
 # Edge caching of anonymous blog HTML. Cloudflare does not cache HTML by default; this rule opts
-# the blog host in, but only as far as the origin allows: WordPress sends Cache-Control only for
-# anonymous front page, category archives, posts, /robots.txt and /feed/, and nothing (or its
-# nocache headers) elsewhere. bypass_by_default makes Cloudflare cache only responses that carry
-# such a header, so a missing header can never cache a personalised page by accident.
+# the blog host in only where the origin sets Cache-Control. The authoritative allow-list and
+# header policy live in deploy/k3s/wordpress/blog-hardening.php (blog_public_cache_control() and
+# BLOG_CACHEABLE_PAGES); bypass_by_default caches only responses carrying that header.
 #
 # The expression is a second line of defence: it keeps admin, login, REST, cron, XML-RPC,
 # query-string requests and visitors with WordPress session cookies out of the cache even if the
