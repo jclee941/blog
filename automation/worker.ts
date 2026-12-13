@@ -15,7 +15,7 @@ import { WorkerError } from "./http";
 import { collectFeeds } from "./feeds";
 import { publishOpenData } from "./opendata";
 import { summarizeRuns } from "./alerts";
-import { readRuns, record } from "./runlog";
+import { beginRun, readRuns, record } from "./runlog";
 
 export const CommandSchema = z.enum([
   "daily",
@@ -78,6 +78,7 @@ export function publicationPeriod(instant: Date, unit: Settings["PUBLISH_PERIOD"
 }
 /** `stop` ends the run early (the CLI aborts it on SIGTERM); the writer lease is still released. */
 export async function run(input: RunInput, env: Settings, stop?: AbortSignal): Promise<string> {
+  beginRun();
   const stops = stop ? [stop] : [];
   // Feed collection keeps its own database and never contends for the writer lease.
   if (input.command === "feeds") {

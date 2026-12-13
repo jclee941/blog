@@ -4,7 +4,7 @@ import { selectArticle } from "../../automation/candidates";
 import { settings } from "../../automation/config";
 import { WorkerError } from "../../automation/http";
 import { failureCode, run } from "../../automation/worker";
-import { dailyKey, fixture, REQUIRED_ENV } from "./fixture";
+import { dailyJob, fixture, REQUIRED_ENV } from "./fixture";
 
 const A = "새로운 우주 관측 장비";
 const B = "프로농구 경기 소식";
@@ -78,8 +78,7 @@ test.each(["preparation", "generation", "validation"] as const)(
       { keyword: A, code: "http-503" },
       { keyword: B, code: "http-503" },
     ]);
-    using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-    expect(store.jobs.get(dailyKey())).toMatchObject({ status: "retryable" });
+    expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "retryable" });
     f.state.news = { a1: PAGE, a2: PAGE, b1: PAGE, b2: PAGE };
     f.state.generationStatus = {};
     f.state.newsAfterGeneration = {};
@@ -101,12 +100,12 @@ test("a permanent source rejection does not discard another candidate's transien
       { keyword: B, code: "http-503" },
     ],
   });
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())?.status).toBe("retryable");
+  expect(dailyJob(f.env.BLOG_DATA_DIR)?.status).toBe("retryable");
   f.state.news["a1"] = PAGE;
   f.state.generationStatus = {};
   await run({ command: "daily" }, f.env);
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2 });
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", attempt: 2 });
+  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
   expect(store.content.listApproved().flatMap((a) => a.sources.map((s) => s.url))).toEqual([
     `${f.server.url}news/b1`,
     `${f.server.url}news/b2`,
@@ -162,8 +161,7 @@ test("an invalid Trends safety reply leaves the job retryable and allows Google 
   onTestFinished(() => warning.mockRestore());
 
   const failure = await run({ command: "daily" }, env).catch((error: unknown) => error);
-  using store = new BlogStore({ root: env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(env.BLOG_DATA_DIR)).toMatchObject({
     status: "retryable",
     result: null,
     error: "all-candidates-transient",
@@ -181,7 +179,7 @@ test("an invalid Trends safety reply leaves the job retryable and allows Google 
 
   googleNewsFeed(f, [[B, "b"]]);
   const result = await run({ command: "daily" }, env);
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2, result });
+  expect(dailyJob(env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", attempt: 2, result });
   expect(f.wp.posts.map(({ id }) => String(id))).toEqual([result]);
 });
 
@@ -214,8 +212,7 @@ test("invalid candidate preparation data is recorded without failing the daily j
       { keyword: B, code: "http-403" },
     ],
   });
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", result });
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", result });
   expect(f.wp.posts).toHaveLength(0);
 });
 
@@ -232,8 +229,7 @@ test("model gateway HTTP 400 leaves exhausted candidates reusable on a retry", a
       { keyword: B, code: "http-400" },
     ],
   });
-  using store = new BlogStore({ root: f.env.BLOG_DATA_DIR });
-  expect(store.jobs.get(dailyKey())).toMatchObject({
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({
     status: "retryable",
     result: null,
     error: "all-candidates-transient",
@@ -242,7 +238,7 @@ test("model gateway HTTP 400 leaves exhausted candidates reusable on a retry", a
 
   f.state.generationStatus = {};
   const result = await run({ command: "daily" }, f.env);
-  expect(store.jobs.get(dailyKey())).toMatchObject({ status: "succeeded", attempt: 2, result });
+  expect(dailyJob(f.env.BLOG_DATA_DIR)).toMatchObject({ status: "succeeded", attempt: 2, result });
   expect(f.wp.posts.map(({ id }) => String(id))).toEqual([result]);
 });
 
