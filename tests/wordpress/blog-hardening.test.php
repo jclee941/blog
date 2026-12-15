@@ -146,3 +146,42 @@ $financeIntents = json_decode((string) file_get_contents(__DIR__ . '/finance-int
 foreach ($financeIntents as $subject => $intent) {
 	check("blog_finance_intent: $subject", blog_finance_intent((string) $subject), $intent);
 }
+
+$retiredPaths = [
+	'single post slug with slash' => ['/actor-lee-you-jin-marriage/', 'actor-lee-you-jin-marriage'],
+	'single post slug without slash' => ['/actor-lee-you-jin-marriage', 'actor-lee-you-jin-marriage'],
+	'root path' => ['/', null],
+	'nested taxonomy path' => ['/category/economy/', null],
+	'date archive path' => ['/2026/12/', null],
+	'php file path' => ['/wp-login.php', null],
+	'uppercase slug' => ['/Actor-Post/', null],
+];
+foreach ($retiredPaths as $label => [$path, $want]) {
+	check("blog_retired_slug_from_path: $label", blog_retired_slug_from_path($path), $want);
+}
+
+$retiredBase = static fn(array $more = []): array => $more + [
+	'is_404' => true,
+	'logged_in' => false,
+	'method' => 'GET',
+	'query_string' => '',
+	'path' => '/actor-lee-you-jin-marriage/',
+];
+$retiredRequests = [
+	'404 GET single slug' => [$retiredBase(), 'actor-lee-you-jin-marriage'],
+	'404 HEAD single slug' => [$retiredBase(['method' => 'HEAD']), 'actor-lee-you-jin-marriage'],
+	'non-404 request' => [$retiredBase(['is_404' => false]), null],
+	'logged-in preview' => [$retiredBase(['logged_in' => true]), null],
+	'POST request' => [$retiredBase(['method' => 'POST']), null],
+	'query string request' => [$retiredBase(['query_string' => 'preview=true']), null],
+	'nested path' => [$retiredBase(['path' => '/tag/loans/']), null],
+];
+foreach ($retiredRequests as $label => [$req, $want]) {
+	check("blog_is_retired_post_request: $label", blog_is_retired_post_request($req), $want);
+}
+
+check(
+	'blog_sitemap_paths_for_post uses only wp-sitemap',
+	blog_sitemap_paths_for_post(new WP_Post(['post_type' => 'post'])),
+	['/wp-sitemap.xml']
+);

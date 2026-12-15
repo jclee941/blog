@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Blog hardening and Korean polish (managed in deploy/k3s, read-only mount)
- * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt, the IndexNow key and the Google News sitemap; sets the Korean tagline fallback; search engine metadata (description, canonical, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
+ * Description: Disables XML-RPC and pingbacks; allows application passwords for the in-cluster publisher; serves ads.txt, the IndexNow key and 410 Gone for retired slugs and news-sitemap.xml; sets the Korean tagline fallback; search engine metadata (description, canonical, Open Graph, JSON-LD), sitemap scope and IndexNow pings. Presentation lives in blog-magazine.php.
  */
 
 // A tag archive with at least this many indexable posts is a topic hub; thinner ones stay noindex.
@@ -48,7 +48,7 @@ const BLOG_INDEXNOW_KEY = '6f87051abf76bb4467826beced697995';
 // files, so Apache hands the request to WordPress and it is answered before routing would turn it
 // into a 404. The zone apex is routed here too (infra/cloudflare) because AdSense verifies jclee.me:
 // it gets these files, every other apex request is sent permanently to the same path on the blog host.
-// /news-sitemap.xml is answered here as well, after the apex redirect, so only the blog host serves it.
+// /news-sitemap.xml is retired and returns 410 Gone after the apex redirect.
 add_action('init', function () {
 	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
 	$path = parse_url($uri, PHP_URL_PATH);
@@ -67,10 +67,11 @@ add_action('init', function () {
 		exit;
 	}
 	if ($path === '/news-sitemap.xml') {
-		// A new post appears within minutes; the short cache keeps Cloudflare from hiding it longer.
-		header('Content-Type: application/xml; charset=UTF-8');
-		header('Cache-Control: public, max-age=300');
-		echo blog_news_sitemap();
+		status_header(410);
+		header('Content-Type: text/plain; charset=utf-8');
+		header('X-Robots-Tag: noindex');
+		header('Cache-Control: public, max-age=3600');
+		echo "Gone\n";
 		exit;
 	}
 }, 0);
@@ -545,8 +546,6 @@ const BLOG_CATEGORIES = [
 	],
 ];
 
-const BLOG_NEWS_SITEMAP_WINDOW = 2 * DAY_IN_SECONDS;
-
 function blog_unindexed_categories(): array {
 	return array_keys(array_filter(BLOG_CATEGORIES, static fn (array $meta): bool => !$meta['indexed']));
 }
@@ -724,40 +723,50 @@ add_filter('wp_sitemaps_taxonomies_entry', function ($entry, $term_id, $taxonomy
 	return $entry;
 }, 10, 3);
 
-// Google News sitemap (served by the 'init' hook above): posts of the last 48 hours, the window
-// Google News reads, newest first and at most the 1000 URLs one news sitemap may hold. An empty
-// window is still a valid, empty urlset.
-function blog_news_sitemap(): string {
-	$xml = static fn(string $text): string => htmlspecialchars($text, ENT_XML1 | ENT_QUOTES, 'UTF-8');
-	$posts = get_posts([
-		'post_type' => 'post',
-		'post_status' => 'publish',
-		'has_password' => false,
-		'numberposts' => 1000,
-		'orderby' => 'date',
-		'order' => 'DESC',
-		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
-		'date_query' => [['column' => 'post_date_gmt', 'after' => gmdate('Y-m-d H:i:s', time() - BLOG_NEWS_SITEMAP_WINDOW), 'inclusive' => true]],
-	] + blog_unindexed_exclusion());
-	$site = $xml(blog_plain_text((string) get_bloginfo('name')));
-	$out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		. "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:news=\"http://www.google.com/schemas/sitemap-news/0.9\">\n";
-	foreach ($posts as $post) {
-		$out .= sprintf(
-			"<url><loc>%s</loc><news:news><news:publication><news:name>%s</news:name><news:language>ko</news:language></news:publication><news:publication_date>%s</news:publication_date><news:title>%s</news:title></news:news></url>\n",
-			$xml((string) get_permalink($post)),
-			$site,
-			$xml((string) get_post_time('c', false, $post)),
-			$xml(blog_plain_text(get_the_title($post)))
-		);
+// Retired single-post slugs (legacy drafted or trashed posts) answer 410 Gone so search crawlers drop them promptly.
+function blog_retired_slug_from_path(string $path): ?string {
+	if (preg_match('/^\/([a-z0-9][a-z0-9-]{0,199})\/?$/', $path, $match) !== 1) {
+		return null;
 	}
-	return $out . "</urlset>\n";
+	return $match[1];
 }
 
-// robots.txt keeps core's sitemap index line and adds the news sitemap, which is not part of it.
-add_filter('robots_txt', function ($output, $public) {
-	return $public ? $output . 'Sitemap: ' . esc_url_raw(home_url('/news-sitemap.xml')) . "\n" : $output;
-}, 10, 2);
+function blog_is_retired_post_request(array $context): ?string {
+	if (empty($context['is_404'])
+		|| !empty($context['logged_in'])
+		|| !in_array($context['method'] ?? '', ['GET', 'HEAD'], true)
+		|| ($context['query_string'] ?? '') !== '') {
+		return null;
+	}
+	return blog_retired_slug_from_path((string) ($context['path'] ?? ''));
+}
+
+add_action('template_redirect', function () {
+	$slug = blog_is_retired_post_request([
+		'is_404' => is_404(),
+		'logged_in' => is_user_logged_in(),
+		'method' => (string) ($_SERVER['REQUEST_METHOD'] ?? ''),
+		'query_string' => (string) ($_SERVER['QUERY_STRING'] ?? ''),
+		'path' => (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH),
+	]);
+	if ($slug === null) {
+		return;
+	}
+	global $wpdb;
+	$found = $wpdb->get_var($wpdb->prepare(
+		"SELECT 1 FROM {$wpdb->posts} WHERE post_type = 'post' AND post_name = %s AND post_status IN ('draft', 'trash') LIMIT 1",
+		$slug
+	));
+	if ($found === null) {
+		return;
+	}
+	status_header(410);
+	header('Content-Type: text/plain; charset=utf-8');
+	header('X-Robots-Tag: noindex');
+	header('Cache-Control: public, max-age=3600');
+	echo "Gone\n";
+	exit;
+}, 2);
 
 // Public static and tool pages managed by wp-setup.sh. Explicit allow-list so /contact/ and any
 // ad-hoc admin page stay out of the edge cache even when comments are closed.
@@ -959,13 +968,7 @@ function blog_indexnow_queue(array $urls, bool $includeHome = false, string $con
 }
 
 function blog_sitemap_paths_for_post(WP_Post $post): array {
-	if ($post->post_type !== 'post' || $post->post_date_gmt === '' || $post->post_date_gmt === '0000-00-00 00:00:00') {
-		return ['/wp-sitemap.xml'];
-	}
-	$publishedAt = strtotime($post->post_date_gmt . ' UTC');
-	return $publishedAt !== false && $publishedAt >= (time() - BLOG_NEWS_SITEMAP_WINDOW)
-		? ['/wp-sitemap.xml', '/news-sitemap.xml']
-		: ['/wp-sitemap.xml'];
+	return ['/wp-sitemap.xml'];
 }
 
 $blog_post_was_unindexed = [];

@@ -27,8 +27,9 @@ Cloudflare runner and the merge train. Job failures are deliberately not filed a
 - Merge-train logic is split pure (`merge-train-plan.ts`) vs I/O entry (`merge-train.ts`);
   tests in `tests/ci` drive the pure part. It runs at its configured workflow schedule and moves
   one PR per step; a conflicting, failing or fork PR loses auto-merge and gets a PR comment.
-- Trust split: pull requests run `ci.yml` on GitHub-hosted runners without secrets; `release.yml`,
-  `domain.yml` and `merge-train.yml` run on the self-hosted runner for `main` only.
+- Trust split: `ci.yml` runs on the repository's self-hosted blog runner (private single-owner
+  repository) with a read-only token, no secrets, and no `pull_request_target`; `release.yml`,
+  `domain.yml` and `merge-train.yml` run for `main` only.
 - The worker image is the private GHCR package `ghcr.io/jclee941/blog/app`. `release.yml` logs in
   with its job token (`packages: write`) in a per-job `DOCKER_CONFIG`; the runner stores no registry
   credential.

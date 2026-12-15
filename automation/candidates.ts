@@ -11,6 +11,7 @@ type Rejection = { readonly keyword: string; readonly code: string };
 type WriteArticle = (
   sources: Awaited<ReturnType<typeof collect>>,
   topic: TrendPick,
+  researchBrief?: string | null,
 ) => Promise<Article>;
 
 // Configuration/credentials shared by every candidate. WordPress failures normally occur outside
@@ -67,10 +68,11 @@ export async function selectArticle(
   for await (const candidate of candidates) {
     let generating = false;
     try {
-      const chosen = await candidate.prepare();
-      if (!chosen) continue;
+      const prepared = await candidate.prepare();
+      if (!prepared) continue;
       generating = true;
-      const article = await write(chosen.sources, chosen.pick);
+      const chosen = await prepared.enrich();
+      const article = await write(chosen.sources, chosen.pick, chosen.researchBrief);
       generating = false;
       await validateArticle(
         article,

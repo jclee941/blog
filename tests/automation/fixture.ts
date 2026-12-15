@@ -94,6 +94,15 @@ export async function fixture() {
     citeOne: false,
     broadened: "all" as "all" | "one" | "invalid",
     broadenings: 0,
+    researchBriefs: [] as Array<string | undefined>,
+    deepResearchRequests: [] as Array<{ model: string; body: unknown }>,
+    deepResearchResponses: {} as Record<
+      string,
+      number | string | ((req: Request, payload: unknown) => Response)
+    >,
+    deepResearchRedirects: {} as Record<string, string | number>,
+    deepResearchHead405: [] as string[],
+    officialPages: {} as Record<string, string | number>,
   };
   const wordpress = wordpressFixture({ user: "fixture-writer", password: "fixture-app-password" });
   const googleNews = googleNewsFixture();
@@ -130,6 +139,50 @@ export async function fixture() {
         return new Response(
           `Official source ${state.revision}: scheduled jobs require concurrency control.`,
         );
+      }
+      if (path.startsWith("/official/")) {
+        const id = path.slice("/official/".length);
+        const page = state.officialPages[id] ?? 404;
+        return typeof page === "number"
+          ? new Response("unavailable", { status: page })
+          : new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
+      if (path.startsWith("/grounding-api-redirect/")) {
+        const id = path.slice("/grounding-api-redirect/".length);
+        const target = state.deepResearchRedirects[id];
+        if (typeof target === "number")
+          return new Response("redirect unavailable", { status: target });
+        if (typeof target === "string") {
+          if (req.method === "HEAD" && state.deepResearchHead405.includes(id)) {
+            return new Response("method not allowed", { status: 405 });
+          }
+          return new Response(null, { status: 302, headers: { location: target } });
+        }
+        return new Response("not found", { status: 404 });
+      }
+      const deepResearch = /^\/gateway\/v1beta\/models\/([^/]+):streamGenerateContent$/.exec(
+        path,
+      )?.[1];
+      if (deepResearch) {
+        if (req.method !== "POST" || req.headers.get("authorization") !== "Bearer fixture-only-key")
+          return new Response(null, { status: 401 });
+        if (new URL(req.url).search !== "?alt=sse") {
+          return new Response("bad query", { status: 400 });
+        }
+        const payload: unknown = await req.json();
+        const model = decodeURIComponent(deepResearch);
+        state.deepResearchRequests.push({ model, body: payload });
+        const scripted = state.deepResearchResponses[model];
+        if (typeof scripted === "number") {
+          return new Response("deep research error", { status: scripted });
+        }
+        if (typeof scripted === "function") return scripted(req, payload);
+        if (typeof scripted === "string") {
+          return new Response(scripted, {
+            headers: { "content-type": "text/event-stream; charset=utf-8" },
+          });
+        }
+        return new Response("not configured", { status: 404 });
       }
       const native = /^\/gateway\/v1beta\/models\/([^/]+):generateContent$/.exec(path)?.[1];
       if (native || path === "/gateway/v1/images/generations") {
@@ -270,6 +323,7 @@ export async function fixture() {
             template: ArticleSchema,
             today: z.string().optional(),
             existingTags: z.array(z.string()).default([]),
+            researchBrief: z.string().optional(),
             trend: z.object({ keyword: z.string() }).optional(),
             requirements: z
               .object({ allowedCategories: z.array(z.string()).optional() })
@@ -296,6 +350,7 @@ export async function fixture() {
         }
         state.today = request.today ?? "";
         state.existingTags = request.existingTags;
+        state.researchBriefs.push(request.researchBrief);
         const expanding = request.expandFrom !== undefined;
         if (expanding) state.expansions++;
         const stayShort =
@@ -414,6 +469,7 @@ export const REQUIRED_ENV = {
   WP_BASE_URL: "http://127.0.0.1:9",
   LLM_MODEL: "fixture-model",
   LLM_FALLBACK_MODEL: "",
+  DEEP_RESEARCH_MODELS: "",
   // gemini-<name>-image takes the native Gemini route (image-provider.ts), the deployed one.
   IMAGE_MODEL: "gemini-fixture-image",
   LLM_TIMEOUT_MS: "120000",

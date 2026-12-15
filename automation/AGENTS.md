@@ -17,7 +17,8 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
 | Orchestration, job keys, retry policy | `worker.ts`          | `run()`, `CommandSchema`, `OUTPUT_FAILURES`, `RUN_BUDGET_MS`, `SHUTDOWN_MS`                    |
 | Env contract                          | `config.ts`          | `EnvSchema`, `ENV_KEYS`, `SourcesSchema`                                                       |
 | Bounded HTTP, `WorkerError`           | `http.ts`            | Timeouts, byte caps, typed error codes                                                         |
-| Source fetching / text extraction     | `collect.ts`         | formats `html`, `text`, `news`                                                                 |
+| Source fetching / text extraction     | `collect.ts`         | formats `html`, `text`, `news`, `reference`                                                    |
+| Deep Research primary-source lookup   | `deep-research.ts`   | `enrichWithDeepResearch`: native SSE briefing + official `.go.kr`/`.or.kr` snapshot collection |
 | Trend topic selection                 | `trends.ts`          | Google Trends KR RSS, safety classifier, remembered picks                                      |
 | Official press release matching       | `policy-release.ts`  | Matches official ministry press releases onto trending topics before writing                   |
 | Candidate failure boundary            | `candidates.ts`      | `selectArticle`, uses `boundary.ts` (`classifyFailure`)                                        |
@@ -60,7 +61,10 @@ CLI worker: pick topic -> collect sources -> generate Korean article -> validate
   (`PRACTICAL_HEADLINE`: 청약, 세금, 연금, 지원금, 요금...) take turns ahead of the largest ones;
   a cluster that is both leads.
   A cluster keeps every outlet's link; `pressReleasesFirst` puts press releases first among the five
-  `fetchNews` reads.
+  `fetchNews` reads. After `fetchNews` succeeds, `enrichWithDeepResearch` runs
+  `DEEP_RESEARCH_MODELS` via native Gemini SSE (`prompts/deep-research.md`), resolves redirect
+  citations, ranks primary `.go.kr`/`.or.kr` pages, and fetches up to three `reference` HTML
+  snapshots into `BlogStore` (warnings emit `deep-research-skipped` without blocking publication).
 - `chat()`: a timed-out request is resent once (a dropped connection 3 times); `http-*` failures
   walk `LLM_FALLBACK_MODEL` in order (timing `<call>@<model>`); a model that timed out is skipped for
   the rest of the run (`stalledModels`, keyed by the run signal) while a later model remains.

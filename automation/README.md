@@ -23,47 +23,49 @@ Authoritative schema and code defaults live in `automation/config.ts` (`ENV_KEYS
 overrides live in `deploy/k3s/worker.env` (`blog-env` ConfigMap) and per-Job env in
 `deploy/k3s/jobs.yaml` (enforced by `tests/infra/config-contract.test.ts`).
 
-| Variable                 | Role and owning source                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `BLOG_DATA_DIR`          | Persistent storage root for SQLite state, sources, drafts and approved articles (`worker.env`)                |
-| `SOURCE_CONFIG_PATH`     | Technical-source allow-list JSON path (`automation/config.ts` default)                                        |
-| `HTTP_TIMEOUT_MS`        | Request timeout in ms for source fetches and WordPress REST (`automation/config.ts` default)                  |
-| `SOURCE_MAX_BYTES`       | Byte cap per fetched technical source page (`automation/config.ts` default)                                   |
-| `SOURCE_MAX_AGE_HOURS`   | Maximum technical-source age enforced before approval (`automation/config.ts` default)                        |
-| `MAX_NEW_ARTICLES`       | Period creation cap; setting `0` blocks new posts even with `--force-new` (`worker.env`)                      |
-| `PUBLISH_PERIOD`         | Publishing window key unit: `day` (KST calendar day) or `hour` (UTC hour) (`worker.env`)                      |
-| `LEASE_WAIT_MS`          | Writer lease wait budget in ms before failing as `storage-busy` (`jobs.yaml` per Job; default in `config.ts`) |
-| `MIN_ARTICLE_CHARS`      | Minimum visible body character count (`automation/length.ts`, `worker.env`)                                   |
-| `LLM_BASE_URL`           | OpenAI-compatible LLM/image gateway base URL (`worker.env`)                                                   |
-| `LLM_MODEL`              | Primary text generation model ID (`worker.env`)                                                               |
-| `LLM_FALLBACK_MODEL`     | Comma-separated fallback model IDs tried on HTTP errors (`worker.env`)                                        |
-| `IMAGE_MODEL`            | Primary image generation model ID (`worker.env`)                                                              |
-| `LLM_API_KEY`            | Bearer credential for gateway calls (Secret `blog-llm`)                                                       |
-| `LLM_TIMEOUT_MS`         | Per-request timeout in ms for model calls (`worker.env`)                                                      |
-| `LLM_NETWORK_RETRY_MS`   | Wait in ms before retrying a dropped model connection (`automation/config.ts` default)                        |
-| `LLM_STRICT_JSON`        | `true` uses strict `json_schema`; `false` uses plain JSON object mode (`worker.env`)                          |
-| `WP_BASE_URL`            | In-cluster WordPress base URL answering without redirect (`worker.env`)                                       |
-| `WP_USER`                | WordPress publisher username (`wp-setup.sh`, Secret `blog-wp-publisher`)                                      |
-| `WP_APP_PASSWORD`        | WordPress application password (`wp-setup.sh`, Secret `blog-wp-publisher`)                                    |
-| `TOPIC_MODE`             | Candidate source selector: `trends` or `sources` (`automation/config.ts` default)                             |
-| `TRENDS_RSS_URL`         | Google Trends RSS endpoint (`automation/config.ts` default)                                                   |
-| `TRENDS_MAX_CANDIDATES`  | Maximum Trends items screened per run (`automation/config.ts` default)                                        |
-| `TOPIC_PRIORITY`         | Category ranked first within each topic provider, or `none` (`worker.env`)                                    |
-| `TOPIC_EXCLUDE`          | Comma-separated categories excluded from publication (`worker.env`)                                           |
-| `TOPIC_REQUIRE_LASTING`  | When `true`, skips transient news unless classifier sets `lasting` (`worker.env`)                             |
-| `GOOGLE_NEWS_FALLBACK`   | When `true`, tries Google News clusters when Trends/feeds yield no article (`worker.env`)                     |
-| `GOOGLE_NEWS_BASE_URL`   | Google News RSS and batchexecute decode gateway URL (`automation/config.ts` default)                          |
-| `NEWS_MAX_BYTES`         | Byte cap per downloaded news page (`automation/config.ts` default)                                            |
-| `NEWS_MAX_AGE_HOURS`     | Maximum dated news age considered during topic selection (`automation/config.ts` default)                     |
-| `FEED_CONFIG_PATH`       | Feed registry JSON path (`config/feeds.json`, `automation/config.ts` default)                                 |
-| `FEED_RETENTION_HOURS`   | History retention window in `feeds.sqlite` (`automation/config.ts` default)                                   |
-| `FEED_WINDOW_HOURS`      | Recent item window grouped into feed stories (`automation/config.ts` default)                                 |
-| `FEED_TOPICS`            | When `true`, topic selection screens self-hosted feed clusters alongside Trends (`worker.env`)                |
-| `DATA_GO_KR_SERVICE_KEY` | data.go.kr key (Secret `blog-opendata`): required by `opendata`, optional for `policy-news` feed              |
-| `DATA_GO_KR_BASE_URL`    | data.go.kr gateway taking the key in query parameters (`automation/config.ts` default)                        |
-| `ODCLOUD_BASE_URL`       | data.go.kr odcloud gateway taking `Authorization` header (`automation/config.ts` default)                     |
-| `SLACK_DIR`              | Directory holding `blog-slack` Secret files (`automation/config.ts` default, mounted in `jobs.yaml`)          |
-| `SLACK_API_URL`          | Slack Web API base URL (`automation/config.ts` default)                                                       |
+| Variable                   | Role and owning source                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `BLOG_DATA_DIR`            | Persistent storage root for SQLite state, sources, drafts and approved articles (`worker.env`)                |
+| `SOURCE_CONFIG_PATH`       | Technical-source allow-list JSON path (`automation/config.ts` default)                                        |
+| `HTTP_TIMEOUT_MS`          | Request timeout in ms for source fetches and WordPress REST (`automation/config.ts` default)                  |
+| `SOURCE_MAX_BYTES`         | Byte cap per fetched technical source page (`automation/config.ts` default)                                   |
+| `SOURCE_MAX_AGE_HOURS`     | Maximum technical-source age enforced before approval (`automation/config.ts` default)                        |
+| `MAX_NEW_ARTICLES`         | Period creation cap; setting `0` blocks new posts even with `--force-new` (`worker.env`)                      |
+| `PUBLISH_PERIOD`           | Publishing window key unit: `day` (KST calendar day) or `hour` (UTC hour) (`worker.env`)                      |
+| `LEASE_WAIT_MS`            | Writer lease wait budget in ms before failing as `storage-busy` (`jobs.yaml` per Job; default in `config.ts`) |
+| `MIN_ARTICLE_CHARS`        | Minimum visible body character count (`automation/length.ts`, `worker.env`)                                   |
+| `LLM_BASE_URL`             | OpenAI-compatible LLM/image gateway base URL (`worker.env`)                                                   |
+| `LLM_MODEL`                | Primary text generation model ID (`worker.env`)                                                               |
+| `LLM_FALLBACK_MODEL`       | Comma-separated fallback model IDs tried on HTTP errors (`worker.env`)                                        |
+| `DEEP_RESEARCH_MODELS`     | Comma-separated Deep Research agent IDs tried via native Gemini SSE; empty disables (`worker.env`)            |
+| `DEEP_RESEARCH_TIMEOUT_MS` | Per-request timeout in ms for Deep Research SSE calls (`automation/config.ts` default)                        |
+| `IMAGE_MODEL`              | Primary image generation model ID (`worker.env`)                                                              |
+| `LLM_API_KEY`              | Bearer credential for gateway calls (Secret `blog-llm`)                                                       |
+| `LLM_TIMEOUT_MS`           | Per-request timeout in ms for model calls (`worker.env`)                                                      |
+| `LLM_NETWORK_RETRY_MS`     | Wait in ms before retrying a dropped model connection (`automation/config.ts` default)                        |
+| `LLM_STRICT_JSON`          | `true` uses strict `json_schema`; `false` uses plain JSON object mode (`worker.env`)                          |
+| `WP_BASE_URL`              | In-cluster WordPress base URL answering without redirect (`worker.env`)                                       |
+| `WP_USER`                  | WordPress publisher username (`wp-setup.sh`, Secret `blog-wp-publisher`)                                      |
+| `WP_APP_PASSWORD`          | WordPress application password (`wp-setup.sh`, Secret `blog-wp-publisher`)                                    |
+| `TOPIC_MODE`               | Candidate source selector: `trends` or `sources` (`automation/config.ts` default)                             |
+| `TRENDS_RSS_URL`           | Google Trends RSS endpoint (`automation/config.ts` default)                                                   |
+| `TRENDS_MAX_CANDIDATES`    | Maximum Trends items screened per run (`automation/config.ts` default)                                        |
+| `TOPIC_PRIORITY`           | Category ranked first within each topic provider, or `none` (`worker.env`)                                    |
+| `TOPIC_EXCLUDE`            | Comma-separated categories excluded from publication (`worker.env`)                                           |
+| `TOPIC_REQUIRE_LASTING`    | When `true`, skips transient news unless classifier sets `lasting` (`worker.env`)                             |
+| `GOOGLE_NEWS_FALLBACK`     | When `true`, tries Google News clusters when Trends/feeds yield no article (`worker.env`)                     |
+| `GOOGLE_NEWS_BASE_URL`     | Google News RSS and batchexecute decode gateway URL (`automation/config.ts` default)                          |
+| `NEWS_MAX_BYTES`           | Byte cap per downloaded news page (`automation/config.ts` default)                                            |
+| `NEWS_MAX_AGE_HOURS`       | Maximum dated news age considered during topic selection (`automation/config.ts` default)                     |
+| `FEED_CONFIG_PATH`         | Feed registry JSON path (`config/feeds.json`, `automation/config.ts` default)                                 |
+| `FEED_RETENTION_HOURS`     | History retention window in `feeds.sqlite` (`automation/config.ts` default)                                   |
+| `FEED_WINDOW_HOURS`        | Recent item window grouped into feed stories (`automation/config.ts` default)                                 |
+| `FEED_TOPICS`              | When `true`, topic selection screens self-hosted feed clusters alongside Trends (`worker.env`)                |
+| `DATA_GO_KR_SERVICE_KEY`   | data.go.kr key (Secret `blog-opendata`): required by `opendata`, optional for `policy-news` feed              |
+| `DATA_GO_KR_BASE_URL`      | data.go.kr gateway taking the key in query parameters (`automation/config.ts` default)                        |
+| `ODCLOUD_BASE_URL`         | data.go.kr odcloud gateway taking `Authorization` header (`automation/config.ts` default)                     |
+| `SLACK_DIR`                | Directory holding `blog-slack` Secret files (`automation/config.ts` default, mounted in `jobs.yaml`)          |
+| `SLACK_API_URL`            | Slack Web API base URL (`automation/config.ts` default)                                                       |
 
 Every command fails (`wordpress-not-configured`) before any source or model call when WordPress
 credentials are absent.
@@ -196,7 +198,11 @@ The daily trends run enforces `RUN_BUDGET_MS.daily` (`automation/worker.ts`) bel
 `blog-daily` Job `activeDeadlineSeconds` (`deploy/k3s/jobs.yaml`) so cleanup and alerts
 finish within `SHUTDOWN_MS`. Set `GOOGLE_NEWS_FALLBACK=false` to disable Google News fallback.
 
-The generate step also repairs Gemini web output quirks (bare URLs rewritten as
+The `generate` step also receives an optional sanitized `researchBrief` and extra
+`reference` source snapshots collected by `automation/deep-research.ts` (if enabled
+via `DEEP_RESEARCH_MODELS`; transport or model failures warn as
+`deep-research-skipped` and proceed with the fetched news sources). It also repairs
+Gemini web output quirks (bare URLs rewritten as
 `[url](url)`, restyled or whole-article quotes): sources are restored from the
 template and only verbatim quotes are kept. `promptVersion` is derived automatically from
 the SHA-256 hash of `prompts/*.md` (`promptsHash` in `automation/model.ts`).
