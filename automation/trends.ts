@@ -13,6 +13,7 @@ import { many } from "./rss";
 import { feedClusters, newsOutlets, officialOutlets, storyTokens } from "./feeds";
 import type { FeedCluster } from "./feeds";
 import { matchingPolicyRelease } from "./policy-release";
+import { enrichWithDeepResearch } from "./deep-research";
 import { record as recordRunEvent } from "./runlog";
 
 // A trend is written about only when at least this many of its news links yield article text.
@@ -348,14 +349,32 @@ export async function* chooseTopics(
   const offer = (topic: Candidate) => ({
     keyword: topic.keyword,
     async prepare() {
-      const sources = await fetchNews(topic, env, signal);
-      if (sources.length < MIN_SOURCES) return null;
-      const pick = PickSchema.parse({
-        keyword: topic.keyword,
-        traffic: topic.traffic,
-        config: { sources: sources.map(({ url, title }) => ({ url, title, format: "news" })) },
-      });
-      return { pick, sources };
+      const newsSources = await fetchNews(topic, env, signal);
+      if (newsSources.length < MIN_SOURCES) return null;
+      return {
+        async enrich() {
+          const { extraSources, brief } = await enrichWithDeepResearch(
+            topic.keyword,
+            newsSources,
+            env,
+            signal,
+          );
+          const sources = [...extraSources, ...newsSources].slice(0, 8);
+          const extraUrls = new Set(extraSources.map((s) => s.url));
+          const pick = PickSchema.parse({
+            keyword: topic.keyword,
+            traffic: topic.traffic,
+            config: {
+              sources: sources.map(({ url, title }) => ({
+                url,
+                title,
+                format: extraUrls.has(url) ? ("reference" as const) : ("news" as const),
+              })),
+            },
+          });
+          return { pick, sources, researchBrief: brief };
+        },
+      };
     },
   });
   const pooled = [...(await screen("trends")), ...(env.FEED_TOPICS ? await screen("feeds") : [])];

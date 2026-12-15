@@ -15,13 +15,15 @@ export async function collect(config: SourceConfig, env: Settings, signal: Abort
 }
 
 export async function fetchSource(source: SourceEntry, env: Settings, signal: AbortSignal) {
+  const webSource = source.format === "news" || source.format === "reference";
   const body = await request(source.url, {
     timeout: env.HTTP_TIMEOUT_MS,
-    maxBytes: source.format === "news" ? env.NEWS_MAX_BYTES : env.SOURCE_MAX_BYTES,
+    maxBytes: webSource ? env.NEWS_MAX_BYTES : env.SOURCE_MAX_BYTES,
     signal,
-    ...(source.format === "news" ? { redirects: "same-domain" as const } : {}),
+    ...(webSource ? { redirects: "same-domain" as const } : {}),
   });
   let content: string;
+  let title = source.title;
   let publishedAt: string | null = null;
   switch (source.format) {
     case "text":
@@ -64,16 +66,65 @@ export async function fetchSource(source: SourceEntry, env: Settings, signal: Ab
       if (content.length < MIN_NEWS_TEXT) throw new WorkerError("source-without-article-text");
       break;
     }
+    case "reference": {
+      if (hasBinaryPrefixOrControl(body)) throw new WorkerError("invalid-external-data");
+      if (!body.trim() || !/<[a-z!/]/i.test(body)) {
+        throw new WorkerError("source-without-article-text");
+      }
+      let pageTitle = "";
+      const stripped = await new HTMLRewriter()
+        .on("title", {
+          text(chunk) {
+            pageTitle += chunk.text;
+          },
+        })
+        .on("script, style, noscript, svg, nav, header, footer, aside, form", {
+          element(element) {
+            element.remove();
+          },
+        })
+        .transform(new Response(body))
+        .text();
+      const cleanedTitle = pageTitle.replace(/\s+/g, " ").trim();
+      if (isBlankOrHostname(title) && cleanedTitle) {
+        title = cleanedTitle.slice(0, 300);
+      } else if (!title.trim()) {
+        title = new URL(source.url).hostname;
+      }
+      const scoped = await textOf(stripped, "main, article", " ");
+      content =
+        scoped.length >= MIN_NEWS_TEXT
+          ? scoped
+          : await textOf(stripped, "p, li, td, th, h1, h2, h3, dd, dt", " ");
+      if (content.length < MIN_NEWS_TEXT) throw new WorkerError("source-without-article-text");
+      break;
+    }
     default:
       return assertNever(source.format);
   }
   return SourceInputSchema.parse({
     url: source.url,
-    title: source.title,
+    title,
     fetchedAt: new Date().toISOString(),
     publishedAt,
     content,
   });
+}
+
+function hasBinaryPrefixOrControl(text: string): boolean {
+  const head = text.trimStart().slice(0, 8);
+  if (head.startsWith("%PDF-") || head.startsWith("PK\u0003\u0004")) return true;
+  const sampleLength = Math.min(text.length, 4096);
+  for (let i = 0; i < sampleLength; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) return true;
+  }
+  return false;
+}
+
+function isBlankOrHostname(title: string): boolean {
+  const trimmed = title.trim();
+  return trimmed.length === 0 || /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(trimmed);
 }
 
 // Korean news pages often omit the UTC offset ("2026-11-17T19:30:00", "2026-11-17 19:30"); those

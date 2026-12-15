@@ -590,7 +590,11 @@ describe("blog runtime", () => {
     expect(hardening).toContain("function blog_sitemap_paths_for_post(");
     expect(hardening).toContain("before_delete_post");
     expect(hardening).toContain("$post->post_password === ''");
-    expect(hardening).toContain("header('Cache-Control: public, max-age=300');");
+    expect(hardening).toContain("if ($path === '/news-sitemap.xml')");
+    expect(hardening).toContain("function blog_retired_slug_from_path(");
+    expect(hardening).toContain("function blog_is_retired_post_request(");
+    expect(hardening).toContain("post_status IN ('draft', 'trash')");
+    expect(hardening).toContain("status_header(410)");
     const deleteHook =
       /add_action\('before_delete_post', function[\s\S]*?\n\}, 10, 2\);/.exec(hardening)?.[0] ?? "";
     expect(deleteHook).toContain("blog_gsc_sitemap_queue(");
@@ -599,7 +603,7 @@ describe("blog runtime", () => {
     // Official GSC Sitemaps API client binds Site Kit owner OAuth, host guard, and bounded coalesce/cooldown.
     expect(analytics).toContain("User_Options");
     expect(analytics).toContain("ownerID");
-    expect(analytics).toContain("BLOG_GSC_SITEMAP_PATHS");
+    expect(analytics).toContain("const BLOG_GSC_SITEMAP_PATHS = ['/wp-sitemap.xml'];");
     expect(analytics).toContain("BLOG_GSC_SITEMAP_DELAY = 310");
     expect(analytics).toContain("BLOG_GSC_SITEMAP_COOLDOWN = 600");
     expect(analytics).toContain("function blog_gsc_submit_sitemap(");
@@ -629,6 +633,10 @@ describe("blog runtime", () => {
     expect(magazine).toContain("$wp_query->found_posts");
     expect(magazine).toContain('class="bm-tool-cta"');
     expect(magazine).toContain('aria-label="청약·대출 도구"');
+    expect(magazine).toContain("function bm_tool_intents(");
+    expect(magazine).toContain("function bm_tool_related_posts(");
+    expect(magazine).toContain("bm-tool-related");
+    expect(magazine).toContain("add_action('generate_after_content'");
   });
 
   test("configured feeds omit every category excluded by TOPIC_EXCLUDE", () => {

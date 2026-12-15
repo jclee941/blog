@@ -106,7 +106,7 @@ function blog_index_stats(int $sample = 10): array|WP_Error {
 	return ['checked' => count($checks), 'indexed' => $indexed, 'states' => $states];
 }
 
-const BLOG_GSC_SITEMAP_PATHS = ['/wp-sitemap.xml', '/news-sitemap.xml'];
+const BLOG_GSC_SITEMAP_PATHS = ['/wp-sitemap.xml'];
 const BLOG_GSC_SITEMAP_DELAY = 310;
 const BLOG_GSC_SITEMAP_COOLDOWN = 600;
 const BLOG_GSC_SITEMAP_RETRY_DELAY = 300;

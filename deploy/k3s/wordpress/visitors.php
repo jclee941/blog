@@ -146,7 +146,7 @@ if (is_wp_error($sitemaps)) {
 		}
 	};
 	$parts = [];
-	foreach (['/wp-sitemap.xml' => 'wp-sitemap', '/news-sitemap.xml' => 'news-sitemap'] as $smPath => $smLabel) {
+	foreach (['/wp-sitemap.xml' => 'wp-sitemap'] as $smPath => $smLabel) {
 		$sm = $sitemaps[$smPath] ?? null;
 		if (!is_array($sm)) {
 			$parts[] = "$smLabel 미등록";
@@ -159,7 +159,7 @@ if (is_wp_error($sitemaps)) {
 	$lines[] = '사이트맵 · ' . implode(' · ', $parts);
 }
 foreach ($sitemapSubmitState as $smPath => $smState) {
-	if (!is_array($smState)) {
+	if (!in_array((string) $smPath, BLOG_GSC_SITEMAP_PATHS, true) || !is_array($smState)) {
 		continue;
 	}
 	$err = is_string($smState['error'] ?? null) ? trim($smState['error']) : '';

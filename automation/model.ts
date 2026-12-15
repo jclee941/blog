@@ -96,6 +96,8 @@ type Generation = {
   readonly trend: TrendTopic | null;
   /** Tag spellings already in use, most used first: the model reuses them for the same subject. */
   readonly existingTags: readonly string[];
+  /** Optional Deep Research notes (untrusted context; all claims and links still come from sources). */
+  readonly researchBrief?: string | null;
   /** A draft body that was too short: ask for a fuller version from the same sources. */
   readonly expand?: string;
   /** A draft that cites one of several supplied sources: ask to use the others too. */
@@ -139,6 +141,7 @@ export const PROMPTS = [
   "trend-article.md",
   "trend-safety.md",
   "article-image.md",
+  "deep-research.md",
 ] as const;
 export type PromptName = (typeof PROMPTS)[number];
 
@@ -588,6 +591,7 @@ async function generate(input: Generation, env: Settings, signal: AbortSignal) {
       trend: { keyword: input.trend.keyword, approxSearches: input.trend.traffic },
     }),
     existingTags: input.existingTags,
+    ...(input.researchBrief ? { researchBrief: input.researchBrief } : {}),
     sourceData: input.sources,
     requirements: {
       minBodyChars: env.MIN_ARTICLE_CHARS,

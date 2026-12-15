@@ -47,6 +47,9 @@ export const EnvSchema = z.object({
   LLM_MODEL: z.string().min(1).max(120),
   // Asked when LLM_MODEL's requests fail at the HTTP level (automation/model.ts chat()); empty: none.
   LLM_FALLBACK_MODEL: commaList(8),
+  // Ordered Deep Research agent ids asked via native Gemini SSE before drafting; empty disables.
+  DEEP_RESEARCH_MODELS: commaList(4),
+  DEEP_RESEARCH_TIMEOUT_MS: positive.max(1_200_000).default(900_000),
   IMAGE_MODEL: z.string().min(1).max(120),
   LLM_API_KEY: optionalSecret,
   LLM_TIMEOUT_MS: positive.max(600000),
@@ -117,7 +120,7 @@ export const SourcesSchema = z
           .strictObject({
             url: HttpUrlSchema,
             title: z.string().min(1).max(300),
-            format: z.enum(["html", "text", "news"]),
+            format: z.enum(["html", "text", "news", "reference"]),
           })
           .readonly(),
       )

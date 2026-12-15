@@ -651,6 +651,76 @@ function bm_is_housing_post(WP_Post $post): bool {
 	return in_array(blog_finance_intent($subject), ['schedule', 'score'], true);
 }
 
+// Ordered post intents linked from each interactive tool hub page (primary first, secondary second).
+function bm_tool_intents(string $slug): ?array {
+	return match ($slug) {
+		'housing-subscription-schedule' => ['schedule', 'score'],
+		'housing-subscription-score' => ['score', 'schedule'],
+		'loan-calculator' => ['loan'],
+		default => null,
+	};
+}
+
+function bm_tool_related_posts(string $slug, array $candidates, int $limit = 6): array {
+	$intents = bm_tool_intents($slug);
+	if ($intents === null || $limit <= 0) {
+		return [];
+	}
+	$buckets = [];
+	foreach ($candidates as $candidate) {
+		if (!$candidate instanceof WP_Post) {
+			continue;
+		}
+		$subject = blog_plain_text($candidate->post_title . ' ' . $candidate->post_excerpt);
+		$intent = blog_finance_intent($subject);
+		if ($intent === null) {
+			continue;
+		}
+		$rank = array_search($intent, $intents, true);
+		if ($rank === false) {
+			continue;
+		}
+		$buckets[$rank][] = $candidate;
+	}
+	ksort($buckets);
+	$selected = [];
+	foreach ($buckets as $group) {
+		foreach ($group as $post) {
+			$selected[] = $post;
+			if (count($selected) >= $limit) {
+				return $selected;
+			}
+		}
+	}
+	return $selected;
+}
+
+function bm_render_related_cards(string $title, string $headingId, array $posts, string $extraClass = ''): void {
+	if (!$posts) {
+		return;
+	}
+	$classes = $extraClass !== '' ? 'bm-related ' . $extraClass : 'bm-related';
+	echo '<aside class="', esc_attr($classes), '" aria-labelledby="', esc_attr($headingId), '"><h2 id="', esc_attr($headingId), '">', esc_html($title), '</h2><div class="bm-related__grid">';
+	foreach ($posts as $post) {
+		if (!$post instanceof WP_Post) {
+			continue;
+		}
+		$categories = get_the_category($post->ID);
+		$excerpt = mb_strimwidth(trim(wp_strip_all_tags(get_the_excerpt($post))), 0, 90, '…', 'UTF-8');
+		printf(
+			'<article class="bm-card">%s<div class="bm-card__meta">%s<time datetime="%s">%s</time></div><h3 class="bm-card__title"><a href="%s">%s</a></h3>%s</article>',
+			bm_cover($post, true, BM_SIZES_CARD), // phpcs:ignore -- escaped in bm_cover()
+			$categories ? '<span class="bm-card__cat">' . esc_html($categories[0]->name) . '</span>' : '',
+			esc_attr(get_the_date('c', $post)),
+			esc_html(get_the_date('', $post)),
+			esc_url(get_permalink($post)),
+			esc_html(get_the_title($post)),
+			$excerpt !== '' ? '<p class="bm-card__excerpt">' . esc_html($excerpt) . '</p>' : ''
+		);
+	}
+	echo '</div></aside>';
+}
+
 // Other related posts: shared tags first, then same-category posts closest in publish date (before and
 // after), then the latest posts; never the current one. Picking by date proximity instead of
 // "latest three" gives every post its own neighbors, so older posts keep receiving internal links.
@@ -727,29 +797,33 @@ add_action('generate_after_entry_content', function () {
 		return;
 	}
 	$ids = bm_related_ids((int) get_queried_object_id());
-	if (!$ids) {
+	$posts = array_values(array_filter(array_map('get_post', $ids), static fn ($p): bool => $p instanceof WP_Post));
+	bm_render_related_cards('함께 읽을 글', 'bm-related-title', $posts);
+}, 3);
+
+// Hub-to-spoke internal links below each interactive tool page (content-page.php runs generate_after_content).
+add_action('generate_after_content', function () {
+	if (!is_page()) {
 		return;
 	}
-	echo '<aside class="bm-related" aria-labelledby="bm-related-title"><h2 id="bm-related-title">함께 읽을 글</h2><div class="bm-related__grid">';
-	foreach ($ids as $id) {
-		$post = get_post($id);
-		if (!$post instanceof WP_Post) {
-			continue;
-		}
-		$categories = get_the_category($id);
-		$excerpt = mb_strimwidth(trim(wp_strip_all_tags(get_the_excerpt($post))), 0, 90, '…', 'UTF-8');
-		printf(
-			'<article class="bm-card">%s<div class="bm-card__meta">%s<time datetime="%s">%s</time></div><h3 class="bm-card__title"><a href="%s">%s</a></h3>%s</article>',
-			bm_cover($post, true, BM_SIZES_CARD), // phpcs:ignore -- escaped in bm_cover()
-			$categories ? '<span class="bm-card__cat">' . esc_html($categories[0]->name) . '</span>' : '',
-			esc_attr(get_the_date('c', $post)),
-			esc_html(get_the_date('', $post)),
-			esc_url(get_permalink($post)),
-			esc_html(get_the_title($post)),
-			$excerpt !== '' ? '<p class="bm-card__excerpt">' . esc_html($excerpt) . '</p>' : ''
-		);
+	$page = get_queried_object();
+	if (!$page instanceof WP_Post || $page->post_parent !== 0 || $page->post_status !== 'publish' || post_password_required($page)) {
+		return;
 	}
-	echo '</div></aside>';
+	if (bm_tool_intents($page->post_name) === null) {
+		return;
+	}
+	$candidates = get_posts([
+		'numberposts' => 200,
+		'post_type' => 'post',
+		'post_status' => 'publish',
+		'orderby' => ['date' => 'DESC', 'ID' => 'DESC'],
+		'has_password' => false,
+		'update_post_meta_cache' => false,
+		'update_post_term_cache' => false,
+	] + blog_unindexed_exclusion());
+	$posts = bm_tool_related_posts($page->post_name, $candidates, 6);
+	bm_render_related_cards('관련 가이드 글', 'bm-tool-related-title', $posts, 'bm-tool-related');
 }, 3);
 
 function bm_article_disclosure(): string {

@@ -44,6 +44,7 @@ export function checkPublicContent(article: Article, env: Settings): void {
     article.generation.promptVersion,
     env.LLM_MODEL,
     ...env.LLM_FALLBACK_MODEL,
+    ...env.DEEP_RESEARCH_MODELS,
     ...article.sources.flatMap((source) => [source.sourceId, source.contentHash]),
   ];
   if (INTERNAL_TERMS.test(prose) || identities.some((value) => prose.includes(value))) {
@@ -88,10 +89,13 @@ export async function validateArticle(
       throw new WorkerError("unsupported-evidence");
   }
   for (const url of citationLinks(article)) {
+    const format = formats.get(url);
     await request(url, {
       timeout: context.env.HTTP_TIMEOUT_MS,
       maxBytes:
-        formats.get(url) === "news" ? context.env.NEWS_MAX_BYTES : context.env.SOURCE_MAX_BYTES,
+        format === "news" || format === "reference"
+          ? context.env.NEWS_MAX_BYTES
+          : context.env.SOURCE_MAX_BYTES,
       signal,
       redirects: "same-domain",
     });

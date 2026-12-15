@@ -197,7 +197,11 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
           ) {
             throw new WorkerError("daily-limit-reached");
           }
-          const write = async (found: Awaited<ReturnType<typeof collect>>, topic: typeof trend) => {
+          const write = async (
+            found: Awaited<ReturnType<typeof collect>>,
+            topic: typeof trend,
+            researchBrief?: string | null,
+          ) => {
             const sources = found.map((s) => store.content.saveSource(lease, s));
             const approved = store.content.listApproved();
             const used = new Set(
@@ -212,6 +216,7 @@ export async function run(input: RunInput, env: Settings, stop?: AbortSignal): P
                 previous,
                 trend: topic,
                 existingTags: recentTags(approved, Date.now()),
+                ...(researchBrief ? { researchBrief } : {}),
               },
               env,
               signal,
