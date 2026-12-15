@@ -64,8 +64,8 @@ type Container = z.infer<typeof Container>;
 
 export type Target = {
   readonly image: string;
-  // `docker run` options that give a container the pods' user, sysctls, ConfigMap files and
-  // scratch volumes (emptyDir and claims, empty here).
+  // `docker run` options that give a container the pods' user, sysctls and
+  // scratch volumes (emptyDir and claims, empty here); ConfigMap mounts live in `mounts`.
   readonly run: readonly string[];
   readonly mounts: readonly { readonly source: string; readonly target: string }[];
   // Container paths of every mounted PHP file, every script a container runs with php, and
@@ -205,11 +205,7 @@ export async function plan(dir: string): Promise<Target[]> {
       throw new Error(`${image} serves WordPress without a MaxRequestWorkers in its configuration`);
     return {
       image,
-      run: [
-        `--user=${d.user}`,
-        ...d.run,
-        ...[...d.mounts].map(([target, source]) => `--volume=${source}:${target}:ro`),
-      ],
+      run: [`--user=${d.user}`, ...d.run],
       mounts: [...d.mounts].map(([target, source]) => ({ source, target })),
       php: [
         ...new Set([

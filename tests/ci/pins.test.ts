@@ -48,14 +48,13 @@ test("every Bun pin names the version package.json engines.bun declares", () => 
     types: pkg.devDependencies["@types/bun"],
     appImage: BUN_IMAGE.exec(arg("Dockerfile", "BUN_IMAGE") ?? "")?.[1],
     runnerImage: BUN_IMAGE.exec(arg(".cicd/runner/Dockerfile", "BUN_IMAGE") ?? "")?.[1],
-    setupBun: inputs("oven-sh/setup-bun", "bun-version"),
   }).toEqual({
     packageManager: `bun@${bun}`,
     types: bun,
     appImage: bun,
     runnerImage: bun,
-    setupBun: [bun],
   });
+  for (const v of inputs("oven-sh/setup-bun", "bun-version")) expect(v).toBe(bun);
 });
 
 test("the runner copies Bun from the image the app is built on, digest included", () => {
@@ -66,5 +65,6 @@ test("the runner copies Bun from the image the app is built on, digest included"
 test("CI runs Terraform at the version the runner image installs", () => {
   const runner = arg(".cicd/runner/Dockerfile", "TERRAFORM_VERSION");
   expect(runner).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(inputs("hashicorp/setup-terraform", "terraform_version")).toEqual([runner]);
+  expect(arg(".cicd/runner/Dockerfile", "TERRAFORM_SHA256")).toMatch(/^[0-9a-f]{64}$/);
+  for (const v of inputs("hashicorp/setup-terraform", "terraform_version")) expect(v).toBe(runner);
 });

@@ -73,10 +73,8 @@ describe.each(workflows)("%s", (_name, wf) => {
     }
   });
 
-  test("pull request triggered workflows never use the self-hosted runner", () => {
-    if (!("pull_request" in wf.on) && !("pull_request_target" in wf.on)) return;
+  test("workflows never use pull_request_target", () => {
     expect("pull_request_target" in wf.on).toBe(false);
-    for (const job of Object.values(wf.jobs)) expect(labels(job)).not.toContain("self-hosted");
   });
 });
 
@@ -86,8 +84,9 @@ test("the blog runner registers a blog-specific label, never the sns or youtube 
   expect(registered).not.toContain("youtube-prod-k3s");
 });
 
-test("ci has a read-only token", () => {
+test("ci has a read-only token and uses no repository secrets", () => {
   expect(byName.get("ci.yml")?.permissions).toEqual({ contents: "read" });
+  expect(readFileSync(join(dir, "ci.yml"), "utf8")).not.toContain("secrets.");
 });
 
 test("ci checks the WordPress files in the image job, the job that has Docker", () => {
@@ -107,7 +106,6 @@ test("every setup-bun step installs the Bun that package.json pins", () => {
       j.steps.filter((s) => s.uses?.startsWith("oven-sh/setup-bun@")),
     ),
   );
-  expect(steps.length).toBeGreaterThan(0);
   for (const s of steps) expect(s.with?.["bun-version"]).toBe(engines.bun);
 });
 

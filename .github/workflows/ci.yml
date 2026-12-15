@@ -1,8 +1,9 @@
 name: ci
 
-# Untrusted-safe gate for every pull request and every push to main. Runs only on GitHub-hosted
-# runners with a read-only token and no secrets: pull request code never reaches the self-hosted
-# blog runner, the registry or the cluster. A successful push run on main is what release.yml waits for.
+# Gate for every pull request and every push to main. Runs on the repository's self-hosted blog
+# runner (private single-owner repository) with a read-only token, persist-credentials: false,
+# and no secrets; tools come pre-installed from .cicd/runner/Dockerfile. A successful push run on
+# main is what release.yml waits for.
 on:
   pull_request:
   push:
@@ -17,25 +18,18 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, blog, k3s, docker]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: 1.15.8
-          terraform_wrapper: false
       - name: Gates (types, lint, format, tests)
         run: .cicd/check.sh
 
   image:
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, blog, k3s, docker]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,8 +37,5 @@ jobs:
           persist-credentials: false
       - name: Build and smoke-test the image (never pushed from here)
         run: .cicd/build.sh
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
       - name: WordPress PHP, Apache and shell files in their production images
         run: .cicd/wordpress-check.sh

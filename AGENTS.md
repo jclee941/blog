@@ -87,7 +87,7 @@ Authoritative schedules and job deadlines in `deploy/k3s/jobs.yaml` (Asia/Seoul)
 
 - Bun only: `bun:sqlite`, `bun test`, `bun check` (types), `bun fmt` (`.oxfmtrc.json`, width 100,
   double quotes; covers `*.md` too, so run it after editing docs). Runtime and dependency pins live
-  solely in `package.json`, `Dockerfile`, `.github/workflows/ci.yml`, and `deploy/k3s/*.yaml`.
+  solely in `package.json`, `Dockerfile`, `.cicd/runner/Dockerfile`, and `deploy/k3s/*.yaml`.
 - Do not copy cron expressions, deadlines, model IDs, env defaults/deployed values, or Secret
   consumers into docs outside the checked single-source tables (`## SCHEDULED JOBS`,
   `automation/README.md`, `ops/README.md`).
