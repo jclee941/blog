@@ -219,18 +219,22 @@ own canonical. A tag archive with at least `BLOG_HUB_MIN_POSTS` indexable posts 
 hub with the same canonical, `CollectionPage` JSON-LD and a place in the tag sitemap; thinner tags
 stay `noindex,follow`. The homepage and feeds exclude unindexed categories in `BLOG_CATEGORIES`, and
 related posts link to up to six related articles (using `blog_finance_intent()` / `bm_is_housing_post()`
-for housing-subscription context). A Google News sitemap (`/news-sitemap.xml`) covers
-`BLOG_NEWS_SITEMAP_WINDOW`, listed in `robots.txt` alongside core sitemaps, and non-digest publishes
-ping IndexNow and queue GSC Sitemaps submission (`blog-analytics.php`).
+for housing-subscription context). The root `/wp-sitemap.xml` serves a single URL set from WordPress
+providers while all entries fit on one page. Larger sets use the core index. Child sitemaps stay
+available in either mode. The former news sitemap returns 410. Public posts and data changes notify
+IndexNow and queue GSC Sitemaps submission (`blog-analytics.php`).
 
 WordPress links indexable housing/loan articles to the matching tool page via `blog_finance_intent()`,
 renders `blog-magazine.css` from `blog-wordpress-assets` via Apache `Alias`, and links homepage and
 search traffic directly to `/housing-subscription-schedule/`, `/housing-subscription-score/`, and
-`/loan-calculator/`.
+`/loan-calculator/`. The homepage links to the nearest application dates in the current schedule
+and includes data changes in its sitemap modification time. Older housing articles without a
+matching current notice point to the schedule before the article text.
 
 The nightly visitor report (`blog-visitors` CronJob, `/scripts/visitors.php`) tracks pilot articles,
-tool pages, and sampled articles using Search Console visibility and GA4 article-to-tool click counts
-(`blog-analytics.php`), sending the summary to Slack.
+the homepage, tool pages, and sampled articles using Search Console visibility and GA4 article-to-tool
+click counts (`blog-analytics.php`), sending the summary to Slack. URL Inspection supplies the index
+verdicts. The homepage and tools share the inspection budget with article checkpoints and samples.
 
 ## Exported storage interface
 

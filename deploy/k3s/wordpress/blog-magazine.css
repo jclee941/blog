@@ -431,6 +431,40 @@ body .grid-container {
 .bm-home-schedule p {
   margin: var(--bm-s2) 0 0;
 }
+.bm-home-schedule .bm-home-notices-title {
+  margin-top: var(--bm-s4);
+  font-size: var(--bm-fs-sm);
+  font-weight: 700;
+}
+.bm-home-notices-title span {
+  margin-inline-start: var(--bm-s2);
+  color: var(--bm-ink-3);
+  font-size: var(--bm-fs-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.bm-home-notices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--bm-s3) var(--bm-s5);
+  margin: var(--bm-s2) 0 var(--bm-s4);
+  padding: 0;
+  list-style: none;
+  font-size: var(--bm-fs-sm);
+}
+.bm-home-notices li {
+  border-inline-start: 2px solid var(--bm-accent);
+  padding-inline-start: var(--bm-s3);
+  overflow-wrap: anywhere;
+}
+.bm-home-notices a {
+  font-weight: 700;
+}
+.bm-home-notices span {
+  display: block;
+  color: var(--bm-ink-2);
+  font-size: var(--bm-fs-xs);
+}
 .bm-home-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1095,6 +1129,17 @@ body .grid-container {
   font-size: var(--bm-fs-sm);
   line-height: 1.7;
   color: var(--bm-ink-2);
+}
+.bm-disclosure form {
+  display: inline;
+}
+.bm-disclosure button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--bm-accent-ink);
+  font: inherit;
+  text-decoration: underline;
 }
 .single footer.entry-meta {
   margin-top: var(--bm-s6);

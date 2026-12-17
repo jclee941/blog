@@ -105,7 +105,13 @@ if (is_wp_error($search)) {
 }
 $lines[] = '';
 $lines[] = '구글 색인';
-$index = blog_index_stats(10 - $cohort['attempted']);
+foreach ($cohort['entryPoints'] as $entry) {
+	$result = $entry['result'];
+	$crawled = isset($result['lastCrawlTime']) ? strtotime($result['lastCrawlTime']) : false;
+	$last = $crawled === false ? '' : ' · 최근 수집 ' . wp_date('m-d', $crawled, $zone);
+	$lines[] = '• ' . $entry['label'] . ' · ' . $label($result['coverage'] ?? '검사 실패') . $last;
+}
+$index = blog_index_stats(BLOG_INSPECTION_LIMIT - $cohort['attempted'], array_keys($cohort['observations']));
 if (is_wp_error($index)) {
 	fwrite(STDERR, 'visitors: index report failed (' . ($index->get_error_data()['upstream'] ?? '-') . ")\n");
 	$lines[] = '최근 글 표본 · 확인 실패';
@@ -212,7 +218,12 @@ foreach ($windows as $period => $window) {
 	}
 }
 
-$summary = ['status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null, 'visibility' => $windows, 'indexCohort' => $cohort, 'sitemaps' => is_array($sitemaps) ? $sitemaps : null, 'sitemapSubmitState' => $sitemapSubmitState] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
+$summary = [
+	'status' => $gaError ? 'partial' : 'succeeded', 'searchFinalThrough' => $to ?? null,
+	'searchWeek' => is_wp_error($search) ? null : $search['totals'],
+	'visibility' => $windows, 'indexCohort' => $cohort, 'indexSample' => is_wp_error($index) ? null : $index,
+	'sitemaps' => is_array($sitemaps) ? $sitemaps : null, 'sitemapSubmitState' => $sitemapSubmitState,
+] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
 if ($gaError) {
 	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Slack.
 	echo wp_json_encode($summary), "\n";
