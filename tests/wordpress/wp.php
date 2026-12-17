@@ -173,6 +173,22 @@ function is_home() {
 	return wp_test_is('home');
 }
 
+function is_paged() {
+	return wp_test_is('paged');
+}
+
+function home_url($path = '') {
+	return 'https://example.test' . $path;
+}
+
+function get_the_ID() {
+	return get_queried_object()?->ID;
+}
+
+function esc_url($url) {
+	return htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+}
+
 function is_user_logged_in() {
 	global $wp_test_request;
 	return $wp_test_request['logged_in'];

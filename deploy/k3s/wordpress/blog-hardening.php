@@ -143,7 +143,7 @@ function blog_hub_counts(): array {
 	$rows = $wpdb->get_results(
 		"SELECT tt.term_id AS id, COUNT(*) AS posts FROM {$wpdb->term_relationships} tr"
 		. " JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'post_tag'"
-		. " JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'post' AND p.post_status = 'publish'{$skip}"
+		. " JOIN {$wpdb->posts} p ON p.ID = tr.object_id AND p.post_type = 'post' AND p.post_status = 'publish' AND p.post_password = ''{$skip}"
 		. ' GROUP BY tt.term_id HAVING posts >= ' . (int) BLOG_HUB_MIN_POSTS
 	);
 	$counts = [];
@@ -171,20 +171,39 @@ function blog_hub_term(): ?WP_Term {
 	return $term instanceof WP_Term && blog_is_hub($term) ? $term : null;
 }
 
-// Keep the menu label short while naming the calculator's rate sources in search and share titles.
+// Keep short menu labels while describing what each tool actually compares in link previews.
 function blog_preview_title(string $title, WP_Post $post): string {
-	return $post->post_type === 'page' && $post->post_name === 'loan-calculator'
-		? $title . ' | 디딤돌·전세대출 금리로 월 상환액 계산'
-		: $title;
+	if ($post->post_type !== 'page' || $post->post_parent !== 0) {
+		return $title;
+	}
+	return $title . match ($post->post_name) {
+		'housing-subscription-schedule' => ' | 지역별 접수일·분양가·1순위 경쟁률',
+		'housing-subscription-score' => ' | 내 점수와 주택형별 당첨 가점 비교',
+		'loan-calculator' => ' | 디딤돌·전세대출 금리로 월 상환액 계산',
+		default => '',
+	};
 }
 add_filter('single_post_title', 'blog_preview_title', 10, 2);
 
+add_filter('document_title_parts', static function (array $parts): array {
+	if (is_home() && is_front_page() && !is_paged()) {
+		$parts['tagline'] = '아파트 청약 일정과 가점 계산기, 대출 이자 비교';
+	}
+	return $parts;
+});
+
 function blog_meta_description(): string {
-	if (is_front_page() || is_home()) {
+	if (is_home() && is_front_page() && !is_paged()) {
+		return '청약홈 공고에서 이번 주와 다음 주 아파트 청약 일정과 분양가를 확인하세요. 내 청약 가점을 최근 당첨 가점과 비교하고, 대출 금리별 월 상환액을 계산할 수 있습니다.';
+	} elseif (is_front_page() || is_home()) {
 		$raw = (string) get_bloginfo('description', 'display');
 	} elseif (is_page('housing-subscription-schedule')) {
 		return blog_current_schedule_lead()
 			?? '한국부동산원 청약홈의 아파트 청약 접수 일정과 당첨자 발표일, 최근 마감 단지의 1순위 경쟁률을 확인하세요.';
+	} elseif (is_page('housing-subscription-score')) {
+		return '무주택 기간, 부양가족 수, 청약통장 가입 기간으로 민영주택 청약 가점을 계산하고 최근 한 달간 발표된 단지의 주택형별 최저 당첨 가점과 비교하세요.';
+	} elseif (is_page('loan-calculator')) {
+		return '디딤돌대출과 은행별 전세자금대출 금리로 월 상환액과 총이자를 계산하세요. 원리금균등·원금균등·만기일시 상환 방식별 차이와 금리 상승 때 늘어나는 부담을 비교할 수 있습니다.';
 	} elseif (is_category()) {
 		$term = get_queried_object();
 		if (!$term instanceof WP_Term) {
@@ -492,6 +511,46 @@ add_filter('wp_sitemaps_add_provider', function ($provider, $name) {
 // browsers are dropping XSLT (Chrome warns on every sitemap); crawlers never use it.
 add_filter('wp_sitemaps_stylesheet_url', '__return_false');
 add_filter('wp_sitemaps_stylesheet_index_url', '__return_false');
+
+// A freshly fetched index can still point to child maps last downloaded days earlier.
+// Use the registered providers and their normal filters to deliver all URLs in one
+// response while they fit on a single WordPress sitemap page. Core handles larger
+// sites and continues to serve every child sitemap at its existing address.
+function blog_single_sitemap(array $providers, int $limit): ?array {
+	$urls = [];
+	foreach ($providers as $provider) {
+		foreach ($provider->get_sitemap_type_data() as $type) {
+			if ($type['pages'] > 1) {
+				return null;
+			}
+			if (!$type['pages']) {
+				continue;
+			}
+			$entries = $provider->get_url_list(1, $type['name']);
+			if (!$entries || count($urls) + count($entries) > $limit) {
+				return null;
+			}
+			array_push($urls, ...$entries);
+		}
+	}
+	return $urls ?: null;
+}
+
+add_action('template_redirect', static function () {
+	if (get_query_var('sitemap') !== 'index' || get_query_var('sitemap-stylesheet')) {
+		return;
+	}
+	$server = wp_sitemaps_get_server();
+	if (!$server->sitemaps_enabled()) {
+		return;
+	}
+	$urls = blog_single_sitemap(wp_get_sitemap_providers(), wp_sitemaps_get_max_urls('post'));
+	if ($urls !== null) {
+		$server->renderer->render_sitemap($urls);
+		exit;
+	}
+}, 9);
+
 // Single category registry owned by the repository (wp-setup.sh creates/updates terms and
 // descriptions; manifests.test.ts verifies alignment with TS schemas and TOPIC_EXCLUDE).
 // - indexed: false keeps posts and archives out of search engines, home/search feeds and sitemaps.
@@ -610,6 +669,7 @@ function blog_unindexed_exclusion(): array {
 }
 
 add_filter('wp_sitemaps_posts_query_args', function ($args, $post_type) {
+	$args['has_password'] = false;
 	if ($post_type !== 'post') {
 		return $args;
 	}

@@ -31,9 +31,9 @@ function blog_data_block(string $name): ?array {
 	return is_array($block) && isset($block['html'], $block['checked'], $block['changed']) ? $block : null;
 }
 
-function blog_current_schedule_lead(?array $block = null): ?string {
+function blog_current_schedule_lead(?array $block = null, ?DateTimeImmutable $now = null): ?string {
 	$block ??= blog_data_block('housing-schedule');
-	$now = new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul'));
+	$now ??= new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul'));
 	if ($block === null || (int) $block['checked'] < $now->getTimestamp() - DAY_IN_SECONDS
 		|| (int) $block['checked'] > $now->getTimestamp()
 		|| !preg_match('/^<p data-week-start="([0-9-]+)">(.*?)<\/p>/su', $block['html'], $lead)
@@ -42,6 +42,38 @@ function blog_current_schedule_lead(?array $block = null): ?string {
 	}
 	$text = trim((string) preg_replace('/\s+/u', ' ', blog_plain_text($lead[2])));
 	return $text === '' ? null : $text;
+}
+
+// Use the same dated phases and fragment targets as the full schedule. One notice can
+// span both weekly lists. A draw or a contract date is never a reception date.
+function blog_home_schedule_notices(string $html, string $today): array {
+	$doc = \Dom\HTMLDocument::createFromString('<!doctype html><body>' . $html, LIBXML_NOERROR, 'UTF-8');
+	$notices = [];
+	foreach ($doc->querySelectorAll('article.bm-apt[data-complex-key]') as $card) {
+		$key = $card->getAttribute('data-complex-key');
+		$name = trim((string) $card->getAttribute('data-complex-name'));
+		if ($name === '' || !preg_match('/^housing-week-\d{4}-\d{2}-\d{2}-([a-z0-9-]+)$/D', $card->id, $id)
+			|| $id[1] !== $key) {
+			continue;
+		}
+		foreach ($card->querySelectorAll('dl > div[data-event-key]') as $phase) {
+			$kind = $phase->getAttribute('data-event-key');
+			if (!preg_match('/^(?:special|reception|rank[12]-[a-z-]+)$/D', $kind)) {
+				continue;
+			}
+			$from = $phase->getAttribute('data-start');
+			$to = $phase->getAttribute('data-end');
+			$label = trim((string) $phase->querySelector('dt')?->textContent);
+			$dates = trim((string) $phase->querySelector('dd')?->textContent);
+			if (!$from || !$to || $to < $today || $from > $to || $label === '' || $dates === ''
+				|| (isset($notices[$key]) && $notices[$key]['from'] <= $from)) {
+				continue;
+			}
+			$notices[$key] = ['id' => $card->id, 'name' => $name, 'from' => $from, 'dates' => $dates, 'label' => $label];
+		}
+	}
+	usort($notices, static fn ($a, $b) => $a['from'] <=> $b['from']);
+	return array_slice($notices, 0, 3);
 }
 
 function blog_data_search_key(string $text): string {
@@ -611,10 +643,25 @@ add_action('generate_before_main_content', static function () {
 	if ($page === null) {
 		return;
 	}
-	$lead = blog_current_schedule_lead();
-	echo '<section class="bm-home-schedule"><h2><a href="', esc_url(get_permalink($page)), '">아파트 청약 일정 보기</a></h2>';
+	$block = blog_data_block('housing-schedule');
+	$now = new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul'));
+	$lead = $block === null ? null : blog_current_schedule_lead($block, $now);
+	$url = get_permalink($page);
+	echo '<section class="bm-home-schedule"><h2><a href="', esc_url($url), '">아파트 청약 일정 보기</a></h2>';
 	if ($lead !== null) {
 		echo '<p>', esc_html($lead), '</p>';
+		$notices = blog_home_schedule_notices($block['html'], $now->format('Y-m-d'));
+		if ($notices) {
+			printf('<p class="bm-home-notices-title" id="bm-home-notices-title">가까운 접수 일정 <span>청약홈 · %s 확인</span></p>',
+				esc_html(wp_date('n월 j일 H:i', (int) $block['checked'])));
+			echo '<ul class="bm-home-notices" aria-labelledby="bm-home-notices-title">';
+			foreach ($notices as $notice) {
+				printf('<li><a href="%s">%s</a><span>%s · %s</span></li>',
+					esc_url($url . '#' . $notice['id']), esc_html($notice['name']),
+					esc_html($notice['dates']), esc_html($notice['label']));
+			}
+			echo '</ul>';
+		}
 	}
 	$tools = [];
 	foreach ([
@@ -636,6 +683,16 @@ add_action('generate_before_main_content', static function () {
 	}
 	echo '</section>';
 }, 9);
+
+// Core dates the posts front page by article edits only. Its schedule can change independently.
+add_filter('wp_sitemaps_posts_show_on_front_entry', static function ($entry) {
+	$block = blog_data_block('housing-schedule');
+	if ($block !== null && (int) $block['changed'] > (int) strtotime($entry['lastmod'] ?? '')
+		&& blog_current_schedule_lead($block) !== null && blog_data_search_page('housing-subscription-schedule') !== null) {
+		$entry['lastmod'] = wp_date(DATE_W3C, (int) $block['changed']);
+	}
+	return $entry;
+});
 
 // A page's sitemap entry tells when its data last changed, not only when its text was edited.
 add_filter('wp_sitemaps_posts_entry', function ($entry, $post) {

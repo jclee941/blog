@@ -509,9 +509,17 @@ add_filter('the_content', function ($content) {
 	foreach ($choices ?: [['', $label]] as [$fragment, $text]) {
 		$links[] = sprintf('<a data-blog-tool="%s" data-blog-event="%s" href="%s">%s</a>', esc_attr($slug), esc_attr($event), esc_url($url . $fragment), esc_html($text));
 	}
-	$cta = '<aside class="bm-tool-cta" aria-label="관련 도구"><p class="bm-tool-cta__label">함께 확인하기</p>'
+	// Earlier reports can still surface after their application dates. Keep the dated
+	// report intact and put the route to current notices before its historical details.
+	$earlier = $slug === 'housing-subscription-schedule' && !$choices
+		&& get_the_date('Y-m-d', $post) < (new DateTimeImmutable('monday this week', wp_timezone()))->format('Y-m-d');
+	$heading = $earlier ? get_the_date('Y년 n월 j일', $post) . '에 작성한 글입니다' : '함께 확인하기';
+	$cta = '<aside class="bm-tool-cta" aria-label="관련 도구"><p class="bm-tool-cta__label">' . esc_html($heading) . '</p>'
 		. (count($links) === 1 ? '<p>' . $links[0] . '</p>' : '<ul><li>' . implode('</li><li>', $links) . '</li></ul>')
 		. '</aside>';
+	if ($earlier) {
+		return $cta . $content;
+	}
 	if (preg_match('/<h2\b[^>]*>\s*참고 자료\s*<\/h2>/u', $content, $match, PREG_OFFSET_CAPTURE)) {
 		return substr($content, 0, $match[0][1]) . $cta . substr($content, $match[0][1]);
 	}
@@ -827,9 +835,12 @@ add_action('generate_after_content', function () {
 }, 3);
 
 function bm_article_disclosure(): string {
+	// Submit the reference only when a reader opens the form. Do not link a distinct
+	// crawlable copy of the contact page from every story. This works without JavaScript.
 	return sprintf(
-		'<p class="bm-disclosure">이 글은 공공기관 보도자료와 언론 보도를 바탕으로 AI의 도움을 받아 정리한 글입니다. 본문에 연결된 원문 자료를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> <a href="%s">잘못된 내용 알리기</a></p>',
-		esc_url(home_url('/about/')), esc_url(add_query_arg('article', get_the_ID(), home_url('/contact/')) . '#respond')
+		'<div class="bm-disclosure">이 글은 공공기관 보도자료와 언론 보도를 바탕으로 AI의 도움을 받아 정리한 글입니다. 본문에 연결된 원문 자료를 함께 확인해 주세요. <a href="%s">편집 원칙 보기</a> '
+		. '<form method="get" action="%s"><input type="hidden" name="article" value="%d"><button type="submit">잘못된 내용 알리기</button></form></div>',
+		esc_url(home_url('/about/')), esc_url(home_url('/contact/') . '#respond'), get_the_ID()
 	);
 }
 

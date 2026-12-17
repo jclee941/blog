@@ -67,6 +67,8 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
 	];
 }
 
+const BLOG_INSPECTION_LIMIT = 10;
+
 /**
  * Google's index status of the $sample newest posts, asked one by one from the Search Console URL
  * Inspection API with Site Kit's own Google connection: ['checked' => inspections that returned a
@@ -75,20 +77,26 @@ function blog_search_stats(string $from, string $to): array|WP_Error {
  * a same-day post yet, and the digest is noindex on purpose, so both would only add noise. Every
  * inspection takes 10 to 15 seconds, so this belongs in the nightly job, never in the REST route.
  */
-function blog_index_stats(int $sample = 10): array|WP_Error {
+function blog_index_stats(int $sample = BLOG_INSPECTION_LIMIT, array $skipUrls = []): array|WP_Error {
+	$empty = ['checked' => 0, 'indexed' => 0, 'states' => []];
+	if ($sample <= 0) {
+		return $empty;
+	}
 	$posts = get_posts([
 		'post_type' => 'post',
 		'post_status' => 'publish',
-		'numberposts' => $sample,
+		'has_password' => false,
+		'numberposts' => $sample + count($skipUrls),
 		'orderby' => 'date',
 		'order' => 'DESC',
 		// A full 'Y-m-d H:i:s' value is compared as given, so the GMT column takes a GMT bound.
 		'date_query' => [['column' => 'post_date_gmt', 'before' => gmdate('Y-m-d H:i:s', time() - 2 * DAY_IN_SECONDS), 'inclusive' => true]],
 	] + blog_unindexed_exclusion());
-	if (!$posts) {
-		return ['checked' => 0, 'indexed' => 0, 'states' => []];
+	$urls = array_diff(array_map('get_permalink', $posts), $skipUrls);
+	if (!$urls) {
+		return $empty;
 	}
-	$checks = blog_inspect_urls(array_map('get_permalink', $posts));
+	$checks = blog_inspect_urls(array_slice($urls, 0, $sample));
 	if (is_wp_error($checks)) {
 		return $checks;
 	}
@@ -328,6 +336,7 @@ function blog_gsc_sitemaps_status(): array|WP_Error {
 			if ($selected === null && is_array($contents[0] ?? null)) {
 				$selected = $contents[0];
 			}
+			// contents[].indexed is deprecated. Only URL Inspection provides our index verdicts.
 			$entries[$path] = [
 				'path' => (string) ($item['path'] ?? ''),
 				'lastSubmitted' => is_string($item['lastSubmitted'] ?? null) ? $item['lastSubmitted'] : null,
@@ -336,7 +345,6 @@ function blog_gsc_sitemaps_status(): array|WP_Error {
 				'errors' => (int) ($item['errors'] ?? 0),
 				'warnings' => (int) ($item['warnings'] ?? 0),
 				'submitted' => isset($selected['submitted']) ? (int) $selected['submitted'] : null,
-				'indexed' => isset($selected['indexed']) ? (int) $selected['indexed'] : null,
 			];
 		}
 		return $entries;
@@ -365,7 +373,10 @@ function blog_inspect_urls(array $urls): array|WP_Error {
 				$upstream = $response->getStatusCode();
 				$result = json_decode((string) $response->getBody(), true)['inspectionResult']['indexStatusResult'] ?? [];
 				if ($upstream === 200 && isset($result['verdict'])) {
-					$checks[$url] = ['verdict' => $result['verdict'], 'coverage' => $result['coverageState'] ?? $result['verdict']];
+					$checks[$url] = [
+						'verdict' => $result['verdict'], 'coverage' => $result['coverageState'] ?? $result['verdict'],
+						'lastCrawlTime' => $result['lastCrawlTime'] ?? null,
+					];
 				}
 			} catch (Throwable $error) {
 				$upstream = $error::class;
@@ -604,18 +615,34 @@ function blog_visibility_window(string $from, string $to): array {
 	];
 }
 
+// Continue checking the entry points after their one-off day 7/14 observations.
+// Keep the same inspection budget and reuse each response across overlapping groups.
+function blog_visibility_inspection_plan(array $due, array $priority): array {
+	$urls = array_slice(array_keys($priority + $due), 0, BLOG_INSPECTION_LIMIT);
+	return ['urls' => $urls, 'batch' => array_intersect_key($due, array_flip($urls))];
+}
+
 function blog_visibility_cohort(DateTimeImmutable $now): array {
 	$today = $now->format('Y-m-d');
+	$tools = [
+		'housing-subscription-schedule' => '청약 일정',
+		'housing-subscription-score' => '가점 계산기',
+		'loan-calculator' => '대출 계산기',
+	];
+	$priority = [home_url('/') => '홈'];
+	foreach ($tools as $slug => $label) {
+		$page = blog_data_search_page($slug);
+		if ($page !== null) {
+			$priority[get_permalink($page)] = $label;
+		}
+	}
 	$state = get_option('blog_visibility_cohort_v1', []);
 	if (!$state) {
 		$state = ['start' => $today, 'next' => $today, 'urls' => []];
 		foreach ([
 			'gochang-desian-regional-apartments' => '고창 기사',
 			'jamsil-raemian-ipark-resupply' => '잠실 기사',
-			'housing-subscription-schedule' => '청약 일정',
-			'housing-subscription-score' => '가점 계산기',
-			'loan-calculator' => '대출 계산기',
-		] as $slug => $label) {
+		] + $tools as $slug => $label) {
 			$state['urls'][home_url("/$slug/")] = ['day' => $today, 'label' => $label, 'checks' => []];
 		}
 	}
@@ -654,14 +681,19 @@ function blog_visibility_cohort(DateTimeImmutable $now): array {
 	// Give never-attempted URLs priority over retrying a broken one. Keep the job within its budget.
 	$lastAttempt = static fn (string $url): string => ($state['urls'][$url]['attemptDay'] ?? 0) === $due[$url] ? $state['urls'][$url]['attempt'] : '';
 	uksort($due, static fn ($a, $b) => strcmp($lastAttempt($a), $lastAttempt($b)));
-	$batch = array_slice($due, 0, 8, true);
-	$checked = $batch ? blog_inspect_urls(array_keys($batch)) : [];
+	['urls' => $urls, 'batch' => $batch] = blog_visibility_inspection_plan($due, $priority);
+	$checked = blog_inspect_urls($urls);
+	$results = is_wp_error($checked) ? [] : $checked;
+	$entryPoints = [];
+	foreach ($priority as $url => $label) {
+		$entryPoints[$url] = ['label' => $label, 'result' => $results[$url] ?? null];
+	}
 	$observations = [];
 	foreach ($batch as $url => $day) {
 		$state['urls'][$url]['attempt'] = $today;
 		$state['urls'][$url]['attemptDay'] = $day;
-		if (!is_wp_error($checked) && isset($checked[$url])) {
-			$state['urls'][$url]['checks'][$day] = ['date' => $today] + $checked[$url];
+		if (isset($results[$url])) {
+			$state['urls'][$url]['checks'][$day] = ['date' => $today] + $results[$url];
 		}
 	}
 	// A retry after Slack fails must still report today's completed observations.
@@ -671,7 +703,10 @@ function blog_visibility_cohort(DateTimeImmutable $now): array {
 		}
 	}
 	update_option('blog_visibility_cohort_v1', $state, false);
-	return ['start' => $state['start'], 'observations' => $observations, 'attempted' => count($batch), 'pending' => count($due) - (is_wp_error($checked) ? 0 : count($checked))];
+	return [
+		'start' => $state['start'], 'observations' => $observations, 'entryPoints' => $entryPoints,
+		'attempted' => count($urls), 'pending' => count(array_diff_key($due, $results)),
+	];
 }
 
 // Visitor figures are business data: administrators only (an application password works, the
