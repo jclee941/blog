@@ -25,6 +25,11 @@ check('empty registry stays with core', blog_single_sitemap([], 10), null);
 check('password-protected pages stay out', apply_filters('wp_sitemaps_posts_query_args', [], 'page')['has_password'], false);
 check('author sitemap stays disabled', apply_filters('wp_sitemaps_add_provider', $posts, 'users'), false);
 
+// Both core callbacks run at priority 10. The mu-plugin loads between their registrations.
+global $wp_test_hooks;
+check('sitemap renderer shares the canonical redirect and core renderer priority',
+	in_array('blog_render_single_sitemap', array_column($wp_test_hooks['template_redirect'][10] ?? [], 0), true), true);
+
 // The homepage uses the same dates and fragment IDs as the stored schedule, even
 // if the notice spans two weeks or the first phase listed has already ended.
 $now = new DateTimeImmutable('2026-12-17 10:00', new DateTimeZone('Asia/Seoul'));
