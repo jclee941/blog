@@ -563,6 +563,8 @@ describe("blog runtime", () => {
     const opendata = mu["blog-opendata.php"] ?? "";
     const magazine = mu["blog-magazine.php"] ?? "";
     const analytics = mu["blog-analytics.php"] ?? "";
+    const discovery = mu["blog-discovery.php"] ?? "";
+    const scripts = configMap("blog-wordpress-scripts").data;
 
     // Page JSON-LD emits specific schema types instead of falling back to WebSite, and excludes legacy trends archive.
     expect(hardening).toContain("function blog_page_data_blocks(");
@@ -582,8 +584,13 @@ describe("blog runtime", () => {
     expect(hardening).toContain("function blog_indexnow_ping(");
     expect(hardening).toContain("function blog_indexnow_queue(");
     expect(hardening).toContain(
-      "wp_schedule_single_event(time(), 'blog_indexnow_ping_event', $args, true)",
+      "wp_schedule_single_event($when ?? time(), 'blog_indexnow_ping_event', $args, true)",
     );
+    expect(discovery).toContain("blog_indexnow_queue($changed, false, 'deployment', $scheduled)");
+    expect(discovery).toContain("blog_gsc_sitemap_queue(BLOG_GSC_SITEMAP_PATHS, 'deployment')");
+    expect(scripts["wp-setup.sh"]).toContain("blog_discovery_after_deploy(");
+    expect(scripts["visitors.php"]).toContain("blog_discovery_reconcile($sitemaps)");
+    expect(analytics).toContain("$manifest = blog_discovery_manifest()");
     expect(hardening).toContain("blog_sitemap_excluded_category_ids()");
     expect(hardening).toContain("blog_gsc_sitemap_queue(");
     expect(hardening).toContain("pre_post_update");

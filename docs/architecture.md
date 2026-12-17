@@ -224,6 +224,14 @@ providers while all entries fit on one page. Larger sets use the core index. Chi
 available in either mode. The former news sitemap returns 410. Public posts and data changes notify
 IndexNow and queue GSC Sitemaps submission (`blog-analytics.php`).
 
+After a template change, PostSync compares anonymous origin responses for the homepage, tools
+and their related guides. It stores hashes of the search metadata, content and links. The first
+run establishes an IndexNow baseline. Later changes queue the affected public URLs after the edge
+cache window. The shared endpoint accepts homepage changes, and Naver receives only non-root URLs.
+The regular visitor report checks the GSC registration and compares public sitemap entries with
+the last accepted submission. A missing registration or an unsent change uses the existing
+submission queue. Pending submissions, API errors and unindexed URLs do not cause repeat requests.
+
 WordPress links indexable housing/loan articles to the matching tool page via `blog_finance_intent()`,
 renders `blog-magazine.css` from `blog-wordpress-assets` via Apache `Alias`, and links homepage and
 search traffic directly to `/housing-subscription-schedule/`, `/housing-subscription-score/`, and
