@@ -410,4 +410,10 @@ else
 	log "stored a new publisher application password in Secret $secret"
 fi
 rm -f "$work/kube-auth"
+# Template edits do not fire post-save hooks. Inspect the healthy origin after
+# menu and page setup, then let the regular WordPress queues handle delivery.
+WP_SERVICE_URL="$wp_service" wp eval '
+	$result = blog_discovery_after_deploy(getenv("WP_SERVICE_URL"));
+	echo "wp-setup: search " . wp_json_encode($result) . "\n";
+'
 log "done"

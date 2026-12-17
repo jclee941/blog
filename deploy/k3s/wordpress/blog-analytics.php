@@ -168,6 +168,11 @@ function blog_gsc_submit_sitemap(string $path, bool $force = false): array|WP_Er
 	}
 	$code = 0;
 	$errTag = '';
+	// Snapshot before the PUT. A change made while the request is in flight still needs delivery.
+	$manifest = blog_discovery_manifest();
+	if ($manifest === null) {
+		return new WP_Error('blog_gsc_sitemap_skipped', 'No public sitemap to submit');
+	}
 	try {
 		[$http, $property] = blog_search_connection();
 		if ($http === null || $property === '') {
@@ -204,6 +209,7 @@ function blog_gsc_submit_sitemap(string $path, bool $force = false): array|WP_Er
 			'error' => '',
 			'retries' => 0,
 			'firstQueued' => $keepFirstQueued,
+			'manifest' => $manifest,
 		];
 		update_option(BLOG_GSC_SITEMAP_STATE_OPTION, $latestState, false);
 		return ['path' => $path, 'status' => 'submitted', 'httpStatus' => $code];
@@ -212,6 +218,7 @@ function blog_gsc_submit_sitemap(string $path, bool $force = false): array|WP_Er
 	$willRetry = !$force && $transient && $retries < 1;
 	$latestState[$path] = [
 		'lastSuccess' => (int) ($latestEntry['lastSuccess'] ?? 0),
+		'manifest' => $latestEntry['manifest'] ?? null,
 		'lastAttempt' => $attemptTime,
 		'status' => $code,
 		'error' => $errTag,
@@ -310,17 +317,20 @@ function blog_gsc_sitemaps_status(): array|WP_Error {
 			'connect_timeout' => 5,
 		]);
 		$upstream = (int) $response->getStatusCode();
-		$data = $upstream === 200 ? json_decode((string) $response->getBody(), true) : null;
-		if (!is_array($data)) {
+		$body = $upstream === 200 ? (string) $response->getBody() : '';
+		$data = json_decode($body, true);
+		// An empty JSON object is a valid empty list. A malformed response must not
+		// cause the nightly reconciliation to interpret a registered site as missing.
+		if (!is_array($data) || !str_starts_with(ltrim($body), '{')
+			|| ($data !== [] && (!is_array($data['sitemap'] ?? null) || !array_is_list($data['sitemap'])))) {
 			return new WP_Error('blog_gsc_sitemaps_failed', 'sitemaps report failed', ['status' => 502, 'upstream' => $upstream]);
 		}
 		$entries = [];
-		$items = is_array($data['sitemap'] ?? null) ? $data['sitemap'] : [];
-		foreach ($items as $item) {
-			if (!is_array($item)) {
-				continue;
+		foreach ($data['sitemap'] ?? [] as $item) {
+			if (!is_array($item) || !is_string($item['path'] ?? null) || $item['path'] === '') {
+				return new WP_Error('blog_gsc_sitemaps_failed', 'sitemaps report failed', ['status' => 502, 'upstream' => $upstream]);
 			}
-			$itemPath = (string) ($item['path'] ?? '');
+			$itemPath = $item['path'];
 			$path = (string) wp_parse_url($itemPath, PHP_URL_PATH);
 			if ($path === '' || $itemPath !== home_url($path)) {
 				continue;
@@ -624,25 +634,14 @@ function blog_visibility_inspection_plan(array $due, array $priority): array {
 
 function blog_visibility_cohort(DateTimeImmutable $now): array {
 	$today = $now->format('Y-m-d');
-	$tools = [
-		'housing-subscription-schedule' => '청약 일정',
-		'housing-subscription-score' => '가점 계산기',
-		'loan-calculator' => '대출 계산기',
-	];
-	$priority = [home_url('/') => '홈'];
-	foreach ($tools as $slug => $label) {
-		$page = blog_data_search_page($slug);
-		if ($page !== null) {
-			$priority[get_permalink($page)] = $label;
-		}
-	}
+	$priority = blog_discovery_entry_points();
 	$state = get_option('blog_visibility_cohort_v1', []);
 	if (!$state) {
 		$state = ['start' => $today, 'next' => $today, 'urls' => []];
 		foreach ([
 			'gochang-desian-regional-apartments' => '고창 기사',
 			'jamsil-raemian-ipark-resupply' => '잠실 기사',
-		] + $tools as $slug => $label) {
+		] + BLOG_DISCOVERY_TOOLS as $slug => $label) {
 			$state['urls'][home_url("/$slug/")] = ['day' => $today, 'label' => $label, 'checks' => []];
 		}
 	}

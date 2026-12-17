@@ -96,3 +96,49 @@ $full = blog_visibility_inspection_plan($backlog, $priority);
 check('inspection budget covers priority and backlog', count($full['urls']), 10);
 check('carry outstanding checks over in order', $full['batch'], array_slice($backlog, 0, 6, true));
 check('no remaining budget never queries recent posts', blog_index_stats(0), ['checked' => 0, 'indexed' => 0, 'states' => []]);
+
+// Only an actual registration gap or a changed public manifest requires another PUT.
+$now = 10000;
+$acknowledged = ['manifest' => 'old', 'lastAttempt' => 1000];
+foreach ([
+	'current' => [[], $acknowledged, 'old', null],
+	'new URL or date' => [[], $acknowledged, 'new', 'changed'],
+	'no registration' => [null, $acknowledged, 'old', 'unregistered'],
+	'being processed' => [['isPending' => true], $acknowledged, 'new', null],
+	'processing error' => [['errors' => 1], $acknowledged, 'old', null],
+	'delivery error' => [null, ['error' => 'http-403'] + $acknowledged, 'new', null],
+	'in cooldown' => [null, ['lastAttempt' => $now - 1] + $acknowledged, 'new', null],
+	'not indexed' => [['indexed' => 0], $acknowledged, 'old', null],
+] as $label => [$remote, $local, $manifest, $reason]) {
+	check("sitemap reconciliation: $label", blog_discovery_reason($remote, $local, $manifest, $now), $reason);
+}
+check('do not submit from a local environment', blog_discovery_reconcile([]), []);
+check('skip local PostSync', blog_discovery_after_deploy('http://localhost'), ['status' => 'disabled']);
+
+$url = home_url('/schedule/');
+$html = '<!doctype html><html><head><title>일정</title><link rel="canonical" href="' . $url . '">'
+	. '<meta name="description" content="이번 주"><meta name="robots" content="index, follow"></head>'
+	. '<body><main><h1>청약</h1><div class="entry-content"><a href="/tool/">계산기</a>'
+	. '<span class="bm-data__checked">06:40 확인</span><script>const nonce="a";</script></div></main></body></html>';
+$hash = blog_discovery_page_hash($html, $url);
+check('anonymous page fingerprint', strlen((string) $hash), 64);
+check('skip check timestamps and scripts', blog_discovery_page_hash(str_replace(['06:40', 'nonce'], ['20:40', 'token'], $html), $url), $hash);
+foreach (['일정', '이번 주', '/tool/', '계산기'] as $detail) {
+	check("detect changed public detail $detail", blog_discovery_page_hash(str_replace($detail, 'changed', $html), $url) !== $hash, true);
+}
+check('noindex is not eligible', blog_discovery_page_hash(str_replace('index, follow', 'NOINDEX, follow', $html), $url), null);
+check('duplicated content pointing elsewhere', blog_discovery_page_hash($html, home_url('/alternate/')), null);
+check('empty origin response', blog_discovery_page_hash('', $url), null);
+$pages = ['/' => 'same', '/tool/' => 'new', '/article/' => 'published'];
+check('installation records a baseline without mass IndexNow requests', blog_discovery_changes($pages, []), []);
+check('identical render sends nothing', blog_discovery_changes($pages, $pages), []);
+check('only changed, still public pages are notified',
+	blog_discovery_changes($pages, ['/' => 'same', '/tool/' => 'old', '/gone/' => 'deleted']), ['/tool/']);
+$shared = 'https://api.indexnow.org/indexnow';
+$naver = 'https://searchadvisor.naver.com/indexnow';
+check('home only goes to shared IndexNow', blog_indexnow_targets([home_url('/')], false), [$shared => [home_url('/')]]);
+check('filter root, duplicates and unrelated hosts from deployment notices',
+	blog_indexnow_targets([$url, $url, home_url('/'), 'https://other.example/test'], false),
+	[$shared => [$url, home_url('/')], $naver => [$url]]);
+check('post publication still includes home on the shared endpoint', blog_indexnow_targets([$url], true),
+	[$shared => [$url, home_url('/')], $naver => [$url]]);

@@ -136,6 +136,7 @@ if ($cohort['observations']) {
 	}
 }
 $sitemaps = function_exists('blog_gsc_sitemaps_status') ? blog_gsc_sitemaps_status() : null;
+$requeued = is_array($sitemaps) ? blog_discovery_reconcile($sitemaps) : [];
 $sitemapSubmitState = function_exists('blog_gsc_sitemap_submit_state') ? blog_gsc_sitemap_submit_state() : [];
 if (is_wp_error($sitemaps)) {
 	fwrite(STDERR, 'visitors: sitemaps report failed (' . ($sitemaps->get_error_data()['upstream'] ?? '-') . ")\n");
@@ -160,9 +161,13 @@ if (is_wp_error($sitemaps)) {
 		}
 		$dl = $sm['lastDownloaded'] ? $fmtDate($sm['lastDownloaded']) : '미수집';
 		$warn = $sm['warnings'] > 0 ? " 경고 {$sm['warnings']}" : '';
-		$parts[] = "$smLabel 제출 " . $fmtDate($sm['lastSubmitted']) . " / 다운로드 $dl / 오류 {$sm['errors']}$warn";
+		$count = $sm['submitted'] === null ? '' : ' / URL ' . number_format($sm['submitted']) . '개';
+		$parts[] = "$smLabel 제출 " . $fmtDate($sm['lastSubmitted']) . " / 다운로드 $dl$count / 오류 {$sm['errors']}$warn";
 	}
 	$lines[] = '사이트맵 · ' . implode(' · ', $parts);
+}
+foreach ($requeued as $path => $reason) {
+	$lines[] = '사이트맵 재제출 예약 · ' . $path . ($reason === 'unregistered' ? ' (미등록)' : ' (변경분 미제출)');
 }
 foreach ($sitemapSubmitState as $smPath => $smState) {
 	if (!in_array((string) $smPath, BLOG_GSC_SITEMAP_PATHS, true) || !is_array($smState)) {
@@ -223,6 +228,7 @@ $summary = [
 	'searchWeek' => is_wp_error($search) ? null : $search['totals'],
 	'visibility' => $windows, 'indexCohort' => $cohort, 'indexSample' => is_wp_error($index) ? null : $index,
 	'sitemaps' => is_array($sitemaps) ? $sitemaps : null, 'sitemapSubmitState' => $sitemapSubmitState,
+	'sitemapRequeued' => $requeued,
 ] + ($gaError ? [] : $stats['totals'] + ['sessionSplit' => $split]);
 if ($gaError) {
 	// Preserve the job's GA4 retry and avoid sending duplicate partial reports to Slack.

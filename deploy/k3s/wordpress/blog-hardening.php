@@ -970,22 +970,29 @@ add_filter('wp_robots', function ($robots) {
 	return $robots;
 });
 
+function blog_indexnow_targets(array $urls, bool $includeHome): array {
+	$home = home_url('/');
+	$urls = array_values(array_unique(array_filter($urls, static fn ($url) => is_string($url) && str_starts_with($url, $home))));
+	// Naver rejects the root URL with 422 even alongside valid pages. A home-only
+	// change is still a valid notification for the shared IndexNow endpoint.
+	return array_filter([
+		'https://api.indexnow.org/indexnow' => $includeHome && $urls ? array_values(array_unique([...$urls, $home])) : $urls,
+		'https://searchadvisor.naver.com/indexnow' => array_values(array_diff($urls, [$home])),
+	]);
+}
+
 function blog_indexnow_ping(array $urls, bool $includeHome = false, string $context = ''): void {
 	// Only the public host owns the key; a local or staging copy must not announce its URLs.
 	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
 		return;
 	}
-	$urls = array_values(array_unique(array_filter($urls, 'is_string')));
-	if (!$urls) {
-		return;
+	if ($context === 'deployment') {
+		if (!wp_sitemaps_get_server()->sitemaps_enabled()) {
+			return;
+		}
+		$urls = array_filter($urls, 'blog_discovery_public_url');
 	}
-	// Naver Search Advisor rejects the root URL ("/") in urlList with HTTP 422 Invalid urls,
-	// whereas the shared IndexNow endpoint accepts both root and post/term URLs.
-	$sharedUrls = $includeHome ? array_values(array_unique(array_merge($urls, [home_url('/')]))) : $urls;
-	$targets = [
-		'https://api.indexnow.org/indexnow' => $sharedUrls,
-		'https://searchadvisor.naver.com/indexnow' => $urls,
-	];
+	$targets = blog_indexnow_targets($urls, $includeHome);
 	$host = (string) wp_parse_url(home_url(), PHP_URL_HOST);
 	$keyLocation = home_url('/' . BLOG_INDEXNOW_KEY . '.txt');
 	foreach ($targets as $endpoint => $urlList) {
@@ -1009,26 +1016,30 @@ function blog_indexnow_ping(array $urls, bool $includeHome = false, string $cont
 
 add_action('blog_indexnow_ping_event', 'blog_indexnow_ping', 10, 3);
 
-function blog_indexnow_queue(array $urls, bool $includeHome = false, string $context = ''): void {
+function blog_indexnow_queue(array $urls, bool $includeHome = false, string $context = '', ?int $when = null): bool {
 	if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'blog.jclee.me') {
-		return;
+		return false;
 	}
 	$urls = array_values(array_unique(array_filter($urls, 'is_string')));
 	if (!$urls) {
-		return;
+		return false;
 	}
 	$args = [$urls, $includeHome, $context];
 	if (!wp_next_scheduled('blog_indexnow_ping_event', $args)) {
-		$scheduled = wp_schedule_single_event(time(), 'blog_indexnow_ping_event', $args, true);
+		$scheduled = wp_schedule_single_event($when ?? time(), 'blog_indexnow_ping_event', $args, true);
 		if (is_wp_error($scheduled) || $scheduled === false) {
 			error_log(sprintf(
 				'blog: failed to schedule IndexNow ping%s: %s',
 				$context !== '' ? " ($context)" : '',
 				is_wp_error($scheduled) ? $scheduled->get_error_message() : 'false'
 			));
+			return false;
 		}
 	}
-	spawn_cron();
+	if ($when === null) {
+		spawn_cron();
+	}
+	return true;
 }
 
 function blog_sitemap_paths_for_post(WP_Post $post): array {
