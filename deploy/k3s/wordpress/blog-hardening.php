@@ -536,7 +536,7 @@ function blog_single_sitemap(array $providers, int $limit): ?array {
 	return $urls ?: null;
 }
 
-add_action('template_redirect', static function () {
+function blog_render_single_sitemap(): void {
 	if (get_query_var('sitemap') !== 'index' || get_query_var('sitemap-stylesheet')) {
 		return;
 	}
@@ -549,7 +549,11 @@ add_action('template_redirect', static function () {
 		$server->renderer->render_sitemap($urls);
 		exit;
 	}
-}, 9);
+}
+// At the default priority, registration order puts us after redirect_canonical
+// (default-filters.php) and before WP_Sitemaps::render_sitemaps (registered on init).
+// This lets WordPress canonicalize /sitemap.xml and /?sitemap=index before we emit XML.
+add_action('template_redirect', 'blog_render_single_sitemap');
 
 // Single category registry owned by the repository (wp-setup.sh creates/updates terms and
 // descriptions; manifests.test.ts verifies alignment with TS schemas and TOPIC_EXCLUDE).
