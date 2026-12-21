@@ -1,0 +1,35 @@
+name: "✨ 기능 / 개선"
+description: 새 기능 추가 또는 기존 구조·UX·성능 개선을 제안합니다.
+title: "feat(<scope>): <핵심 변경>"
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 우선순위
+      options:
+        - "P1 - 높음"
+        - "P2 - 보통"
+      default: 1
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 해결할 문제 / 배경
+      description: 왜 필요한지, 현재 한계가 무엇인지 적습니다.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 변경 범위 / 설계 방향
+      description: 포함할 작업과 제외할 범위를 명확히 적습니다.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건 (선택)
+      placeholder: "- [ ] 핵심 시나리오 동작 확인 및 테스트 통과"
