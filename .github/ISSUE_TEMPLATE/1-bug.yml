@@ -1,0 +1,42 @@
+name: "🐛 버그 / 결함"
+description: 재현 가능한 결함, 오류, 회귀 문제를 보고합니다.
+title: "fix(<scope>): <핵심 증상>"
+labels:
+  - bug
+body:
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 우선순위
+      options:
+        - "P0 - 블로커 (즉시 수정)"
+        - "P1 - 높음 (핵심 결함)"
+        - "P2 - 보통 (백로그)"
+      default: 1
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 요약 및 재현 조건
+      description: 발생 위치, 재현 절차, 영향 범위를 간결하게 적습니다.
+      placeholder: "- 발생 환경/경로:\n- 재현 절차:"
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 기대 동작 vs 실제 동작
+      placeholder: "- 기대 동작:\n- 실제 동작 / 오류 원문:"
+    validations:
+      required: true
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: 원인 추정 / 상류 발생 지점 (선택)
+      description: 임시 우회(땜질)가 아니라 수정해야 할 상류 원인 지점을 적습니다.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건 (선택)
+      placeholder: "- [ ] 재현 케이스 회귀 테스트 통과"
