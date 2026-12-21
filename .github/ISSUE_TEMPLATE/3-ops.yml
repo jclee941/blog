@@ -30,7 +30,16 @@ body:
     validations:
       required: true
   - type: textarea
-    id: acceptance
+    id: verification
     attributes:
-      label: 완료 조건 (선택)
-      placeholder: "- [ ] 운영 표면 헬스체크 및 회귀 없음 확인"
+      label: 완료 조건 및 운영 검증 (선택)
+      placeholder: "- [ ] 저장(saved): 설정·매니페스트 반영\n- [ ] 로드(loaded): 서비스·워크플로 재적재 확인\n- [ ] 관측(observed): 실제 표면 헬스체크·회귀 없음 확인"
+  - type: checkboxes
+    id: safety_checks
+    attributes:
+      label: 안전 체크리스트 (선택)
+      options:
+        - label: 비밀값 원문 미노출 확인
+          required: false
+        - label: 비가역 삭제·비용 초과 작업 없음
+          required: false
