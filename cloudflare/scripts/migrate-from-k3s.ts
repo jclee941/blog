@@ -52,6 +52,7 @@ interface UploadCounters {
 }
 
 interface MediaUploadResponse {
+  readonly status?: string;
   readonly uploaded?: boolean;
   readonly skipped?: boolean;
   readonly size?: number;
@@ -337,7 +338,7 @@ async function uploadMediaFile(
     } catch {
       // Treat 200 OK without JSON as uploaded.
     }
-    if (payload.skipped === true) {
+    if (payload.status === "skipped" || payload.skipped === true) {
       counters.skipped += 1;
     } else {
       counters.uploaded += 1;
@@ -684,10 +685,10 @@ foreach ($mediaRows as $r) {
                 $dir = dirname($attachedFile);
                 $dirPrefix = ($dir === '.' || $dir === '') ? '' : ($dir . '/');
                 $sizesOut = [];
-                foreach ($un['sizes'] as $sizeName => $info) {
+                foreach ($un['sizes'] as $info) {
                     if (!is_array($info) || empty($info['file'])) continue;
                     $file = (string)$info['file'];
-                    $sizesOut[(string)$sizeName] = [
+                    $sizesOut[] = [
                         'file' => $file,
                         'width' => isset($info['width']) ? (int)$info['width'] : 0,
                         'height' => isset($info['height']) ? (int)$info['height'] : 0,
@@ -720,16 +721,22 @@ foreach ($mediaRows as $r) {
 if ($contactPageId !== null) {
     $inqRows = query_all($mysqli, "
         SELECT c.comment_ID, c.comment_author, c.comment_author_email, c.comment_content,
-               c.comment_author_IP, c.comment_date, c.comment_date_gmt
+               c.comment_author_IP, c.comment_date, c.comment_date_gmt, cm.meta_value AS article_meta
         FROM {$prefix}comments c
+        LEFT JOIN {$prefix}commentmeta cm
+          ON cm.comment_id = c.comment_ID AND cm.meta_key = '_blog_contact_article'
         WHERE c.comment_post_ID = {$contactPageId}
           AND c.comment_approved = '0'
         ORDER BY c.comment_ID ASC
     ");
     foreach ($inqRows as $r) {
+        $articleMeta = (string)($r['article_meta'] ?? '');
+        $articleId = ($articleMeta !== '' && ctype_digit($articleMeta) && (int)$articleMeta > 0)
+            ? (int)$articleMeta
+            : null;
         emit_row('inquiries', [
             'id' => (int)$r['comment_ID'],
-            'article_id' => null,
+            'article_id' => $articleId,
             'author_name' => (string)$r['comment_author'],
             'author_email' => (string)$r['comment_author_email'],
             'content' => (string)$r['comment_content'],
@@ -768,12 +775,13 @@ foreach ($optBlockRows as $r) {
             ? $val['complexes']
             : json_encode($val['complexes'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
+    $nowBlock = time();
     emit_row('opendata_blocks', [
         'name' => $name,
         'html' => (string)($val['html'] ?? ''),
         'complexes_json' => $complexesJson,
-        'checked_at' => isset($val['checked_at']) ? (int)$val['checked_at'] : time(),
-        'changed_at' => isset($val['changed_at']) ? (int)$val['changed_at'] : time(),
+        'checked_at' => (int)($val['checked'] ?? $val['checked_at'] ?? $nowBlock),
+        'changed_at' => (int)($val['changed'] ?? $val['changed_at'] ?? $nowBlock),
     ]);
 }
 
@@ -1139,10 +1147,11 @@ async function runDbPhase(opts: CliOptions): Promise<Record<string, number>> {
       }
     }
 
-    // Read runs.jsonl.
+    // Read runs.jsonl with deterministic 1-based IDs so re-running --phase=db is idempotent.
     const runsPath = join(tempDataDir, "runs.jsonl");
     if (existsSync(runsPath)) {
       const lines = readFileSync(runsPath, "utf8").split("\n");
+      let runId = 0;
       for (const line of lines) {
         if (!line.trim()) continue;
         let obj: Record<string, unknown>;
@@ -1154,7 +1163,9 @@ async function runDbPhase(opts: CliOptions): Promise<Record<string, number>> {
         if (typeof obj["at"] !== "string" || typeof obj["command"] !== "string" || typeof obj["status"] !== "string") {
           continue;
         }
+        runId += 1;
         pushRow("runs", {
+          id: runId,
           at: obj["at"],
           command: obj["command"],
           status: obj["status"],
@@ -1203,7 +1214,15 @@ async function runDbPhase(opts: CliOptions): Promise<Record<string, number>> {
   const sourceCounts: Record<string, number> = {};
   for (const table of uploadOrder) {
     const rows = buckets.get(table) ?? [];
-    sourceCounts[table] = rows.length;
+    if (table === "posts") {
+      sourceCounts["posts"] = rows.filter((r) => r["post_type"] === "post" && r["status"] === "publish").length;
+      sourceCounts["pages"] = rows.filter((r) => r["post_type"] === "page" && r["status"] === "publish").length;
+      sourceCounts["retired"] = rows.filter(
+        (r) => r["post_type"] === "post" && (r["status"] === "draft" || r["status"] === "trash"),
+      ).length;
+    } else {
+      sourceCounts[table] = rows.length;
+    }
     if (rows.length === 0) continue;
     const upserted = await postDbBatch(opts, table, rows);
     console.error(`[db] ${table}: source=${rows.length} upserted=${upserted}`);
