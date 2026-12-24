@@ -75,21 +75,40 @@ const CohortCheckSchema = z.object({
   lastCrawlTime: z.string().nullable().optional(),
 });
 
+const phpEmptyArrayToRecord = <T extends z.ZodType>(valueSchema: T) =>
+  z.preprocess(
+    (value) => (Array.isArray(value) && value.length === 0 ? {} : value),
+    z.record(z.string(), valueSchema),
+  );
+
 const CohortEntrySchema = z.object({
   day: z.string(),
   post: z.number().optional(),
   label: z.string(),
   attempt: z.string().optional(),
   attemptDay: z.number().optional(),
-  checks: z.record(z.string(), CohortCheckSchema),
+  checks: phpEmptyArrayToRecord(CohortCheckSchema),
 });
 
 const CohortStateSchema = z.object({
   start: z.string(),
   next: z.string(),
-  urls: z.record(z.string(), CohortEntrySchema),
+  urls: phpEmptyArrayToRecord(CohortEntrySchema),
 });
-type CohortState = z.infer<typeof CohortStateSchema>;
+export type CohortState = z.infer<typeof CohortStateSchema>;
+
+/** Safely parse persisted cohort JSON, coercing PHP `json_encode([])` empty arrays into `{}`. */
+export function parseCohortState(rawJson: string | null | undefined): CohortState | null {
+  if (!rawJson) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  const validated = CohortStateSchema.safeParse(parsed);
+  return validated.success ? validated.data : null;
+}
 
 const DAY_MS = 86_400_000;
 
@@ -473,9 +492,9 @@ async function updateCohortAndInspect(
     .first<{ value_json: string }>();
 
   let state: CohortState;
-  const parsedExisting = row ? CohortStateSchema.safeParse(JSON.parse(row.value_json)) : null;
-  if (parsedExisting?.success) {
-    state = parsedExisting.data;
+  const parsedExisting = parseCohortState(row?.value_json);
+  if (parsedExisting) {
+    state = parsedExisting;
   } else {
     const initialUrls: CohortState["urls"] = {};
     const seeds: Readonly<Record<string, string>> = {

@@ -9,99 +9,176 @@ import { hasGoogleCredentials } from "./google-auth";
 import { publishOpenData } from "./opendata";
 import { HttpUrlSchema } from "./schema";
 
-const ALLOWED_MIGRATE_TABLES: Readonly<Record<string, readonly string[]>> = {
-  posts: [
-    "id",
-    "slug",
-    "post_type",
-    "status",
-    "title",
-    "excerpt",
-    "content_html",
-    "category_slug",
-    "featured_media_id",
-    "comment_status",
-    "is_managed",
-    "is_password_protected",
-    "published_at",
-    "modified_at",
-  ],
-  tags: ["id", "slug", "name"],
-  post_tags: ["post_id", "tag_id"],
-  media: [
-    "id",
-    "slug",
-    "r2_key",
-    "source_url",
-    "mime_type",
-    "width",
-    "height",
-    "alt_text",
-    "caption",
-    "sizes_json",
-    "created_at",
-  ],
-  inquiries: [
-    "id",
-    "article_id",
-    "author_name",
-    "author_email",
-    "content",
-    "client_ip",
-    "status",
-    "created_at",
-  ],
-  opendata_blocks: ["name", "html", "complexes_json", "checked_at", "changed_at"],
-  kv_options: ["key", "value_json", "updated_at"],
-  sources: ["id", "url", "content_hash", "title", "fetched_at", "published_at", "r2_key"],
-  drafts: ["article_id", "revision", "r2_key", "updated_at"],
-  articles: [
-    "id",
-    "slug",
-    "revision",
-    "body_hash",
-    "wp_post_id",
-    "published_at",
-    "updated_at",
-    "r2_key",
-  ],
-  jobs: [
-    "key",
-    "kind",
-    "status",
-    "attempt",
-    "lease",
-    "started_at",
-    "finished_at",
-    "error",
-    "result",
-  ],
-  feed_items: [
-    "id",
-    "feed_key",
-    "outlet",
-    "category",
-    "official",
-    "title",
-    "url",
-    "summary",
-    "published_at",
-    "fetched_at",
-  ],
-  feed_health: [
-    "feed_key",
-    "outlet",
-    "category",
-    "last_success_at",
-    "newest_at",
-    "code",
-    "streak",
-    "updated_at",
-  ],
-  opendata_block_state: ["block", "observed_at", "last_success", "failure_code"],
-  opendata_pending_alert: ["id", "block", "message", "claim", "claimed_until"],
-  runs: ["id", "at", "command", "status", "code", "post_id", "ms", "events_json"],
+interface MigrateTableSpec {
+  readonly columns: readonly string[];
+  readonly conflictKeys: readonly (readonly string[])[];
+}
+
+const ALLOWED_MIGRATE_TABLES: Readonly<Record<string, MigrateTableSpec>> = {
+  posts: {
+    columns: [
+      "id",
+      "slug",
+      "post_type",
+      "status",
+      "title",
+      "excerpt",
+      "content_html",
+      "category_slug",
+      "featured_media_id",
+      "comment_status",
+      "is_managed",
+      "is_password_protected",
+      "published_at",
+      "modified_at",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  tags: {
+    columns: ["id", "slug", "name"],
+    conflictKeys: [["id"], ["slug"], ["name"]],
+  },
+  post_tags: {
+    columns: ["post_id", "tag_id"],
+    conflictKeys: [["post_id", "tag_id"]],
+  },
+  media: {
+    columns: [
+      "id",
+      "slug",
+      "r2_key",
+      "source_url",
+      "mime_type",
+      "width",
+      "height",
+      "alt_text",
+      "caption",
+      "sizes_json",
+      "created_at",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  inquiries: {
+    columns: [
+      "id",
+      "article_id",
+      "author_name",
+      "author_email",
+      "content",
+      "client_ip",
+      "status",
+      "created_at",
+    ],
+    conflictKeys: [["id"]],
+  },
+  opendata_blocks: {
+    columns: ["name", "html", "complexes_json", "checked_at", "changed_at"],
+    conflictKeys: [["name"]],
+  },
+  kv_options: {
+    columns: ["key", "value_json", "updated_at"],
+    conflictKeys: [["key"]],
+  },
+  sources: {
+    columns: ["id", "url", "content_hash", "title", "fetched_at", "published_at", "r2_key"],
+    conflictKeys: [["id"]],
+  },
+  drafts: {
+    columns: ["article_id", "revision", "r2_key", "updated_at"],
+    conflictKeys: [["article_id"]],
+  },
+  articles: {
+    columns: [
+      "id",
+      "slug",
+      "revision",
+      "body_hash",
+      "wp_post_id",
+      "published_at",
+      "updated_at",
+      "r2_key",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  jobs: {
+    columns: [
+      "key",
+      "kind",
+      "status",
+      "attempt",
+      "lease",
+      "started_at",
+      "finished_at",
+      "error",
+      "result",
+    ],
+    conflictKeys: [["key"]],
+  },
+  feed_items: {
+    columns: [
+      "id",
+      "feed_key",
+      "outlet",
+      "category",
+      "official",
+      "title",
+      "url",
+      "summary",
+      "published_at",
+      "fetched_at",
+    ],
+    conflictKeys: [["id"]],
+  },
+  feed_health: {
+    columns: [
+      "feed_key",
+      "outlet",
+      "category",
+      "last_success_at",
+      "newest_at",
+      "code",
+      "streak",
+      "updated_at",
+    ],
+    conflictKeys: [["feed_key"]],
+  },
+  opendata_block_state: {
+    columns: ["block", "observed_at", "last_success", "failure_code"],
+    conflictKeys: [["block"]],
+  },
+  opendata_pending_alert: {
+    columns: ["id", "block", "message", "claim", "claimed_until"],
+    conflictKeys: [["id"]],
+  },
+  runs: {
+    columns: ["id", "at", "command", "status", "code", "post_id", "ms", "events_json"],
+    conflictKeys: [["id"]],
+  },
 };
+
+/**
+ * Build a non-destructive `INSERT ... ON CONFLICT(...) DO UPDATE SET ...` statement
+ * so D1 `PRAGMA foreign_keys = ON` never triggers `ON DELETE CASCADE` on re-migration.
+ */
+export function buildMigrateUpsertSql(table: string, cols: readonly string[]): string {
+  const spec = ALLOWED_MIGRATE_TABLES[table];
+  if (!spec) {
+    throw new Error(`Table not allowed: ${table}`);
+  }
+  const placeholders = cols.map(() => "?").join(", ");
+  const colSet = new Set(cols);
+  const conflictTarget = spec.conflictKeys.find((keys) => keys.every((k) => colSet.has(k)));
+  if (!conflictTarget) {
+    return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`;
+  }
+  const conflictSet = new Set(conflictTarget);
+  const updateCols = cols.filter((c) => !conflictSet.has(c));
+  if (updateCols.length === 0) {
+    return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT(${conflictTarget.join(", ")}) DO NOTHING`;
+  }
+  const assignments = updateCols.map((c) => `${c} = excluded.${c}`).join(", ");
+  return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT(${conflictTarget.join(", ")}) DO UPDATE SET ${assignments}`;
+}
 
 const MigrateDbBodySchema = z.object({
   table: z.string().min(1),
@@ -237,22 +314,72 @@ export async function handleAdminRequest(
 }
 
 async function handleHealth(env: Env): Promise<Response> {
-  const countTable = async (table: string): Promise<number> => {
-    const row = await env.DB.prepare(`SELECT COUNT(*) AS count FROM ${table}`).first<{ count: number }>();
+  const countQuery = async (sql: string): Promise<number> => {
+    const row = await env.DB.prepare(sql).first<{ count: number }>();
     return Number(row?.count ?? 0);
   };
-  const [posts, media, opendataBlocks, feedItems, runs, inquiries] = await Promise.all([
-    countTable("posts"),
-    countTable("media"),
-    countTable("opendata_blocks"),
-    countTable("feed_items"),
-    countTable("runs"),
-    countTable("inquiries"),
+  const [
+    posts,
+    pages,
+    retired,
+    tags,
+    post_tags,
+    media,
+    opendata_blocks,
+    inquiries,
+    sources,
+    drafts,
+    articles,
+    jobs,
+    feed_items,
+    feed_health,
+    opendata_block_state,
+    opendata_pending_alert,
+    runs,
+    kv_options,
+  ] = await Promise.all([
+    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status = 'publish'"),
+    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'page' AND status = 'publish'"),
+    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status IN ('draft', 'trash')"),
+    countQuery("SELECT COUNT(*) AS count FROM tags"),
+    countQuery("SELECT COUNT(*) AS count FROM post_tags"),
+    countQuery("SELECT COUNT(*) AS count FROM media"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_blocks"),
+    countQuery("SELECT COUNT(*) AS count FROM inquiries"),
+    countQuery("SELECT COUNT(*) AS count FROM sources"),
+    countQuery("SELECT COUNT(*) AS count FROM drafts"),
+    countQuery("SELECT COUNT(*) AS count FROM articles"),
+    countQuery("SELECT COUNT(*) AS count FROM jobs"),
+    countQuery("SELECT COUNT(*) AS count FROM feed_items"),
+    countQuery("SELECT COUNT(*) AS count FROM feed_health"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_block_state"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_pending_alert"),
+    countQuery("SELECT COUNT(*) AS count FROM runs"),
+    countQuery("SELECT COUNT(*) AS count FROM kv_options"),
   ]);
   return jsonNoStore({
     ok: true,
     staging: env.STAGING_MODE === "true",
-    counts: { posts, media, opendataBlocks, feedItems, runs, inquiries },
+    counts: {
+      posts,
+      pages,
+      retired,
+      tags,
+      post_tags,
+      media,
+      opendata_blocks,
+      inquiries,
+      sources,
+      drafts,
+      articles,
+      jobs,
+      feed_items,
+      feed_health,
+      opendata_block_state,
+      opendata_pending_alert,
+      runs,
+      kv_options,
+    },
     hasLlmKey: Boolean(env.LLM_API_KEY?.trim()),
     hasOpenDataKey: Boolean(env.DATA_GO_KR_SERVICE_KEY?.trim()),
     hasSlack: Boolean(env.SLACK_BOT_TOKEN?.trim() && env.SLACK_CHANNEL_ID?.trim()),
@@ -329,15 +456,15 @@ async function handleMigrateDb(request: Request, env: Env): Promise<Response> {
     return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
   }
   const { table, rows } = parsed.data;
-  const allowedCols = ALLOWED_MIGRATE_TABLES[table];
-  if (!allowedCols) {
+  const tableSpec = ALLOWED_MIGRATE_TABLES[table];
+  if (!tableSpec) {
     return jsonNoStore({ error: "table-not-allowed", table }, 400);
   }
   if (rows.length === 0) {
     return jsonNoStore({ ok: true, table, upserted: 0 });
   }
 
-  const allowedSet = new Set(allowedCols);
+  const allowedSet = new Set(tableSpec.columns);
   const statements: D1PreparedStatement[] = [];
   for (const row of rows) {
     const cols = Object.keys(row);
@@ -349,13 +476,9 @@ async function handleMigrateDb(request: Request, env: Env): Promise<Response> {
         return jsonNoStore({ error: "column-not-allowed", table, column: col }, 400);
       }
     }
-    const placeholders = cols.map(() => "?").join(", ");
+    const sql = buildMigrateUpsertSql(table, cols);
     const values = cols.map((col) => row[col] ?? null);
-    statements.push(
-      env.DB.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`).bind(
-        ...values,
-      ),
-    );
+    statements.push(env.DB.prepare(sql).bind(...values));
   }
 
   let upserted = 0;

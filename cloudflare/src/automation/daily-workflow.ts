@@ -11,6 +11,7 @@ import type { ArticleImages } from "./markdown";
 import { renderPostHtml } from "./markdown";
 import { generateLongEnough, recentTags } from "./model";
 import { beginRun, record, runEvents, saveRunToD1 } from "./runlog";
+import type { RunEvent } from "./runlog";
 import {
   ArticleIdSchema,
   ArticleSchema,
@@ -38,7 +39,7 @@ export interface DailyWorkflowParams {
   readonly key?: string;
 }
 
-const LEASE_TTL_MS = 600_000;
+export const LEASE_TTL_MS = 1_800_000;
 const MAX_OUTPUT_ATTEMPTS = 3;
 const HUB_MIN_POSTS = 5;
 const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
@@ -99,17 +100,18 @@ type AcquireStepOutput =
   | { readonly action: "run"; readonly lease: string; readonly jobKey: string; readonly articleId: string; readonly attempt: number };
 
 type CandidateCollectOutput =
-  | { readonly ok: false; readonly transient: boolean; readonly code: string }
+  | { readonly ok: false; readonly transient: boolean; readonly code: string; readonly events: RunEvent[] }
   | {
       readonly ok: true;
       readonly pickJson: string;
       readonly sourcesJson: string;
       readonly researchBrief: string | null;
+      readonly events: RunEvent[];
     };
 
 type CandidateGenerateOutput =
-  | { readonly ok: false; readonly transient: boolean; readonly code: string }
-  | { readonly ok: true; readonly articleJson: string };
+  | { readonly ok: false; readonly transient: boolean; readonly code: string; readonly events: RunEvent[] }
+  | { readonly ok: true; readonly articleJson: string; readonly events: RunEvent[] };
 
 export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowParams> {
   override async run(
@@ -128,6 +130,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
     let claimedJobKey: string | null = null;
     let currentAttempt = 1;
     let runFinished = false;
+    const aggregatedEvents: RunEvent[] = [];
 
     try {
       const acquired = await step.do(
@@ -141,49 +144,71 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
           const period = publicationPeriod(new Date(), settings.PUBLISH_PERIOD);
           const jobKey = operatorKey ?? `daily:${period}`;
           const lease = await lock.acquire(jobKey, LEASE_TTL_MS);
+          let claimedInStep = false;
+          let stepAttempt = 1;
 
-          if (dryRun) {
-            const articleId = await computeDailyId(period, operatorKey ?? `dryrun-${event.instanceId}`);
-            return { action: "run", lease, jobKey, articleId, attempt: 1 };
-          }
-
-          await store.recoverJobs(lease);
-          const previousJob = await store.getJob(jobKey);
-          if (previousJob?.kind === "daily" && previousJob.status === "failed") {
-            throw new WorkerError("job-already-failed");
-          }
-          const job = await store.claimJob(lease, { key: jobKey, kind: "daily" });
-          if (job.status === "succeeded") {
-            return { action: "replay", result: job.result ?? "", lease };
-          }
-
-          const articleId = await computeDailyId(period, operatorKey);
-          const previous = await store.getArticle(articleId);
-          if (previous) {
-            checkPublicContent(previous, settings);
-            return {
-              action: "resume-publish",
-              lease,
-              jobKey,
-              articleJson: JSON.stringify(previous),
-              attempt: job.attempt,
-            };
-          }
-
-          if (!settings.LLM_API_KEY) throw new WorkerError("model-not-configured");
-          if (settings.MAX_NEW_ARTICLES === 0) throw new WorkerError("new-articles-disabled");
-
-          if (operatorKey !== undefined && !forceNew) {
-            const approved = await store.listApproved();
-            const countInPeriod = approved.filter(
-              (a) => publicationPeriod(new Date(a.publishedAt), settings.PUBLISH_PERIOD) === period,
-            ).length;
-            if (countInPeriod >= settings.MAX_NEW_ARTICLES) {
-              throw new WorkerError("daily-limit-reached");
+          try {
+            if (dryRun) {
+              const articleId = await computeDailyId(
+                period,
+                operatorKey ?? `dryrun-${event.instanceId}`,
+              );
+              return { action: "run", lease, jobKey, articleId, attempt: 1 };
             }
-          }
 
-          return { action: "run", lease, jobKey, articleId, attempt: job.attempt };
+            await store.recoverJobs(lease);
+            const previousJob = await store.getJob(jobKey);
+            if (previousJob?.kind === "daily" && previousJob.status === "failed") {
+              throw new WorkerError("job-already-failed");
+            }
+            const job = await store.claimJob(lease, { key: jobKey, kind: "daily" });
+            if (job.status === "succeeded") {
+              return { action: "replay", result: job.result ?? "", lease };
+            }
+            claimedInStep = true;
+            stepAttempt = job.attempt;
+
+            const articleId = await computeDailyId(period, operatorKey);
+            const previous = await store.getArticle(articleId);
+            if (previous) {
+              checkPublicContent(previous, settings);
+              return {
+                action: "resume-publish",
+                lease,
+                jobKey,
+                articleJson: JSON.stringify(previous),
+                attempt: job.attempt,
+              };
+            }
+
+            if (!settings.LLM_API_KEY) throw new WorkerError("model-not-configured");
+            if (settings.MAX_NEW_ARTICLES === 0) throw new WorkerError("new-articles-disabled");
+
+            if (operatorKey !== undefined && !forceNew) {
+              const approved = await store.listApproved();
+              const countInPeriod = approved.filter(
+                (a) => publicationPeriod(new Date(a.publishedAt), settings.PUBLISH_PERIOD) === period,
+              ).length;
+              if (countInPeriod >= settings.MAX_NEW_ARTICLES) {
+                throw new WorkerError("daily-limit-reached");
+              }
+            }
+
+            return { action: "run", lease, jobKey, articleId, attempt: job.attempt };
+          } catch (error) {
+            if (claimedInStep && !dryRun) {
+              const code = classifyFailureCode(error);
+              const retryable = isRetryableFailure(error, stepAttempt);
+              await store
+                .finishJob(lease, jobKey, {
+                  status: retryable ? "retryable" : "failed",
+                  error: code,
+                })
+                .catch(() => undefined);
+            }
+            await lock.release(lease).catch(() => undefined);
+            throw error;
+          }
         },
       );
 
@@ -214,6 +239,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             timeout: "3 minutes",
           },
           async () => {
+            beginRun();
             await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
             const result = await screenTopicCandidates(
               {
@@ -228,9 +254,11 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             return {
               candidatesJson: JSON.stringify(result.candidates),
               phaseFailed: result.phaseFailed,
+              events: [...runEvents()],
             };
           },
         );
+        aggregatedEvents.push(...screened.events);
 
         const candidates = JSON.parse(screened.candidatesJson) as readonly TopicCandidate[];
         const rejected: { keyword: string; code: string }[] = [];
@@ -247,6 +275,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
               timeout: "15 minutes",
             },
             async (): Promise<CandidateCollectOutput> => {
+              beginRun();
               await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
               const signal = AbortSignal.timeout(840_000);
               try {
@@ -257,7 +286,12 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                   signal,
                 });
                 if (!enriched) {
-                  return { ok: false, transient: false, code: "insufficient-sources" };
+                  return {
+                    ok: false,
+                    transient: false,
+                    code: "insufficient-sources",
+                    events: [...runEvents()],
+                  };
                 }
                 const savedSources: Source[] = [];
                 for (const raw of enriched.sources) {
@@ -271,33 +305,57 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                 );
                 const eligible = savedSources.filter((s) => !used.has(s.id));
                 if (!eligible.length) {
-                  return { ok: false, transient: false, code: "no-new-source-revisions" };
+                  record({
+                    status: "warning",
+                    code: "candidate-rejected",
+                    articleId,
+                    keyword: candidate.keyword,
+                    cause: "no-new-source-revisions",
+                  });
+                  if (!dryRun) {
+                    await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+                  }
+                  return {
+                    ok: false,
+                    transient: false,
+                    code: "no-new-source-revisions",
+                    events: [...runEvents()],
+                  };
                 }
                 return {
                   ok: true,
                   pickJson: JSON.stringify(enriched.pick),
                   sourcesJson: JSON.stringify(eligible),
                   researchBrief: enriched.researchBrief,
+                  events: [...runEvents()],
                 };
               } catch (error) {
                 const failure = localFailure(error, signal, sharedFailureCodes(false));
-                return { ok: false, transient: failure.transient, code: failure.code };
+                record({
+                  status: "warning",
+                  code: "candidate-rejected",
+                  articleId,
+                  keyword: candidate.keyword,
+                  cause: failure.code,
+                });
+                if (!failure.transient && !dryRun) {
+                  await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+                }
+                return {
+                  ok: false,
+                  transient: failure.transient,
+                  code: failure.code,
+                  events: [...runEvents()],
+                };
               }
             },
           );
+          aggregatedEvents.push(...collected.events);
 
           if (!collected.ok) {
             if (collected.code !== "insufficient-sources") {
               rejected.push({ keyword: candidate.keyword, code: collected.code });
-              record({
-                status: "warning",
-                code: "candidate-rejected",
-                articleId,
-                keyword: candidate.keyword,
-                cause: collected.code,
-              });
               if (collected.transient) transientCount++;
-              else if (!dryRun) await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
             }
             continue;
           }
@@ -314,6 +372,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
               timeout: "10 minutes",
             },
             async (): Promise<CandidateGenerateOutput> => {
+              beginRun();
               await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
               const signal = AbortSignal.timeout(540_000);
               try {
@@ -339,29 +398,34 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                 if (!dryRun) {
                   await store.saveDraft(article);
                 }
-                return { ok: true, articleJson: JSON.stringify(article) };
+                return { ok: true, articleJson: JSON.stringify(article), events: [...runEvents()] };
               } catch (error) {
                 const failure = localFailure(error, signal, sharedFailureCodes(true));
+                const transient = failure.transient || failure.code.startsWith("http-");
+                record({
+                  status: "warning",
+                  code: "candidate-rejected",
+                  articleId,
+                  keyword: candidate.keyword,
+                  cause: failure.code,
+                });
+                if (!transient && !dryRun) {
+                  await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+                }
                 return {
                   ok: false,
-                  transient: failure.transient || failure.code.startsWith("http-"),
+                  transient,
                   code: failure.code,
+                  events: [...runEvents()],
                 };
               }
             },
           );
+          aggregatedEvents.push(...generated.events);
 
           if (!generated.ok) {
             rejected.push({ keyword: candidate.keyword, code: generated.code });
-            record({
-              status: "warning",
-              code: "candidate-rejected",
-              articleId,
-              keyword: candidate.keyword,
-              cause: generated.code,
-            });
             if (generated.transient) transientCount++;
-            else if (!dryRun) await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
             continue;
           }
 
@@ -385,22 +449,35 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             rejected,
           };
           if (!dryRun && claimedJobKey) {
+            const jobKeyForSkip = claimedJobKey;
             await step.do("record-skipped", async () => {
-              await store.finishJob(leaseForSteps, claimedJobKey as string, {
-                status: "succeeded",
-                result: JSON.stringify(skippedResult),
-              });
+              const current = await store.getJob(jobKeyForSkip);
+              if (current?.status === "running") {
+                await store.finishJob(leaseForSteps, jobKeyForSkip, {
+                  status: "succeeded",
+                  result: JSON.stringify(skippedResult),
+                });
+              }
               await saveRunToD1(this.env.DB, {
                 at: new Date().toISOString(),
                 command: "daily",
                 status: "skipped",
                 code: "no-eligible-trend",
                 ms: Date.now() - startedAt,
+                events: aggregatedEvents,
               });
-              await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
             });
+            runFinished = true;
+            await step
+              .do("notify-skipped", async () => {
+                await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+              })
+              .catch((err) => {
+                console.error("notify-skipped warning:", err instanceof Error ? err.message : String(err));
+              });
+          } else {
+            runFinished = true;
           }
-          runFinished = true;
           return skippedResult;
         }
       }
@@ -409,14 +486,15 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
       const finalPick = chosenPick;
       const leaseForPublish = acquiredLease;
 
-      const images = await step.do(
+      const imageStep = await step.do(
         "generate-images",
         {
           retries: { limit: 1, delay: "5 seconds" },
           timeout: "5 minutes",
         },
-        async (): Promise<ArticleImages | null> => {
-          if (dryRun) return null;
+        async (): Promise<{ readonly images: ArticleImages | null; readonly events: RunEvent[] }> => {
+          beginRun();
+          if (dryRun) return { images: null, events: [] };
           await lock.heartbeat(leaseForPublish, LEASE_TTL_MS);
           const generated = await generateArticleImages(finalArticle, {
             env: this.env,
@@ -424,9 +502,11 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             signal: AbortSignal.timeout(270_000),
             updating,
           });
-          return generated ?? null;
+          return { images: generated ?? null, events: [...runEvents()] };
         },
       );
+      aggregatedEvents.push(...imageStep.events);
+      const images = imageStep.images;
 
       if (dryRun) {
         runFinished = true;
@@ -442,7 +522,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
       }
 
       const published = await step.do(
-        "publish-to-d1-and-notify",
+        "publish-and-finish",
         {
           retries: { limit: 2, delay: "10 seconds" },
           timeout: "2 minutes",
@@ -453,42 +533,19 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
           const body = renderPostHtml(finalArticle, images ?? undefined);
           const { postId } = await store.publishPostToD1(leaseForPublish, finalArticle, body);
 
+          const finalEvents: RunEvent[] = [...aggregatedEvents];
           if (finalPick) {
             await rememberTrend({ store, lease: leaseForPublish }, finalPick, finalArticle.id);
-            record({ status: "pick", keyword: finalPick.keyword });
+            finalEvents.push({ status: "pick", keyword: finalPick.keyword });
           }
 
           if (claimedJobKey) {
-            await store.finishJob(leaseForPublish, claimedJobKey, {
-              status: "succeeded",
-              result: String(postId),
-            });
-          }
-
-          if (this.env.STAGING_MODE !== "true") {
-            const siteUrl = this.env.SITE_URL.replace(/\/$/, "");
-            const postUrl = `${siteUrl}/${finalArticle.slug}/`;
-            const categoryUrl = `${siteUrl}/category/${finalArticle.category}/`;
-            const hubUrls = await findHubTagUrls(this.env.DB, postId, siteUrl);
-            const purgeUrls = [
-              `${siteUrl}/`,
-              categoryUrl,
-              postUrl,
-              ...hubUrls,
-              `${siteUrl}/wp-sitemap.xml`,
-              `${siteUrl}/feed/`,
-            ];
-            await purgeEdgeCache(purgeUrls);
-            if (!UNINDEXED_CATEGORIES.has(finalArticle.category)) {
-              const notifySignal = AbortSignal.timeout(20_000);
-              await pingIndexNow(
-                this.env,
-                [postUrl, categoryUrl, ...hubUrls],
-                true,
-                `post:${postId}`,
-                notifySignal,
-              );
-              await submitGscSitemap(this.env, "/wp-sitemap.xml", notifySignal);
+            const current = await store.getJob(claimedJobKey);
+            if (current?.status === "running") {
+              await store.finishJob(leaseForPublish, claimedJobKey, {
+                status: "succeeded",
+                result: String(postId),
+              });
             }
           }
 
@@ -498,12 +555,11 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             status: "succeeded",
             post: postId,
             ms: Date.now() - startedAt,
-            events: runEvents(),
+            events: finalEvents,
           });
-          await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
 
           return {
-            status: "succeeded",
+            status: "succeeded" as const,
             postId,
             slug: finalArticle.slug,
             title: finalArticle.title,
@@ -512,7 +568,53 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
         },
       );
 
+      // Publishing and job completion are durable; post-publish notifications are non-fatal.
       runFinished = true;
+
+      await step
+        .do(
+          "notify-after-publish",
+          {
+            retries: { limit: 1, delay: "10 seconds" },
+            timeout: "1 minute",
+          },
+          async () => {
+            if (this.env.STAGING_MODE !== "true") {
+              const siteUrl = this.env.SITE_URL.replace(/\/$/, "");
+              const postUrl = `${siteUrl}/${finalArticle.slug}/`;
+              const categoryUrl = `${siteUrl}/category/${finalArticle.category}/`;
+              const hubUrls = await findHubTagUrls(this.env.DB, published.postId, siteUrl);
+              const purgeUrls = [
+                `${siteUrl}/`,
+                categoryUrl,
+                postUrl,
+                ...hubUrls,
+                `${siteUrl}/wp-sitemap.xml`,
+                `${siteUrl}/feed/`,
+              ];
+              await purgeEdgeCache(purgeUrls);
+              if (!UNINDEXED_CATEGORIES.has(finalArticle.category)) {
+                const notifySignal = AbortSignal.timeout(20_000);
+                await pingIndexNow(
+                  this.env,
+                  [postUrl, categoryUrl, ...hubUrls],
+                  true,
+                  `post:${published.postId}`,
+                  notifySignal,
+                );
+                await submitGscSitemap(this.env, "/wp-sitemap.xml", notifySignal);
+              }
+            }
+            await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+          },
+        )
+        .catch((err) => {
+          console.error(
+            "notify-after-publish warning:",
+            err instanceof Error ? err.message : String(err),
+          );
+        });
+
       return published;
     } catch (error) {
       const code = classifyFailureCode(error);
@@ -534,7 +636,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
               status: "failed",
               code,
               ms: Date.now() - startedAt,
-              events: runEvents(),
+              events: aggregatedEvents,
             }).catch(() => undefined);
             await reportOutcome(this.env.DB, "daily", { ok: false, code }, settings).catch(
               () => undefined,
