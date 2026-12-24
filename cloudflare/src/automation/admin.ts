@@ -1,0 +1,552 @@
+import { z } from "zod";
+import type { Env } from "../types";
+import { probeDeepResearchStream } from "./deep-research";
+import { publishDigest } from "./digest";
+import { purgeEdgeCache } from "./discovery";
+import { parseSettings } from "./env";
+import { collectFeeds } from "./feeds";
+import { hasGoogleCredentials } from "./google-auth";
+import { publishOpenData } from "./opendata";
+import { HttpUrlSchema } from "./schema";
+
+interface MigrateTableSpec {
+  readonly columns: readonly string[];
+  readonly conflictKeys: readonly (readonly string[])[];
+}
+
+const ALLOWED_MIGRATE_TABLES: Readonly<Record<string, MigrateTableSpec>> = {
+  posts: {
+    columns: [
+      "id",
+      "slug",
+      "post_type",
+      "status",
+      "title",
+      "excerpt",
+      "content_html",
+      "category_slug",
+      "featured_media_id",
+      "comment_status",
+      "is_managed",
+      "is_password_protected",
+      "published_at",
+      "modified_at",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  tags: {
+    columns: ["id", "slug", "name"],
+    conflictKeys: [["id"], ["slug"], ["name"]],
+  },
+  post_tags: {
+    columns: ["post_id", "tag_id"],
+    conflictKeys: [["post_id", "tag_id"]],
+  },
+  media: {
+    columns: [
+      "id",
+      "slug",
+      "r2_key",
+      "source_url",
+      "mime_type",
+      "width",
+      "height",
+      "alt_text",
+      "caption",
+      "sizes_json",
+      "created_at",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  inquiries: {
+    columns: [
+      "id",
+      "article_id",
+      "author_name",
+      "author_email",
+      "content",
+      "client_ip",
+      "status",
+      "created_at",
+    ],
+    conflictKeys: [["id"]],
+  },
+  opendata_blocks: {
+    columns: ["name", "html", "complexes_json", "checked_at", "changed_at"],
+    conflictKeys: [["name"]],
+  },
+  kv_options: {
+    columns: ["key", "value_json", "updated_at"],
+    conflictKeys: [["key"]],
+  },
+  sources: {
+    columns: ["id", "url", "content_hash", "title", "fetched_at", "published_at", "r2_key"],
+    conflictKeys: [["id"]],
+  },
+  drafts: {
+    columns: ["article_id", "revision", "r2_key", "updated_at"],
+    conflictKeys: [["article_id"]],
+  },
+  articles: {
+    columns: [
+      "id",
+      "slug",
+      "revision",
+      "body_hash",
+      "wp_post_id",
+      "published_at",
+      "updated_at",
+      "r2_key",
+    ],
+    conflictKeys: [["id"], ["slug"]],
+  },
+  jobs: {
+    columns: [
+      "key",
+      "kind",
+      "status",
+      "attempt",
+      "lease",
+      "started_at",
+      "finished_at",
+      "error",
+      "result",
+    ],
+    conflictKeys: [["key"]],
+  },
+  feed_items: {
+    columns: [
+      "id",
+      "feed_key",
+      "outlet",
+      "category",
+      "official",
+      "title",
+      "url",
+      "summary",
+      "published_at",
+      "fetched_at",
+    ],
+    conflictKeys: [["id"]],
+  },
+  feed_health: {
+    columns: [
+      "feed_key",
+      "outlet",
+      "category",
+      "last_success_at",
+      "newest_at",
+      "code",
+      "streak",
+      "updated_at",
+    ],
+    conflictKeys: [["feed_key"]],
+  },
+  opendata_block_state: {
+    columns: ["block", "observed_at", "last_success", "failure_code"],
+    conflictKeys: [["block"]],
+  },
+  opendata_pending_alert: {
+    columns: ["id", "block", "message", "claim", "claimed_until"],
+    conflictKeys: [["id"]],
+  },
+  runs: {
+    columns: ["id", "at", "command", "status", "code", "post_id", "ms", "events_json"],
+    conflictKeys: [["id"]],
+  },
+};
+
+/**
+ * Build a non-destructive `INSERT ... ON CONFLICT(...) DO UPDATE SET ...` statement
+ * so D1 `PRAGMA foreign_keys = ON` never triggers `ON DELETE CASCADE` on re-migration.
+ */
+export function buildMigrateUpsertSql(table: string, cols: readonly string[]): string {
+  const spec = ALLOWED_MIGRATE_TABLES[table];
+  if (!spec) {
+    throw new Error(`Table not allowed: ${table}`);
+  }
+  const placeholders = cols.map(() => "?").join(", ");
+  const colSet = new Set(cols);
+  const conflictTarget = spec.conflictKeys.find((keys) => keys.every((k) => colSet.has(k)));
+  if (!conflictTarget) {
+    return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`;
+  }
+  const conflictSet = new Set(conflictTarget);
+  const updateCols = cols.filter((c) => !conflictSet.has(c));
+  if (updateCols.length === 0) {
+    return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT(${conflictTarget.join(", ")}) DO NOTHING`;
+  }
+  const assignments = updateCols.map((c) => `${c} = excluded.${c}`).join(", ");
+  return `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT(${conflictTarget.join(", ")}) DO UPDATE SET ${assignments}`;
+}
+
+const MigrateDbBodySchema = z.object({
+  table: z.string().min(1),
+  rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()]))).max(500),
+});
+
+const CachePurgeBodySchema = z.object({
+  urls: z.array(HttpUrlSchema).min(1).max(100),
+});
+
+const TriggerDailyBodySchema = z
+  .object({
+    dryRun: z.boolean().optional(),
+    forceNew: z.boolean().optional(),
+    key: z.string().min(1).max(120).optional(),
+  })
+  .optional();
+
+const TriggerDigestBodySchema = z
+  .object({
+    day: z.iso.date().optional(),
+  })
+  .optional();
+
+/** Constant-time token verification using SHA-256 digests (fail closed when token unset). */
+export async function verifyAdminAuth(request: Request, env: Env): Promise<boolean> {
+  const expected = env.ADMIN_TOKEN?.trim();
+  if (!expected) return false;
+  const header = request.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return false;
+  const provided = header.slice("Bearer ".length).trim();
+  if (!provided) return false;
+
+  const encoder = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+  ]);
+  const a = new Uint8Array(hashA);
+  const b = new Uint8Array(hashB);
+  if (a.byteLength !== b.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+/** Sanitize and validate an R2 object key from `/admin/migrate/media/<r2Key>`. */
+export function sanitizeR2Key(rawKey: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawKey);
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.startsWith("/") || decoded.endsWith("/") || decoded.length > 512) {
+    return null;
+  }
+  for (let i = 0; i < decoded.length; i++) {
+    const code = decoded.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return null;
+  }
+  const segments = decoded.split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    return null;
+  }
+  return decoded;
+}
+
+function jsonNoStore(data: unknown, status = 200): Response {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+export async function handleAdminRequest(
+  request: Request,
+  env: Env,
+  _ctx: ExecutionContext,
+): Promise<Response> {
+  if (!(await verifyAdminAuth(request, env))) {
+    return jsonNoStore({ error: "unauthorized" }, 401);
+  }
+
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  if (method === "GET" && path === "/admin/health") {
+    return handleHealth(env);
+  }
+
+  if (method === "GET" && path === "/admin/inquiries") {
+    const limitRaw = Number(url.searchParams.get("limit") ?? "100");
+    const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100;
+    const rows = await env.DB.prepare(
+      "SELECT id, article_id, author_name, author_email, content, client_ip, status, created_at FROM inquiries ORDER BY created_at DESC, id DESC LIMIT ?",
+    )
+      .bind(limit)
+      .all();
+    return jsonNoStore({ ok: true, inquiries: rows.results });
+  }
+
+  if (method === "POST" && path.startsWith("/admin/trigger/")) {
+    const job = path.slice("/admin/trigger/".length);
+    return handleTrigger(job, request, env);
+  }
+
+  if (method === "POST" && path === "/admin/migrate/db") {
+    return handleMigrateDb(request, env);
+  }
+
+  if (path.startsWith("/admin/migrate/media/") && (method === "HEAD" || method === "PUT")) {
+    const rawKey = path.slice("/admin/migrate/media/".length);
+    return handleMigrateMedia(method, rawKey, request, env);
+  }
+
+  if (method === "POST" && path === "/admin/cache/purge") {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonNoStore({ error: "invalid-json" }, 400);
+    }
+    const parsed = CachePurgeBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
+    }
+    const result = await purgeEdgeCache(parsed.data.urls);
+    return jsonNoStore({ ok: true, ...result });
+  }
+
+  return jsonNoStore({ error: "not-found" }, 404);
+}
+
+async function handleHealth(env: Env): Promise<Response> {
+  const countQuery = async (sql: string): Promise<number> => {
+    const row = await env.DB.prepare(sql).first<{ count: number }>();
+    return row?.count ?? 0;
+  };
+  const [
+    posts,
+    pages,
+    retired,
+    tags,
+    post_tags,
+    media,
+    opendata_blocks,
+    inquiries,
+    sources,
+    drafts,
+    articles,
+    jobs,
+    feed_items,
+    feed_health,
+    opendata_block_state,
+    opendata_pending_alert,
+    runs,
+    kv_options,
+  ] = await Promise.all([
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status = 'publish'",
+    ),
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'page' AND status = 'publish'",
+    ),
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status IN ('draft', 'trash')",
+    ),
+    countQuery("SELECT COUNT(*) AS count FROM tags"),
+    countQuery("SELECT COUNT(*) AS count FROM post_tags"),
+    countQuery("SELECT COUNT(*) AS count FROM media"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_blocks"),
+    countQuery("SELECT COUNT(*) AS count FROM inquiries"),
+    countQuery("SELECT COUNT(*) AS count FROM sources"),
+    countQuery("SELECT COUNT(*) AS count FROM drafts"),
+    countQuery("SELECT COUNT(*) AS count FROM articles"),
+    countQuery("SELECT COUNT(*) AS count FROM jobs"),
+    countQuery("SELECT COUNT(*) AS count FROM feed_items"),
+    countQuery("SELECT COUNT(*) AS count FROM feed_health"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_block_state"),
+    countQuery("SELECT COUNT(*) AS count FROM opendata_pending_alert"),
+    countQuery("SELECT COUNT(*) AS count FROM runs"),
+    countQuery("SELECT COUNT(*) AS count FROM kv_options"),
+  ]);
+  return jsonNoStore({
+    ok: true,
+    staging: env.STAGING_MODE === "true",
+    counts: {
+      posts,
+      pages,
+      retired,
+      tags,
+      post_tags,
+      media,
+      opendata_blocks,
+      inquiries,
+      sources,
+      drafts,
+      articles,
+      jobs,
+      feed_items,
+      feed_health,
+      opendata_block_state,
+      opendata_pending_alert,
+      runs,
+      kv_options,
+    },
+    hasLlmKey: Boolean(env.LLM_API_KEY?.trim()),
+    hasOpenDataKey: Boolean(env.DATA_GO_KR_SERVICE_KEY?.trim()),
+    hasSlack: Boolean(env.SLACK_BOT_TOKEN?.trim() && env.SLACK_CHANNEL_ID?.trim()),
+    hasGoogleAuth: hasGoogleCredentials(env),
+  });
+}
+
+async function readOptionalJson(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (!text.trim()) return undefined;
+  return JSON.parse(text);
+}
+
+async function handleTrigger(job: string, request: Request, env: Env): Promise<Response> {
+  const settings = parseSettings(env);
+  switch (job) {
+    case "feeds": {
+      const result = await collectFeeds(env.DB, settings, AbortSignal.timeout(120_000));
+      return jsonNoStore({ ok: true, job, result });
+    }
+    case "opendata": {
+      const result = await publishOpenData(env, AbortSignal.timeout(120_000));
+      return jsonNoStore({ ok: true, job, result });
+    }
+    case "daily": {
+      let rawBody: unknown;
+      try {
+        rawBody = await readOptionalJson(request);
+      } catch {
+        return jsonNoStore({ error: "invalid-json" }, 400);
+      }
+      const parsed = TriggerDailyBodySchema.safeParse(rawBody);
+      if (!parsed.success) return jsonNoStore({ error: "invalid-request" }, 400);
+      const instance = await env.DAILY_WORKFLOW.create({
+        params: parsed.data ?? {},
+      });
+      const status = await instance.status();
+      return jsonNoStore({ ok: true, job, instanceId: instance.id, status });
+    }
+    case "digest": {
+      let rawBody: unknown;
+      try {
+        rawBody = await readOptionalJson(request);
+      } catch {
+        return jsonNoStore({ error: "invalid-json" }, 400);
+      }
+      const parsed = TriggerDigestBodySchema.safeParse(rawBody);
+      if (!parsed.success) return jsonNoStore({ error: "invalid-request" }, 400);
+      const result = await publishDigest(env, parsed.data?.day, AbortSignal.timeout(60_000));
+      return jsonNoStore({ ok: true, job, result });
+    }
+    case "visitors": {
+      const instance = await env.VISITORS_WORKFLOW.create({ params: {} });
+      const status = await instance.status();
+      return jsonNoStore({ ok: true, job, instanceId: instance.id, status });
+    }
+    case "probe-deep-research": {
+      return probeDeepResearchStream(settings);
+    }
+    default:
+      return jsonNoStore({ error: "unknown-job" }, 404);
+  }
+}
+
+async function handleMigrateDb(request: Request, env: Env): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonNoStore({ error: "invalid-json" }, 400);
+  }
+  const parsed = MigrateDbBodySchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
+  }
+  const { table, rows } = parsed.data;
+  const tableSpec = ALLOWED_MIGRATE_TABLES[table];
+  if (!tableSpec) {
+    return jsonNoStore({ error: "table-not-allowed", table }, 400);
+  }
+  if (rows.length === 0) {
+    return jsonNoStore({ ok: true, table, upserted: 0 });
+  }
+
+  const allowedSet = new Set(tableSpec.columns);
+  const statements: D1PreparedStatement[] = [];
+  for (const row of rows) {
+    const cols = Object.keys(row);
+    if (cols.length === 0) {
+      return jsonNoStore({ error: "empty-row" }, 400);
+    }
+    for (const col of cols) {
+      if (!allowedSet.has(col)) {
+        return jsonNoStore({ error: "column-not-allowed", table, column: col }, 400);
+      }
+    }
+    const sql = buildMigrateUpsertSql(table, cols);
+    const values = cols.map((col) => row[col] ?? null);
+    statements.push(env.DB.prepare(sql).bind(...values));
+  }
+
+  let upserted = 0;
+  for (let i = 0; i < statements.length; i += 50) {
+    const chunk = statements.slice(i, i + 50);
+    await env.DB.batch(chunk);
+    upserted += chunk.length;
+  }
+
+  return jsonNoStore({ ok: true, table, upserted });
+}
+
+async function handleMigrateMedia(
+  method: "HEAD" | "PUT",
+  rawKey: string,
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const key = sanitizeR2Key(rawKey);
+  if (!key) {
+    return jsonNoStore({ error: "invalid-r2-key" }, 400);
+  }
+
+  if (method === "HEAD") {
+    const head = await env.MEDIA.head(key);
+    if (!head) {
+      return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+    }
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Length": String(head.size),
+        "Content-Type": head.httpMetadata?.contentType ?? "application/octet-stream",
+        ETag: head.httpEtag,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  const ifSizeMatches = request.headers.get("x-if-size-matches");
+  if (ifSizeMatches !== null && /^\d+$/.test(ifSizeMatches)) {
+    const expectedSize = Number(ifSizeMatches);
+    const existing = await env.MEDIA.head(key);
+    if (existing && existing.size === expectedSize) {
+      await request.body?.cancel();
+      return jsonNoStore({ status: "skipped", key, size: existing.size });
+    }
+  }
+
+  const contentType = request.headers.get("content-type") ?? "application/octet-stream";
+  const cacheControl =
+    request.headers.get("x-cache-control") ?? "public, max-age=31536000, immutable";
+  const payload = await request.arrayBuffer();
+  const putResult = await env.MEDIA.put(key, payload, {
+    httpMetadata: { contentType, cacheControl },
+  });
+  return jsonNoStore({
+    status: "uploaded",
+    key,
+    size: putResult?.size ?? payload.byteLength,
+  });
+}

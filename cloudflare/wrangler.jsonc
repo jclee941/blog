@@ -1,0 +1,178 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blog",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "limits": {
+    "cpu_ms": 300000,
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true,
+    },
+  },
+  "routes": [
+    { "pattern": "blog.jclee.me", "custom_domain": true },
+    { "pattern": "jclee.me", "custom_domain": true },
+  ],
+  "triggers": {
+    "crons": ["*/15 * * * *", "40 21,11 * * *", "10 22 * * *", "30 12 * * *", "0 13 * * *"],
+  },
+  "vars": {
+    "SITE_URL": "https://blog.jclee.me",
+    "SITE_NAME": "오늘의 온도",
+    "SITE_TAGLINE": "청약 일정과 대출 금리, 생활경제 소식을 정리합니다",
+    "GA4_MEASUREMENT_ID": "G-KQED2C9VRH",
+    "GA4_PROPERTY_ID": "properties/564391930",
+    "GSC_PROPERTY_ID": "https://blog.jclee.me/",
+    "ADSENSE_CLIENT": "ca-pub-9262018159348215",
+    "NAVER_VERIFICATION": "fd93d847ff405bc0d1a09077cb7306b3c87d799a",
+    "STAGING_MODE": "false",
+    "FEED_TOPICS": "true",
+    "GOOGLE_NEWS_FALLBACK": "false",
+    "MAX_NEW_ARTICLES": "1",
+    "TOPIC_PRIORITY": "economy",
+    "TOPIC_EXCLUDE": "entertainment,sports,tech,life",
+    "TOPIC_REQUIRE_LASTING": "true",
+    "PUBLISH_PERIOD": "day",
+    "MIN_ARTICLE_CHARS": "1800",
+    "IMAGE_MODEL": "gemini-nano-banana-2.1",
+    "LLM_BASE_URL": "https://cliproxy.jclee.me/v1",
+    "LLM_MODEL": "gemini-4-neon",
+    "LLM_FALLBACK_MODEL": "gemini-4-hydrogen,gemini-argon,gemini-4-carbon,gemini-ais-4-neon,gemini-ais-4-hydrogen,gemini-ais-4-carbon",
+    "DEEP_RESEARCH_MODELS": "deep-research-preview-04-2026,deep-research-max-preview-04-2026",
+    "LLM_TIMEOUT_MS": "240000",
+    "LLM_STRICT_JSON": "true",
+    "DATA_GO_KR_BASE_URL": "https://apis.data.go.kr",
+    "ODCLOUD_BASE_URL": "https://api.odcloud.kr/api",
+    "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
+    "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
+    "SLACK_API_URL": "https://slack.com/api",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "blog-db",
+      "database_id": "977bd4a3-f418-4c58-9722-002cae3c9928",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "blog-media",
+    },
+  ],
+  "images": {
+    "binding": "IMAGES",
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WRITER_LOCK",
+        "class_name": "WriterLockDO",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WriterLockDO"],
+    },
+  ],
+  "workflows": [
+    {
+      "name": "blog-daily",
+      "binding": "DAILY_WORKFLOW",
+      "class_name": "DailyArticleWorkflow",
+    },
+    {
+      "name": "blog-visitors",
+      "binding": "VISITORS_WORKFLOW",
+      "class_name": "VisitorsReportWorkflow",
+    },
+  ],
+  "env": {
+    "staging": {
+      "name": "blog-cf",
+      "routes": [],
+      "triggers": {
+        "crons": [],
+      },
+      "vars": {
+        "SITE_URL": "https://blog-cf.jclee.workers.dev",
+        "SITE_NAME": "오늘의 온도",
+        "SITE_TAGLINE": "청약 일정과 대출 금리, 생활경제 소식을 정리합니다",
+        "GA4_MEASUREMENT_ID": "G-KQED2C9VRH",
+        "GA4_PROPERTY_ID": "properties/564391930",
+        "GSC_PROPERTY_ID": "https://blog.jclee.me/",
+        "ADSENSE_CLIENT": "ca-pub-9262018159348215",
+        "NAVER_VERIFICATION": "fd93d847ff405bc0d1a09077cb7306b3c87d799a",
+        "STAGING_MODE": "true",
+        "FEED_TOPICS": "true",
+        "GOOGLE_NEWS_FALLBACK": "false",
+        "MAX_NEW_ARTICLES": "1",
+        "TOPIC_PRIORITY": "economy",
+        "TOPIC_EXCLUDE": "entertainment,sports,tech,life",
+        "TOPIC_REQUIRE_LASTING": "true",
+        "PUBLISH_PERIOD": "day",
+        "MIN_ARTICLE_CHARS": "1800",
+        "IMAGE_MODEL": "gemini-nano-banana-2.1",
+        "LLM_BASE_URL": "https://cliproxy.jclee.me/v1",
+        "LLM_MODEL": "gemini-4-neon",
+        "LLM_FALLBACK_MODEL": "gemini-4-hydrogen,gemini-argon,gemini-4-carbon,gemini-ais-4-neon,gemini-ais-4-hydrogen,gemini-ais-4-carbon",
+        "DEEP_RESEARCH_MODELS": "deep-research-preview-04-2026,deep-research-max-preview-04-2026",
+        "LLM_TIMEOUT_MS": "240000",
+        "LLM_STRICT_JSON": "true",
+        "DATA_GO_KR_BASE_URL": "https://apis.data.go.kr",
+        "ODCLOUD_BASE_URL": "https://api.odcloud.kr/api",
+        "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
+        "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
+        "SLACK_API_URL": "https://slack.com/api",
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "blog-db",
+          "database_id": "977bd4a3-f418-4c58-9722-002cae3c9928",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "blog-media",
+        },
+      ],
+      "images": {
+        "binding": "IMAGES",
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "WRITER_LOCK",
+            "class_name": "WriterLockDO",
+          },
+        ],
+      },
+      "workflows": [
+        {
+          "name": "blog-daily-staging",
+          "binding": "DAILY_WORKFLOW",
+          "class_name": "DailyArticleWorkflow",
+        },
+        {
+          "name": "blog-visitors-staging",
+          "binding": "VISITORS_WORKFLOW",
+          "class_name": "VisitorsReportWorkflow",
+        },
+      ],
+    },
+  },
+}

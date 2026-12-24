@@ -1,27 +1,5 @@
 {
-  "compilerOptions": {
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "noFallthroughCasesInSwitch": true,
-    "noPropertyAccessFromIndexSignature": true,
-    "forceConsistentCasingInFileNames": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "target": "ESNext",
-    "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["bun"],
-    "skipLibCheck": true,
-    "noEmit": true
-  },
-  "include": [
-    "src/**/*",
-    "automation/**/*.ts",
-    ".cicd/**/*.ts",
-    "tests/**/*.ts",
-    "oxlint-plugin.ts"
-  ],
-  "exclude": ["node_modules", ".data"]
+  "extends": "./cloudflare/tsconfig.json",
+  "include": ["cloudflare/src/**/*.ts", "cloudflare/scripts/**/*.ts", "cloudflare/tests/**/*.ts"],
+  "exclude": ["node_modules", "cloudflare/node_modules", "cloudflare/dist", "cloudflare/.wrangler"]
 }
