@@ -80,29 +80,41 @@ export function postPermalink(siteUrl: string, slug: string): string {
   return `${normalizeSiteUrl(siteUrl)}/${encodeSlugPath(slug)}/`;
 }
 
+function toMediaSizeEntry(item: unknown): MediaSize | null {
+  if (
+    typeof item === "object" &&
+    item !== null &&
+    "url" in item &&
+    "width" in item &&
+    "height" in item &&
+    typeof item.url === "string" &&
+    typeof item.width === "number" &&
+    typeof item.height === "number"
+  ) {
+    return {
+      file: "file" in item && typeof item.file === "string" ? item.file : "",
+      url: item.url,
+      width: item.width,
+      height: item.height,
+    };
+  }
+  return null;
+}
+
 function parseMediaSizes(raw: string | null): MediaSize[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    const items: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === "object" && parsed !== null
+        ? Object.values(parsed)
+        : [];
     const result: MediaSize[] = [];
-    for (const item of parsed) {
-      if (
-        typeof item === "object" &&
-        item !== null &&
-        "url" in item &&
-        "width" in item &&
-        "height" in item &&
-        typeof item.url === "string" &&
-        typeof item.width === "number" &&
-        typeof item.height === "number"
-      ) {
-        result.push({
-          file: "file" in item && typeof item.file === "string" ? item.file : "",
-          url: item.url,
-          width: item.width,
-          height: item.height,
-        });
+    for (const item of items) {
+      const entry = toMediaSizeEntry(item);
+      if (entry) {
+        result.push(entry);
       }
     }
     return result;
@@ -748,6 +760,33 @@ export function renderHubChips(
     })
     .join("");
   return `<aside class="bm-hubs" aria-labelledby="bm-hubs-title"><h2 id="bm-hubs-title">이 주제 더 보기</h2><ul class="bm-hubs__list">${items}</ul></aside>`;
+}
+
+export function renderLoopArticle(
+  post: PostRow,
+  siteUrl: string,
+  media: MediaRow | null | undefined,
+  options: { readonly lead?: boolean; readonly lcp?: boolean; readonly excerptWidth?: number } = {},
+): string {
+  const isLead = options.lead === true;
+  const sizes = isLead ? BM_SIZES_LEAD : BM_SIZES_CARD;
+  const baseUrl = normalizeSiteUrl(siteUrl);
+  const catMeta = getCategoryMeta(post.category_slug);
+  const catHtml =
+    post.category_slug && catMeta
+      ? `<span class="cat-links"><a href="${escapeHtml(`${baseUrl}/category/${post.category_slug}/`)}">${escapeHtml(catMeta.name)}</a></span>`
+      : "";
+  const url = postPermalink(baseUrl, post.slug);
+  const excerptRaw = stripTags(post.excerpt).trim();
+  const excerpt =
+    options.excerptWidth !== undefined
+      ? truncateWidth(excerptRaw, options.excerptWidth, "…")
+      : excerptRaw;
+  const summaryHtml = excerpt ? `<div class="entry-summary"><p>${escapeHtml(excerpt)}</p></div>` : "";
+  const isoDate = toW3c(post.published_at);
+  const dateLabel = formatKstDate(post.published_at, true);
+
+  return `<article id="post-${post.id}" class="post type-post status-publish format-standard hentry${isLead ? " bm-lead" : ""}"><div class="inside-article">${bmCover(post, baseUrl, media, true, sizes, options.lcp === true)}<header class="entry-header"><h2 class="entry-title"><a href="${escapeHtml(url)}" rel="bookmark">${escapeHtml(plainText(post.title))}</a></h2><div class="entry-meta">${catHtml}<span class="posted-on"><time class="entry-date published" datetime="${escapeHtml(isoDate)}">${escapeHtml(dateLabel)}</time></span></div></header>${summaryHtml}</div></article>`;
 }
 
 export function renderPostCard(

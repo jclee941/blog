@@ -103,10 +103,27 @@ interface StoredObject {
   readonly etag: string;
 }
 
-function createMockR2(): { r2: R2Bucket; store: Map<string, StoredObject> } {
+function createMockR2(): {
+  r2: R2Bucket;
+  store: Map<string, StoredObject>;
+  calls: { get: number; head: number };
+} {
   const store = new Map<string, StoredObject>();
+  const calls = { get: 0, head: 0 };
   const r2 = {
+    async head(key: string) {
+      calls.head += 1;
+      const obj = store.get(key);
+      if (!obj) return null;
+      return {
+        key,
+        size: obj.data.byteLength,
+        httpEtag: `"${obj.etag}"`,
+        httpMetadata: { contentType: obj.contentType },
+      };
+    },
     async get(key: string) {
+      calls.get += 1;
       const obj = store.get(key);
       if (!obj) return null;
       return {
@@ -132,18 +149,19 @@ function createMockR2(): { r2: R2Bucket; store: Map<string, StoredObject> } {
       });
     },
   } as unknown as R2Bucket;
-  return { r2, store };
+  return { r2, store, calls };
 }
 
 function createMockEnv(overrides: Partial<Env> = {}): {
   env: Env;
   db: Database;
   store: Map<string, StoredObject>;
+  r2Calls: { get: number; head: number };
   ctx: ExecutionContext;
   waitPromises: Promise<unknown>[];
 } {
   const { d1, db } = createMockD1();
-  const { r2, store } = createMockR2();
+  const { r2, store, calls: r2Calls } = createMockR2();
   const waitPromises: Promise<unknown>[] = [];
   const ctx = {
     waitUntil(p: Promise<unknown>) {
@@ -194,7 +212,7 @@ function createMockEnv(overrides: Partial<Env> = {}): {
     SLACK_API_URL: "https://slack.com/api",
     ...overrides,
   };
-  return { env, db, store, ctx, waitPromises };
+  return { env, db, store, r2Calls, ctx, waitPromises };
 }
 
 function makePostRow(overrides: Partial<PostRow> = {}): PostRow {
@@ -444,6 +462,44 @@ describe("article rendering helpers", () => {
     expect(photoCover).toContain('loading="eager"');
     expect(photoCover).toContain("sample-768.webp 768w");
     expect(photoCover).toContain("<figcaption>설명 캡션</figcaption>");
+
+    // Also supports WordPress-style size-name object map in sizes_json
+    const objectMapCover = bmCover(
+      post,
+      "https://blog.jclee.me",
+      {
+        id: 6,
+        slug: "sample-img-map",
+        r2_key: "wp-content/uploads/sample.webp",
+        source_url: "https://blog.jclee.me/wp-content/uploads/sample.webp",
+        mime_type: "image/webp",
+        width: 1200,
+        height: 675,
+        alt_text: "맵 이미지",
+        caption: "",
+        sizes_json: JSON.stringify({
+          medium: {
+            file: "sample-300.webp",
+            width: 300,
+            height: 169,
+            url: "https://blog.jclee.me/wp-content/uploads/sample-300.webp",
+          },
+          large: {
+            file: "sample-1024.webp",
+            width: 1024,
+            height: 576,
+            url: "https://blog.jclee.me/wp-content/uploads/sample-1024.webp",
+          },
+        }),
+        created_at: "2026-12-20T00:00:00Z",
+      },
+      true,
+      "368px",
+      false,
+    );
+    expect(objectMapCover).toContain("sample-300.webp 300w");
+    expect(objectMapCover).toContain("sample-1024.webp 1024w");
+    expect(objectMapCover).toContain("sample.webp 1200w");
   });
 
   test("renderReadTime shows updated time only when diff >= 600s", () => {
@@ -666,8 +722,8 @@ describe("public worker router", () => {
     expect(withQuery.status).toBe(404);
   });
 
-  test("R2 media supports immutable caching, ETag 304, HEAD, and 404", async () => {
-    const { env, store, ctx } = createMockEnv();
+  test("R2 media supports immutable caching, ETag 304, HEAD via head(), path validation, and 404", async () => {
+    const { env, store, r2Calls, ctx } = createMockEnv();
     store.set("wp-content/uploads/2026/12/photo.webp", {
       data: new Uint8Array([82, 73, 70, 70]),
       contentType: "image/webp",
@@ -694,6 +750,7 @@ describe("public worker router", () => {
     );
     expect(notMod.status).toBe(304);
 
+    const getBeforeHead = r2Calls.get;
     const head = await handlePublicRequest(
       new Request("https://blog.jclee.me/wp-content/uploads/2026/12/photo.webp", {
         method: "HEAD",
@@ -703,6 +760,23 @@ describe("public worker router", () => {
     );
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
+    expect(r2Calls.head).toBeGreaterThanOrEqual(1);
+    expect(r2Calls.get).toBe(getBeforeHead);
+
+    // Reject encoded traversal/slashes, backslashes, and control chars in decoded R2 keys
+    const badCases: ReadonlyArray<readonly [string, number]> = [
+      ["/wp-content/uploads/a/..%2fsecret.webp", 403], // blocked by dotfile guard before media handler
+      ["/wp-content/uploads/a%5csecret.webp", 400],
+      ["/wp-content/uploads/bad%00key.webp", 400],
+    ];
+    for (const [badPath, expectedStatus] of badCases) {
+      const bad = await handlePublicRequest(
+        new Request(`https://blog.jclee.me${badPath}`),
+        env,
+        ctx,
+      );
+      expect(bad.status).toBe(expectedStatus);
+    }
 
     const missing = await handlePublicRequest(
       new Request("https://blog.jclee.me/wp-content/uploads/2026/12/missing.webp"),
@@ -784,6 +858,23 @@ describe("public worker router", () => {
     expect(homeHtml).toContain("googletagmanager.com/gtag/js?id=G-TEST1234");
     expect(homeHtml).toContain("ca-pub-9262018159348215");
     expect(homeHtml).toContain("naver-verify-token");
+    // GeneratePress loop-item DOM for blog-magazine.css parity
+    expect(homeHtml).toContain("bm-lead");
+    expect(homeHtml).toContain('class="inside-article"');
+    expect(homeHtml).toContain('<h2 class="entry-title">');
+    expect(homeHtml).toContain('class="entry-summary"');
+
+    // Query-string requests omit PUBLIC_CACHE_CONTROL
+    for (const qUrl of [
+      "https://blog.jclee.me/?utm_source=test",
+      "https://blog.jclee.me/category/economy/?ref=1",
+      "https://blog.jclee.me/tag/housing-hub/?ref=1",
+      "https://blog.jclee.me/post-1/?ref=1",
+    ]) {
+      const qRes = await handlePublicRequest(new Request(qUrl), env, ctx);
+      expect(qRes.status).toBe(200);
+      expect(qRes.headers.get("Cache-Control")).not.toBe(PUBLIC_CACHE_CONTROL);
+    }
 
     // Hub tag vs thin tag
     const hub = await handlePublicRequest(
@@ -796,6 +887,7 @@ describe("public worker router", () => {
     expect(hubHtml).toContain('class="bm-timeline"');
     expect(hubHtml).toContain("CollectionPage");
     expect(hubHtml).not.toContain("noindex,follow");
+    expect(hubHtml).toMatch(/<header class="page-header">[\s\S]*?<section class="bm-timeline"[\s\S]*?<\/header>/);
 
     const thin = await handlePublicRequest(
       new Request("https://blog.jclee.me/tag/thin-tag/"),
@@ -922,6 +1014,60 @@ describe("public worker router", () => {
     );
     expect(spamRes.status).toBe(303);
     expect((db.query("SELECT COUNT(*) AS c FROM inquiries").get() as { c: number }).c).toBe(1);
+  });
+
+  test("contact Slack notification escapes control chars, disables mrkdwn/unfurl, and skips staging", async () => {
+    const slackCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      slackCalls.push({ url, body });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const prod = createMockEnv({
+        STAGING_MODE: "false",
+        SLACK_BOT_TOKEN: "xoxb-test-token",
+        SLACK_CHANNEL_ID: "C12345",
+      });
+      const fd = new FormData();
+      fd.set("author", "<!channel> A&B");
+      fd.set("email", "user@example.com");
+      fd.set("comment", "Check <https://evil.invalid|link> & more");
+      const prodRes = await handlePublicRequest(
+        new Request("https://blog.jclee.me/contact/", { method: "POST", body: fd }),
+        prod.env,
+        prod.ctx,
+      );
+      expect(prodRes.status).toBe(303);
+      await Promise.all(prod.waitPromises);
+      expect(slackCalls).toHaveLength(1);
+      const sent = slackCalls[0]?.body;
+      expect(sent?.["mrkdwn"]).toBe(false);
+      expect(sent?.["unfurl_links"]).toBe(false);
+      expect(sent?.["unfurl_media"]).toBe(false);
+      const text = String(sent?.["text"] ?? "");
+      expect(text).toContain("&lt;!channel&gt; A&amp;B");
+      expect(text).toContain("&lt;https://evil.invalid|link&gt; &amp; more");
+
+      const staging = createMockEnv({
+        STAGING_MODE: "true",
+        SLACK_BOT_TOKEN: "xoxb-test-token",
+        SLACK_CHANNEL_ID: "C12345",
+      });
+      const stRes = await handlePublicRequest(
+        new Request("https://blog.jclee.me/contact/", { method: "POST", body: fd }),
+        staging.env,
+        staging.ctx,
+      );
+      expect(stRes.status).toBe(303);
+      await Promise.all(staging.waitPromises);
+      expect(slackCalls).toHaveLength(1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   test("no U+2014 em-dash in cloudflare/src/web files", () => {

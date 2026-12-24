@@ -47,7 +47,7 @@ import {
   renderFeedItemContent,
   renderFullArticle,
   renderHubTimeline,
-  renderPostCard,
+  renderLoopArticle,
   renderRelatedCards,
   type FollowupPost,
 } from "./render-article";
@@ -568,6 +568,7 @@ async function renderHome(
   env: Env,
   page: number,
   method: string,
+  hasSearchQuery: boolean,
 ): Promise<Response> {
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
@@ -636,7 +637,7 @@ async function renderHome(
   const cards = posts
     .map((p, idx) => {
       const media = p.featured_media_id ? mediaById.get(p.featured_media_id) : undefined;
-      return renderPostCard(p, siteUrl, media, {
+      return renderLoopArticle(p, siteUrl, media, {
         lead: page === 1 && idx === 0,
         lcp: idx === 0,
       });
@@ -697,7 +698,9 @@ async function renderHome(
     mainHtml,
   });
 
-  return htmlResponse(html, 200, method, { cacheControl: PUBLIC_CACHE_CONTROL });
+  return htmlResponse(html, 200, method, {
+    ...(!hasSearchQuery ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
+  });
 }
 
 async function renderCategory(
@@ -705,6 +708,7 @@ async function renderCategory(
   slug: string,
   page: number,
   method: string,
+  hasSearchQuery: boolean,
 ): Promise<Response> {
   if (!isCategorySlug(slug)) {
     return renderNotFound(env, method);
@@ -753,7 +757,7 @@ async function renderCategory(
   const cards = posts
     .map((p, idx) => {
       const media = p.featured_media_id ? mediaById.get(p.featured_media_id) : undefined;
-      return renderPostCard(p, siteUrl, media, {
+      return renderLoopArticle(p, siteUrl, media, {
         lead: totalPosts === 1 && idx === 0,
         lcp: idx === 0,
       });
@@ -810,7 +814,7 @@ async function renderCategory(
   });
 
   return htmlResponse(html, 200, method, {
-    ...(meta.indexed ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
+    ...(meta.indexed && !hasSearchQuery ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
   });
 }
 
@@ -819,6 +823,7 @@ async function renderTag(
   rawSlug: string,
   page: number,
   method: string,
+  hasSearchQuery: boolean,
 ): Promise<Response> {
   const slug = safeDecodeSegment(rawSlug);
   const tag = await env.DB.prepare("SELECT id, slug, name FROM tags WHERE slug = ?1 LIMIT 1")
@@ -875,7 +880,7 @@ async function renderTag(
   const cards = posts
     .map((p, idx) => {
       const media = p.featured_media_id ? mediaById.get(p.featured_media_id) : undefined;
-      return renderPostCard(p, siteUrl, media, {
+      return renderLoopArticle(p, siteUrl, media, {
         lead: totalPosts === 1 && idx === 0,
         lcp: idx === 0,
       });
@@ -883,8 +888,7 @@ async function renderTag(
     .join("");
 
   const mainHtml =
-    `<header class="page-header"><h1 class="page-title">${escapeHtml(`${tag.name} · 글 ${totalPosts}편`)}</h1></header>` +
-    timeline +
+    `<header class="page-header"><h1 class="page-title">${escapeHtml(`${tag.name} · 글 ${totalPosts}편`)}</h1>${timeline}</header>` +
     (cards || '<p class="no-results">아직 등록된 글이 없습니다.</p>') +
     renderPagination(page, totalPages, (p) => (p === 1 ? baseUrl : `${baseUrl}page/${p}/`));
 
@@ -935,7 +939,7 @@ async function renderTag(
   });
 
   return htmlResponse(html, 200, method, {
-    ...(isHub ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
+    ...(isHub && !hasSearchQuery ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
   });
 }
 
@@ -1007,7 +1011,7 @@ async function renderSearch(
   const cards = posts
     .map((p, idx) => {
       const media = p.featured_media_id ? mediaById.get(p.featured_media_id) : undefined;
-      return renderPostCard(p, siteUrl, media, {
+      return renderLoopArticle(p, siteUrl, media, {
         lead: !hasDataLinks && totalPosts === 1 && idx === 0,
         lcp: idx === 0,
       });
@@ -1231,7 +1235,9 @@ async function renderPostOrPage(
     footerExtraHtml: BM_POST_FOOTER_EXTRA,
   });
 
-  return htmlResponse(html, 200, method, { cacheControl: PUBLIC_CACHE_CONTROL });
+  return htmlResponse(html, 200, method, {
+    ...(url.search === "" ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
+  });
 }
 
 function selectRelatedPosts(
@@ -1548,10 +1554,12 @@ async function handleContactPost(
     .bind(articleId, authorName, authorEmail, content, clientIp, createdAt)
     .run();
 
-  if (env.SLACK_BOT_TOKEN && env.SLACK_CHANNEL_ID) {
+  if (env.STAGING_MODE !== "true" && env.SLACK_BOT_TOKEN && env.SLACK_CHANNEL_ID) {
     const apiBase = (env.SLACK_API_URL || "https://slack.com/api").replace(/\/+$/, "");
+    const escapeSlack = (s: string): string =>
+      s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const articleNote = articleId ? `\n대상 글 ID: ${articleId}` : "";
-    const text = `[문의 접수] ${authorName} (${authorEmail})${articleNote}\n${content.slice(0, 500)}`;
+    const text = `[문의 접수] ${escapeSlack(authorName)} (${escapeSlack(authorEmail)})${articleNote}\n${escapeSlack(content.slice(0, 500))}`;
     const slackPromise = fetch(`${apiBase}/chat.postMessage`, {
       method: "POST",
       headers: {
@@ -1561,6 +1569,9 @@ async function handleContactPost(
       body: JSON.stringify({
         channel: env.SLACK_CHANNEL_ID,
         text,
+        mrkdwn: false,
+        unfurl_links: false,
+        unfurl_media: false,
         ...(env.SLACK_THREAD_TS ? { thread_ts: env.SLACK_THREAD_TS } : {}),
       }),
       signal: AbortSignal.timeout(SLACK_NOTIFY_TIMEOUT_MS),
@@ -1840,21 +1851,56 @@ ${urlsXml}
 
 // --- Media & static asset handlers ---------------------------------------------------------------
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isSafeMediaKey(key: string): boolean {
+  if (!key.startsWith("wp-content/uploads/")) return false;
+  if (key.includes("\\") || hasControlChars(key)) return false;
+  const segments = key.split("/");
+  if (segments.some((s) => s === "..")) return false;
+  return true;
+}
+
 async function handleMedia(
   request: Request,
   env: Env,
   pathname: string,
 ): Promise<Response> {
   const rawKey = pathname.replace(/^\/+/, "");
-  const decodedKey = rawKey
-    .split("/")
-    .map(safeDecodeSegment)
-    .join("/");
+  const rawSegments = rawKey.split("/");
+  const decodedSegments: string[] = [];
+  for (const seg of rawSegments) {
+    const decoded = safeDecodeSegment(seg);
+    if (
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      hasControlChars(decoded)
+    ) {
+      return plainResponse("Bad Request\n", 400, "no-store", request.method);
+    }
+    decodedSegments.push(decoded);
+  }
+  const decodedKey = decodedSegments.join("/");
+  if (!isSafeMediaKey(rawKey) || !isSafeMediaKey(decodedKey)) {
+    return plainResponse("Bad Request\n", 400, "no-store", request.method);
+  }
+
+  const method = request.method.toUpperCase();
   const obj =
-    (await env.MEDIA.get(rawKey)) ??
-    (decodedKey !== rawKey ? await env.MEDIA.get(decodedKey) : null);
+    method === "HEAD"
+      ? ((await env.MEDIA.head(rawKey)) ??
+        (decodedKey !== rawKey ? await env.MEDIA.head(decodedKey) : null))
+      : ((await env.MEDIA.get(rawKey)) ??
+        (decodedKey !== rawKey ? await env.MEDIA.get(decodedKey) : null));
   if (!obj) {
-    return plainResponse("Not Found\n", 404, "no-store", request.method);
+    return plainResponse("Not Found\n", 404, "no-store", method);
   }
   const etag = obj.httpEtag;
   if (etagMatches(request.headers.get("If-None-Match"), etag)) {
@@ -1887,7 +1933,10 @@ async function handleMedia(
   if (typeof obj.size === "number") {
     headers.set("Content-Length", String(obj.size));
   }
-  return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+  if (method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response((obj as R2ObjectBody).body, { status: 200, headers });
 }
 
 async function handleMagazineCss(request: Request, env: Env): Promise<Response> {
@@ -2034,9 +2083,11 @@ async function routeInner(
     return renderSearch(env, url.searchParams.get("s") ?? "", page, method);
   }
 
+  const hasSearchQuery = url.search !== "";
+
   // 9. Home & pagination
   if (path === "/") {
-    return renderHome(env, 1, method);
+    return renderHome(env, 1, method, hasSearchQuery);
   }
   const homePageMatch = /^\/page\/([^/]+)\/?$/.exec(path);
   if (homePageMatch) {
@@ -2048,7 +2099,7 @@ async function routeInner(
         headers: withBaseHeaders(new Headers({ Location: `${normalizeSiteUrl(env.SITE_URL)}/` })),
       });
     }
-    return renderHome(env, page, method);
+    return renderHome(env, page, method, hasSearchQuery);
   }
 
   // 10. Category archives & feeds
@@ -2060,11 +2111,11 @@ async function routeInner(
   if (catPageMatch && catPageMatch[1]) {
     const page = isValidPageNum(catPageMatch[2]);
     if (page === null) return renderNotFound(env, method);
-    return renderCategory(env, safeDecodeSegment(catPageMatch[1]), page, method);
+    return renderCategory(env, safeDecodeSegment(catPageMatch[1]), page, method, hasSearchQuery);
   }
   const catMatch = /^\/category\/([^/]+)\/?$/.exec(path);
   if (catMatch && catMatch[1]) {
-    return renderCategory(env, safeDecodeSegment(catMatch[1]), 1, method);
+    return renderCategory(env, safeDecodeSegment(catMatch[1]), 1, method, hasSearchQuery);
   }
 
   // 11. Tag archives
@@ -2072,11 +2123,11 @@ async function routeInner(
   if (tagPageMatch && tagPageMatch[1]) {
     const page = isValidPageNum(tagPageMatch[2]);
     if (page === null) return renderNotFound(env, method);
-    return renderTag(env, tagPageMatch[1], page, method);
+    return renderTag(env, tagPageMatch[1], page, method, hasSearchQuery);
   }
   const tagMatch = /^\/tag\/([^/]+)\/?$/.exec(path);
   if (tagMatch && tagMatch[1]) {
-    return renderTag(env, tagMatch[1], 1, method);
+    return renderTag(env, tagMatch[1], 1, method, hasSearchQuery);
   }
 
   // 12. Single-segment post/page slug (or 410 Gone for retired posts)
@@ -2109,10 +2160,12 @@ export async function handlePublicRequest(
   const method = request.method.toUpperCase();
   const isAnon = !request.headers.get("Authorization") && !request.headers.get("Cookie");
   const cache = getDefaultCache();
+  const reqUrl = new URL(request.url);
   const useEdgeCache =
     cache !== null &&
     env.STAGING_MODE !== "true" &&
     (method === "GET" || method === "HEAD") &&
+    reqUrl.search === "" &&
     isAnon;
 
   const cacheKey = useEdgeCache ? new Request(request.url, { method: "GET" }) : null;
