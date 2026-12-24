@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "limits": {
-    "cpu_ms": 300000
+    "cpu_ms": 300000,
   },
   "observability": {
     "enabled": true,
@@ -14,21 +14,15 @@
       "enabled": true,
       "head_sampling_rate": 1,
       "persist": true,
-      "invocation_logs": true
-    }
+      "invocation_logs": true,
+    },
   },
   "routes": [
     { "pattern": "blog.jclee.me", "custom_domain": true },
-    { "pattern": "jclee.me", "custom_domain": true }
+    { "pattern": "jclee.me", "custom_domain": true },
   ],
   "triggers": {
-    "crons": [
-      "*/15 * * * *",
-      "40 21,11 * * *",
-      "10 22 * * *",
-      "30 12 * * *",
-      "0 13 * * *"
-    ]
+    "crons": ["*/15 * * * *", "40 21,11 * * *", "10 22 * * *", "30 12 * * *", "0 13 * * *"],
   },
   "vars": {
     "SITE_URL": "https://blog.jclee.me",
@@ -59,57 +53,57 @@
     "ODCLOUD_BASE_URL": "https://api.odcloud.kr/api",
     "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
     "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
-    "SLACK_API_URL": "https://slack.com/api"
+    "SLACK_API_URL": "https://slack.com/api",
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "blog-db",
       "database_id": "977bd4a3-f418-4c58-9722-002cae3c9928",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
   "r2_buckets": [
     {
       "binding": "MEDIA",
-      "bucket_name": "blog-media"
-    }
+      "bucket_name": "blog-media",
+    },
   ],
   "images": {
-    "binding": "IMAGES"
+    "binding": "IMAGES",
   },
   "durable_objects": {
     "bindings": [
       {
         "name": "WRITER_LOCK",
-        "class_name": "WriterLockDO"
-      }
-    ]
+        "class_name": "WriterLockDO",
+      },
+    ],
   },
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["WriterLockDO"]
-    }
+      "new_sqlite_classes": ["WriterLockDO"],
+    },
   ],
   "workflows": [
     {
       "name": "blog-daily",
       "binding": "DAILY_WORKFLOW",
-      "class_name": "DailyArticleWorkflow"
+      "class_name": "DailyArticleWorkflow",
     },
     {
       "name": "blog-visitors",
       "binding": "VISITORS_WORKFLOW",
-      "class_name": "VisitorsReportWorkflow"
-    }
+      "class_name": "VisitorsReportWorkflow",
+    },
   ],
   "env": {
     "staging": {
       "name": "blog-cf",
       "routes": [],
       "triggers": {
-        "crons": []
+        "crons": [],
       },
       "vars": {
         "SITE_URL": "https://blog-cf.jclee.workers.dev",
@@ -140,45 +134,45 @@
         "ODCLOUD_BASE_URL": "https://api.odcloud.kr/api",
         "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
         "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
-        "SLACK_API_URL": "https://slack.com/api"
+        "SLACK_API_URL": "https://slack.com/api",
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "blog-db",
           "database_id": "977bd4a3-f418-4c58-9722-002cae3c9928",
-          "migrations_dir": "migrations"
-        }
+          "migrations_dir": "migrations",
+        },
       ],
       "r2_buckets": [
         {
           "binding": "MEDIA",
-          "bucket_name": "blog-media"
-        }
+          "bucket_name": "blog-media",
+        },
       ],
       "images": {
-        "binding": "IMAGES"
+        "binding": "IMAGES",
       },
       "durable_objects": {
         "bindings": [
           {
             "name": "WRITER_LOCK",
-            "class_name": "WriterLockDO"
-          }
-        ]
+            "class_name": "WriterLockDO",
+          },
+        ],
       },
       "workflows": [
         {
           "name": "blog-daily-staging",
           "binding": "DAILY_WORKFLOW",
-          "class_name": "DailyArticleWorkflow"
+          "class_name": "DailyArticleWorkflow",
         },
         {
           "name": "blog-visitors-staging",
           "binding": "VISITORS_WORKFLOW",
-          "class_name": "VisitorsReportWorkflow"
-        }
-      ]
-    }
-  }
+          "class_name": "VisitorsReportWorkflow",
+        },
+      ],
+    },
+  },
 }

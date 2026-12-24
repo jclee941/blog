@@ -169,10 +169,9 @@ export function parseTimestampMs(input: string | number | Date): number {
     return Number.NaN;
   }
   // Treat SQL/WP GMT datetime strings without zone as UTC.
-  const normalized =
-    /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(trimmed)
-      ? trimmed.replace(" ", "T") + "Z"
-      : trimmed;
+  const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(trimmed)
+    ? trimmed.replace(" ", "T") + "Z"
+    : trimmed;
   return Date.parse(normalized);
 }
 

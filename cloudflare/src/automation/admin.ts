@@ -238,7 +238,10 @@ export function sanitizeR2Key(rawKey: string): string | null {
   if (!decoded || decoded.startsWith("/") || decoded.endsWith("/") || decoded.length > 512) {
     return null;
   }
-  if (/[\x00-\x1f\x7f\\]/.test(decoded)) return null;
+  for (let i = 0; i < decoded.length; i++) {
+    const code = decoded.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return null;
+  }
   const segments = decoded.split("/");
   if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
     return null;
@@ -316,7 +319,7 @@ export async function handleAdminRequest(
 async function handleHealth(env: Env): Promise<Response> {
   const countQuery = async (sql: string): Promise<number> => {
     const row = await env.DB.prepare(sql).first<{ count: number }>();
-    return Number(row?.count ?? 0);
+    return row?.count ?? 0;
   };
   const [
     posts,
@@ -338,9 +341,15 @@ async function handleHealth(env: Env): Promise<Response> {
     runs,
     kv_options,
   ] = await Promise.all([
-    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status = 'publish'"),
-    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'page' AND status = 'publish'"),
-    countQuery("SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status IN ('draft', 'trash')"),
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status = 'publish'",
+    ),
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'page' AND status = 'publish'",
+    ),
+    countQuery(
+      "SELECT COUNT(*) AS count FROM posts WHERE post_type = 'post' AND status IN ('draft', 'trash')",
+    ),
     countQuery("SELECT COUNT(*) AS count FROM tags"),
     countQuery("SELECT COUNT(*) AS count FROM post_tags"),
     countQuery("SELECT COUNT(*) AS count FROM media"),

@@ -35,7 +35,7 @@ import {
 
 const SCHEMA_SQL = readFileSync(join(import.meta.dir, "../migrations/0001_initial.sql"), "utf8");
 const FINANCE_INTENT_CASES = JSON.parse(
-  readFileSync(join(import.meta.dir, "../../tests/wordpress/finance-intent.json"), "utf8"),
+  readFileSync(join(import.meta.dir, "./fixtures/finance-intent.json"), "utf8"),
 ) as Record<string, "score" | "schedule" | "loan" | null>;
 
 // Minimal D1 adapter backed by bun:sqlite
@@ -61,7 +61,11 @@ class MockD1PreparedStatement {
     return row ?? null;
   }
 
-  async all<T = unknown>(): Promise<{ results: T[]; success: true; meta: Record<string, unknown> }> {
+  async all<T = unknown>(): Promise<{
+    results: T[];
+    success: true;
+    meta: Record<string, unknown>;
+  }> {
     const stmt = this.#db.query(this.#sql);
     const results = stmt.all(...(this.#params as never[])) as T[];
     return { results, success: true, meta: {} };
@@ -136,11 +140,18 @@ function createMockR2(): {
           return new TextDecoder().decode(obj.data);
         },
         async arrayBuffer() {
-          return obj.data.buffer.slice(obj.data.byteOffset, obj.data.byteOffset + obj.data.byteLength);
+          return obj.data.buffer.slice(
+            obj.data.byteOffset,
+            obj.data.byteOffset + obj.data.byteLength,
+          );
         },
       };
     },
-    async put(key: string, value: string | Uint8Array, options?: { httpMetadata?: { contentType?: string } }) {
+    async put(
+      key: string,
+      value: string | Uint8Array,
+      options?: { httpMetadata?: { contentType?: string } },
+    ) {
       const data = typeof value === "string" ? new TextEncoder().encode(value) : value;
       store.set(key, {
         data,
@@ -262,7 +273,7 @@ function seedBasePages(db: Database): void {
 }
 
 describe("intent classifier parity", () => {
-  test("passes every case in tests/wordpress/finance-intent.json", () => {
+  test("passes every case in fixtures/finance-intent.json", () => {
     const entries = Object.entries(FINANCE_INTENT_CASES);
     expect(entries.length).toBeGreaterThan(20);
     for (const [text, expected] of entries) {
@@ -450,7 +461,12 @@ describe("article rendering helpers", () => {
         alt_text: "샘플 이미지",
         caption: "설명 캡션",
         sizes_json: JSON.stringify([
-          { file: "sample-768.webp", width: 768, height: 432, url: "https://blog.jclee.me/wp-content/uploads/sample-768.webp" },
+          {
+            file: "sample-768.webp",
+            width: 768,
+            height: 432,
+            url: "https://blog.jclee.me/wp-content/uploads/sample-768.webp",
+          },
         ]),
         created_at: "2026-12-20T00:00:00Z",
       },
@@ -522,7 +538,10 @@ describe("article rendering helpers", () => {
 
 describe("calculators and opendata blocks", () => {
   test("renderCalculator produces loan and score markup with JS and noscript", () => {
-    const loan = renderCalculator("loan", '<div id="loan-didimdol"></div><div id="loan-jeonse"></div>');
+    const loan = renderCalculator(
+      "loan",
+      '<div id="loan-didimdol"></div><div id="loan-jeonse"></div>',
+    );
     expect(loan).toContain('data-calc="loan"');
     expect(loan).toContain("bm-plan-bridge");
     expect(loan).toContain("#loan-didimdol");
@@ -579,7 +598,11 @@ describe("calculators and opendata blocks", () => {
     expect(homeNotices[0]?.label).toBe("특별공급");
     expect(homeNotices[0]?.from).toBe("2026-12-25");
 
-    const articleNotices = blogArticleScheduleNotices("래미안 테스트자이 분양가 공개", schedBlock, nowMs);
+    const articleNotices = blogArticleScheduleNotices(
+      "래미안 테스트자이 분양가 공개",
+      schedBlock,
+      nowMs,
+    );
     expect(articleNotices.length).toBeGreaterThanOrEqual(1);
     expect(articleNotices[0]?.[0]).toBe("#housing-week-2026-12-21-2026001-2026002");
 
@@ -887,7 +910,9 @@ describe("public worker router", () => {
     expect(hubHtml).toContain('class="bm-timeline"');
     expect(hubHtml).toContain("CollectionPage");
     expect(hubHtml).not.toContain("noindex,follow");
-    expect(hubHtml).toMatch(/<header class="page-header">[\s\S]*?<section class="bm-timeline"[\s\S]*?<\/header>/);
+    expect(hubHtml).toMatch(
+      /<header class="page-header">[\s\S]*?<section class="bm-timeline"[\s\S]*?<\/header>/,
+    );
 
     const thin = await handlePublicRequest(
       new Request("https://blog.jclee.me/tag/thin-tag/"),
@@ -898,7 +923,11 @@ describe("public worker router", () => {
     expect(await thin.text()).toContain("noindex,follow");
 
     // Single post
-    const postRes = await handlePublicRequest(new Request("https://blog.jclee.me/post-1/"), env, ctx);
+    const postRes = await handlePublicRequest(
+      new Request("https://blog.jclee.me/post-1/"),
+      env,
+      ctx,
+    );
     expect(postRes.status).toBe(200);
     const postHtml = await postRes.text();
     expect(postHtml).toContain('class="bm-toc"');
@@ -919,7 +948,9 @@ describe("public worker router", () => {
       ctx,
     );
     expect(sitemapRes.status).toBe(200);
-    expect(sitemapRes.headers.get("Cache-Control")).toBe("public, max-age=300, stale-if-error=86400");
+    expect(sitemapRes.headers.get("Cache-Control")).toBe(
+      "public, max-age=300, stale-if-error=86400",
+    );
     const sitemapXml = await sitemapRes.text();
     expect(sitemapXml).toContain("https://blog.jclee.me/post-1/");
     expect(sitemapXml).toContain("https://blog.jclee.me/tag/housing-hub/");
@@ -956,7 +987,9 @@ describe("public worker router", () => {
 
     // Search tool promotion
     const searchRes = await handlePublicRequest(
-      new Request("https://blog.jclee.me/?s=%EC%84%9C%EC%9A%B8%EC%B2%AD%EC%95%BD%EC%9D%BC%EC%A0%95"),
+      new Request(
+        "https://blog.jclee.me/?s=%EC%84%9C%EC%9A%B8%EC%B2%AD%EC%95%BD%EC%9D%BC%EC%A0%95",
+      ),
       env,
       ctx,
     );
@@ -1020,8 +1053,10 @@ describe("public worker router", () => {
     const slackCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
       slackCalls.push({ url, body });
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }) as unknown as typeof fetch;
@@ -1048,7 +1083,8 @@ describe("public worker router", () => {
       expect(sent?.["mrkdwn"]).toBe(false);
       expect(sent?.["unfurl_links"]).toBe(false);
       expect(sent?.["unfurl_media"]).toBe(false);
-      const text = String(sent?.["text"] ?? "");
+      const rawText = sent?.["text"];
+      const text = typeof rawText === "string" ? rawText : "";
       expect(text).toContain("&lt;!channel&gt; A&amp;B");
       expect(text).toContain("&lt;https://evil.invalid|link&gt; &amp; more");
 

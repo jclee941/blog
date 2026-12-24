@@ -99,9 +99,11 @@ export const BLOG_CACHEABLE_PAGES: readonly string[] = [
   "privacy-policy",
 ];
 
-const CATEGORY_ENTRIES = Object.entries(BLOG_CATEGORIES) as ReadonlyArray<
-  readonly [CategorySlug, CategoryMeta]
->;
+const CATEGORY_ENTRIES: ReadonlyArray<readonly [CategorySlug, CategoryMeta]> = Object.keys(
+  BLOG_CATEGORIES,
+)
+  .filter(isCategorySlug)
+  .map((slug) => [slug, BLOG_CATEGORIES[slug]]);
 
 export function isCategorySlug(slug: string): slug is CategorySlug {
   return Object.hasOwn(BLOG_CATEGORIES, slug);

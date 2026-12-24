@@ -9,7 +9,6 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 
 interface VerifyOptions {
   readonly baseUrl: string;
@@ -26,9 +25,6 @@ interface CheckResult {
   readonly detail: string;
 }
 
-const REPO_ROOT = resolve(import.meta.dir, "../..");
-const HARDENING_PHP = join(REPO_ROOT, "deploy/k3s/wordpress/blog-hardening.php");
-
 const REQUIRED_PAGES = [
   "/about/",
   "/subscribe/",
@@ -39,20 +35,15 @@ const REQUIRED_PAGES = [
   "/privacy-policy/",
 ] as const;
 
-const CALCULATOR_PAGES = new Set<string>([
-  "/housing-subscription-score/",
-  "/loan-calculator/",
-]);
+const CALCULATOR_PAGES = new Set<string>(["/housing-subscription-score/", "/loan-calculator/"]);
 
 const SCHEDULE_PAGES = new Set<string>(["/housing-subscription-schedule/"]);
 
 const EXCLUDED_POST_PREFIXES = ["/category/", "/tag/", "/page/", "/author/", "/wp-"] as const;
 
-function readIndexNowKeyFromRepo(): string | null {
-  if (!existsSync(HARDENING_PHP)) return null;
-  const src = readFileSync(HARDENING_PHP, "utf8");
-  const match = /const\s+BLOG_INDEXNOW_KEY\s*=\s*'([^']+)'\s*;/.exec(src);
-  return match?.[1] ?? null;
+function readIndexNowKeyFromEnv(): string | null {
+  const key = process.env["INDEXNOW_KEY"]?.trim();
+  return key ? key : null;
 }
 
 function parseArgs(argv: readonly string[]): VerifyOptions {
@@ -106,7 +97,7 @@ function parseArgs(argv: readonly string[]): VerifyOptions {
     retiredSample,
     retiredSlugsFile,
     adminUrl,
-    indexNowKey: indexNowKey ?? readIndexNowKeyFromRepo(),
+    indexNowKey: indexNowKey ?? readIndexNowKeyFromEnv(),
   };
 }
 
@@ -247,7 +238,10 @@ async function main(): Promise<void> {
   const hasUrlset = sitemap.body.includes("<urlset");
   record(
     "wp-sitemap.xml",
-    sitemap.status === 200 && hasUrlset && missingSitemapPaths.length === 0 && sitemapPaths.length > 0,
+    sitemap.status === 200 &&
+      hasUrlset &&
+      missingSitemapPaths.length === 0 &&
+      sitemapPaths.length > 0,
     sitemap.status !== 200
       ? `status=${sitemap.status}`
       : `urls=${sitemapPaths.length} hasUrlset=${hasUrlset} missing=${missingSitemapPaths.join(",") || "none"}`,
@@ -291,7 +285,11 @@ async function main(): Promise<void> {
     record(
       `page:${pagePath}`,
       res.status === 200 && missing.length === 0,
-      res.status !== 200 ? `status=${res.status}` : missing.length > 0 ? `missing=${missing.join(",")}` : "ok",
+      res.status !== 200
+        ? `status=${res.status}`
+        : missing.length > 0
+          ? `missing=${missing.join(",")}`
+          : "ok",
     );
   }
 
@@ -311,7 +309,8 @@ async function main(): Promise<void> {
     checkedPosts += 1;
     const hasArticleLd =
       res.body.includes('"@type":"Article"') || res.body.includes('"@type": "Article"');
-    const hasOgTitle = res.body.includes('property="og:title"') || res.body.includes("property='og:title'");
+    const hasOgTitle =
+      res.body.includes('property="og:title"') || res.body.includes("property='og:title'");
     if (res.status !== 200 || !hasArticleLd || !hasOgTitle) {
       failedPosts.push(`${postPath}(status=${res.status},ld=${hasArticleLd},og=${hasOgTitle})`);
     }
@@ -364,8 +363,13 @@ async function main(): Promise<void> {
       headers: { Authorization: `Bearer ${process.env["BLOG_CF_ADMIN_TOKEN"]}` },
     });
     if (adminRes.ok) {
-      const data = (await adminRes.json()) as { retiredSlugs?: readonly string[] };
-      if (Array.isArray(data.retiredSlugs)) {
+      const data: unknown = await adminRes.json();
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "retiredSlugs" in data &&
+        Array.isArray(data.retiredSlugs)
+      ) {
         for (const s of data.retiredSlugs) {
           if (typeof s === "string" && s.trim()) retiredSlugs.push(s.trim());
         }

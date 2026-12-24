@@ -27,7 +27,6 @@ import {
   plainText,
   stripShortcodes,
   stripTags,
-  toKstParts,
   toW3c,
   trimWords,
 } from "./escape";
@@ -107,11 +106,25 @@ function getIconPngBytes(): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+function isCacheStorageDefault(value: unknown): value is Cache {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "delete" in value &&
+    "match" in value &&
+    "put" in value &&
+    typeof value.delete === "function" &&
+    typeof value.match === "function" &&
+    typeof value.put === "function"
+  );
+}
+
 function getDefaultCache(): Cache | null {
   if (typeof caches === "undefined" || !("default" in caches)) {
     return null;
   }
-  return (caches as unknown as { default?: Cache }).default ?? null;
+  const candidate: unknown = caches.default;
+  return isCacheStorageDefault(candidate) ? candidate : null;
 }
 
 export async function purgeCachedUrls(urls: readonly string[]): Promise<void> {
@@ -359,10 +372,7 @@ async function loadAllDataBlocks(env: Env): Promise<Map<string, OpenDataBlockRow
   return map;
 }
 
-async function loadMediaByIds(
-  env: Env,
-  ids: readonly number[],
-): Promise<Map<number, MediaRow>> {
+async function loadMediaByIds(env: Env, ids: readonly number[]): Promise<Map<number, MediaRow>> {
   const unique = Array.from(new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0)));
   const map = new Map<number, MediaRow>();
   if (unique.length === 0) {
@@ -378,10 +388,7 @@ async function loadMediaByIds(
   return map;
 }
 
-async function loadMediaByUrls(
-  env: Env,
-  urls: readonly string[],
-): Promise<Map<string, MediaRow>> {
+async function loadMediaByUrls(env: Env, urls: readonly string[]): Promise<Map<string, MediaRow>> {
   const unique = Array.from(new Set(urls.filter((u) => u.length > 0)));
   const map = new Map<string, MediaRow>();
   if (unique.length === 0) {
@@ -644,7 +651,9 @@ async function renderHome(
     })
     .join("");
   mainHtml += cards;
-  mainHtml += renderPagination(page, totalPages, (p) => (p === 1 ? homeUrl : `${homeUrl}page/${p}/`));
+  mainHtml += renderPagination(page, totalPages, (p) =>
+    p === 1 ? homeUrl : `${homeUrl}page/${p}/`,
+  );
 
   const canonical = page === 1 ? homeUrl : `${homeUrl}page/${page}/`;
   const title =
@@ -868,9 +877,7 @@ async function renderTag(
   const baseUrl = `${siteUrl}/tag/${encodeSlugPath(tag.slug)}/`;
   const canonical = page === 1 ? baseUrl : `${baseUrl}page/${page}/`;
   const latestLabel = posts[0] ? formatKstDate(posts[0].published_at, false) : "";
-  const description = isHub
-    ? `${tag.name} 관련 글 ${hubCount}편, 최근 ${latestLabel}`
-    : "";
+  const description = isHub ? `${tag.name} 관련 글 ${hubCount}편, 최근 ${latestLabel}` : "";
   const title =
     page === 1 ? `${tag.name} - ${siteName}` : `${tag.name} - ${page}페이지 - ${siteName}`;
   const img = firstFeaturedImage(posts, mediaById);
@@ -1101,7 +1108,9 @@ async function renderPostOrPage(
 
   const [featuredMediaMap, mediaByUrl, postTagsMap, neighborRows, candidateRows, prevRow, nextRow] =
     await Promise.all([
-      post.featured_media_id ? loadMediaByIds(env, [post.featured_media_id]) : Promise.resolve(new Map<number, MediaRow>()),
+      post.featured_media_id
+        ? loadMediaByIds(env, [post.featured_media_id])
+        : Promise.resolve(new Map<number, MediaRow>()),
       loadMediaByUrls(env, normalizedImgUrls),
       loadTagsForPosts(env, [post.id]),
       post.category_slug
@@ -1439,8 +1448,7 @@ ${bodyHtml}
 </article>
 ${toolRelatedHtml}`;
 
-  const cacheable =
-    BLOG_CACHEABLE_PAGES.includes(page.slug) && url.search === "";
+  const cacheable = BLOG_CACHEABLE_PAGES.includes(page.slug) && url.search === "";
 
   const html = renderLayout({
     env,
@@ -1515,7 +1523,11 @@ async function handleContactPost(
   } catch {
     return plainResponse("Invalid form submission\n", 400, "no-store", request.method);
   }
-  const honeypot = String(form.get("website") ?? "").trim();
+  const formText = (key: string): string => {
+    const v = form.get(key);
+    return typeof v === "string" ? v : "";
+  };
+  const honeypot = formText("website").trim();
   if (honeypot !== "") {
     return new Response(null, {
       status: 303,
@@ -1524,15 +1536,20 @@ async function handleContactPost(
       ),
     });
   }
-  const authorName = String(form.get("author") ?? form.get("name") ?? "").trim().slice(0, 245);
-  const authorEmail = String(form.get("email") ?? "").trim().slice(0, 100);
-  const content = String(form.get("comment") ?? "").trim().slice(0, INQUIRY_MAX_CHARS);
+  const authorName = (formText("author") || formText("name")).trim().slice(0, 245);
+  const authorEmail = formText("email").trim().slice(0, 100);
+  const content = formText("comment").trim().slice(0, INQUIRY_MAX_CHARS);
   if (!authorName || !authorEmail || !authorEmail.includes("@") || !content) {
-    return plainResponse("이름, 이메일, 문의 내용을 모두 입력해 주세요.\n", 400, "no-store", request.method);
+    return plainResponse(
+      "이름, 이메일, 문의 내용을 모두 입력해 주세요.\n",
+      400,
+      "no-store",
+      request.method,
+    );
   }
 
   let articleId: number | null = null;
-  const rawArticle = String(form.get("blog_contact_article") ?? "").trim();
+  const rawArticle = formText("blog_contact_article").trim();
   if (/^[1-9][0-9]*$/.test(rawArticle)) {
     const id = Number.parseInt(rawArticle, 10);
     const exists = await env.DB.prepare(
@@ -1596,9 +1613,7 @@ async function renderNotFound(
   const siteName = env.SITE_NAME || "오늘의 온도";
   const shell = preloadedShell ?? (await loadShellData(env));
   const excl = unindexedSqlPlaceholders(1);
-  const skip = excl.sql
-    ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))`
-    : "";
+  const skip = excl.sql ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))` : "";
   const latest = await env.DB.prepare(
     `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 1`,
   )
@@ -1688,7 +1703,10 @@ async function renderRssFeed(
     .map((p) => {
       const link = postPermalink(siteUrl, p.slug);
       const titlePlain = plainText(p.title);
-      const desc = p.excerpt.trim() !== "" ? plainText(p.excerpt) : trimWords(stripTags(p.content_html), 40, "…");
+      const desc =
+        p.excerpt.trim() !== ""
+          ? plainText(p.excerpt)
+          : trimWords(stripTags(p.content_html), 40, "…");
       const content = renderFeedItemContent(p, siteUrl).replaceAll("]]>", "]]]]><![CDATA[>");
       const catMeta = getCategoryMeta(p.category_slug);
       const catEl = catMeta ? `<category><![CDATA[${catMeta.name}]]></category>` : "";
@@ -1720,7 +1738,9 @@ ${items}
   const headers = withBaseHeaders(
     new Headers({
       "Content-Type": "application/rss+xml; charset=utf-8",
-      ...(categorySlug === null ? { "Cache-Control": FEED_CACHE_CONTROL } : { "Cache-Control": "public, max-age=300" }),
+      ...(categorySlug === null
+        ? { "Cache-Control": FEED_CACHE_CONTROL }
+        : { "Cache-Control": "public, max-age=300" }),
     }),
   );
   return new Response(method === "HEAD" ? null : xml, { status: 200, headers });
@@ -1736,9 +1756,7 @@ async function renderSitemap(env: Env, method: string): Promise<Response> {
   ]);
 
   const excl = unindexedSqlPlaceholders(1);
-  const skip = excl.sql
-    ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))`
-    : "";
+  const skip = excl.sql ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))` : "";
 
   const [postsRes, latestPostRow, catLastmodRes] = await Promise.all([
     env.DB.prepare(
@@ -1867,11 +1885,7 @@ function isSafeMediaKey(key: string): boolean {
   return true;
 }
 
-async function handleMedia(
-  request: Request,
-  env: Env,
-  pathname: string,
-): Promise<Response> {
+async function handleMedia(request: Request, env: Env, pathname: string): Promise<Response> {
   const rawKey = pathname.replace(/^\/+/, "");
   const rawSegments = rawKey.split("/");
   const decodedSegments: string[] = [];
@@ -1933,10 +1947,10 @@ async function handleMedia(
   if (typeof obj.size === "number") {
     headers.set("Content-Length", String(obj.size));
   }
-  if (method === "HEAD") {
+  if (method === "HEAD" || !("body" in obj) || !(obj.body instanceof ReadableStream)) {
     return new Response(null, { status: 200, headers });
   }
-  return new Response((obj as R2ObjectBody).body, { status: 200, headers });
+  return new Response(obj.body, { status: 200, headers });
 }
 
 async function handleMagazineCss(request: Request, env: Env): Promise<Response> {
@@ -1969,11 +1983,7 @@ async function handleMagazineCss(request: Request, env: Env): Promise<Response> 
 
 // --- Main public router --------------------------------------------------------------------------
 
-async function routeInner(
-  request: Request,
-  env: Env,
-  ctx: ExecutionContext,
-): Promise<Response> {
+async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   const path = url.pathname;
@@ -2079,7 +2089,9 @@ async function routeInner(
   // 8. Search (?s=...)
   if (url.searchParams.has("s")) {
     const pageMatch = /^\/page\/([^/]+)\/?$/.exec(path);
-    const page = pageMatch ? (isValidPageNum(pageMatch[1]) ?? 1) : (isValidPageNum(url.searchParams.get("paged") ?? undefined) ?? 1);
+    const page = pageMatch
+      ? (isValidPageNum(pageMatch[1]) ?? 1)
+      : (isValidPageNum(url.searchParams.get("paged") ?? undefined) ?? 1);
     return renderSearch(env, url.searchParams.get("s") ?? "", page, method);
   }
 
@@ -2172,7 +2184,9 @@ export async function handlePublicRequest(
   if (cache && cacheKey) {
     const hit = await cache.match(cacheKey);
     if (hit) {
-      return method === "HEAD" ? new Response(null, { status: hit.status, headers: hit.headers }) : hit;
+      return method === "HEAD"
+        ? new Response(null, { status: hit.status, headers: hit.headers })
+        : hit;
     }
   }
 

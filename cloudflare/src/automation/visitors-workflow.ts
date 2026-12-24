@@ -13,6 +13,47 @@ const BLOG_TOOL_CLICK_START = "2026-12-01";
 const COHORT_OPTION_KEY = "blog_visibility_cohort_v1";
 const FIRST_28_OPTION_KEY = "blog_visibility_first_28_days";
 
+const Ga4ResponseSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        dimensionValues: z.array(z.object({ value: z.string().optional() })).optional(),
+        metricValues: z.array(z.object({ value: z.string().optional() })).optional(),
+      }),
+    )
+    .optional(),
+  rowCount: z.number().optional(),
+});
+
+const GscSearchResponseSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        keys: z.array(z.string()).optional(),
+        clicks: z.number().optional(),
+        impressions: z.number().optional(),
+        ctr: z.number().optional(),
+        position: z.number().optional(),
+      }),
+    )
+    .optional(),
+  metadata: z.object({ firstIncompleteDate: z.string().optional() }).optional(),
+});
+
+const UrlInspectionResponseSchema = z.object({
+  inspectionResult: z
+    .object({
+      indexStatusResult: z
+        .object({
+          verdict: z.string().optional(),
+          coverageState: z.string().optional(),
+          lastCrawlTime: z.string().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
 const DISCOVERY_TOOLS: Readonly<Record<string, string>> = {
   "housing-subscription-schedule": "청약 일정",
   "housing-subscription-score": "청약 가점",
@@ -59,7 +100,11 @@ interface SearchStats {
     readonly position: number | null;
   };
   readonly queryLimit: boolean;
-  readonly queries: readonly { readonly query: string; readonly impressions: number; readonly clicks: number }[];
+  readonly queries: readonly {
+    readonly query: string;
+    readonly impressions: number;
+    readonly clicks: number;
+  }[];
 }
 
 interface InspectionVerdict {
@@ -118,7 +163,9 @@ function addCalendarDays(day: string, offset: number): string {
 }
 
 function diffDays(fromDay: string, toDay: string): number {
-  return Math.floor((Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / DAY_MS);
+  return Math.floor(
+    (Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / DAY_MS,
+  );
 }
 
 function formatKstHm(now: Date): string {
@@ -141,8 +188,8 @@ async function runGa4Report(
   signal: AbortSignal,
 ): Promise<{
   readonly rows: readonly {
-    readonly dimensionValues?: readonly { readonly value?: string }[];
-    readonly metricValues?: readonly { readonly value?: string }[];
+    readonly dimensionValues?: readonly { readonly value?: string | undefined }[] | undefined;
+    readonly metricValues?: readonly { readonly value?: string | undefined }[] | undefined;
   }[];
   readonly rowCount: number;
 } | null> {
@@ -161,12 +208,10 @@ async function runGa4Report(
     await response.body?.cancel();
     return null;
   }
-  const data = (await response.json()) as {
-    rows?: { dimensionValues?: { value?: string }[]; metricValues?: { value?: string }[] }[];
-    rowCount?: number;
-  };
-  const rows = Array.isArray(data.rows) ? data.rows : [];
-  return { rows, rowCount: typeof data.rowCount === "number" ? data.rowCount : rows.length };
+  const parsed = Ga4ResponseSchema.safeParse(await response.json());
+  if (!parsed.success) return null;
+  const rows = parsed.data.rows ?? [];
+  return { rows, rowCount: parsed.data.rowCount ?? rows.length };
 }
 
 async function fetchGa4Stats(
@@ -211,11 +256,11 @@ async function fetchGa4Stats(
     views: Number(tRow[2]?.value ?? 0) || 0,
   };
   const channels = channelsRes.rows.map((r) => ({
-    channel: String(r.dimensionValues?.[0]?.value ?? ""),
+    channel: r.dimensionValues?.[0]?.value ?? "",
     sessions: Number(r.metricValues?.[0]?.value ?? 0) || 0,
   }));
   const pages = pagesRes.rows.map((r) => ({
-    title: String(r.dimensionValues?.[0]?.value ?? ""),
+    title: r.dimensionValues?.[0]?.value ?? "",
     views: Number(r.metricValues?.[0]?.value ?? 0) || 0,
   }));
   return { totals, channels, pages };
@@ -254,13 +299,16 @@ async function fetchSessionSplit(
   let bot = 0;
   let human = 0;
   for (const row of res.rows) {
-    const dims = (row.dimensionValues ?? []).map((d) => String(d.value ?? ""));
+    const dims = (row.dimensionValues ?? []).map((d) => d.value ?? "");
     if (dims.length < 6) continue;
     const [ch, sm, country, city, br, os] = dims;
     const sessions = Number(row.metricValues?.[0]?.value ?? 0) || 0;
     total += sessions;
     if (
-      (city === "Incheon" && os === "iOS" && br === "Chrome" && (ch === "Direct" || ch === "Unassigned")) ||
+      (city === "Incheon" &&
+        os === "iOS" &&
+        br === "Chrome" &&
+        (ch === "Direct" || ch === "Unassigned")) ||
       (country !== "South Korea" && ch === "Direct")
     ) {
       bot += sessions;
@@ -311,13 +359,13 @@ async function querySearchAnalytics(
   signal: AbortSignal,
 ): Promise<{
   readonly rows: readonly {
-    readonly keys?: readonly string[];
-    readonly clicks?: number;
-    readonly impressions?: number;
-    readonly ctr?: number;
-    readonly position?: number;
+    readonly keys?: readonly string[] | undefined;
+    readonly clicks?: number | undefined;
+    readonly impressions?: number | undefined;
+    readonly ctr?: number | undefined;
+    readonly position?: number | undefined;
   }[];
-  readonly metadata?: { readonly firstIncompleteDate?: string };
+  readonly metadata?: { readonly firstIncompleteDate?: string | undefined } | undefined;
 } | null> {
   const endpoint = `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(property)}/searchAnalytics/query`;
   const response = await fetch(endpoint, {
@@ -333,13 +381,11 @@ async function querySearchAnalytics(
     await response.body?.cancel();
     return null;
   }
-  const data = (await response.json()) as {
-    rows?: { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number }[];
-    metadata?: { firstIncompleteDate?: string };
-  };
+  const parsed = GscSearchResponseSchema.safeParse(await response.json());
+  if (!parsed.success) return null;
   return {
-    rows: Array.isArray(data.rows) ? data.rows : [],
-    ...(data.metadata ? { metadata: data.metadata } : {}),
+    rows: parsed.data.rows ?? [],
+    ...(parsed.data.metadata ? { metadata: parsed.data.metadata } : {}),
   };
 }
 
@@ -359,13 +405,24 @@ async function fetchSearchFinalDay(
   );
   if (!all) return null;
   const firstIncomplete = all.metadata?.firstIncompleteDate;
-  if (firstIncomplete && /^\d{4}-\d{2}-\d{2}$/.test(firstIncomplete) && firstIncomplete > start && firstIncomplete <= today) {
+  if (
+    firstIncomplete &&
+    /^\d{4}-\d{2}-\d{2}$/.test(firstIncomplete) &&
+    firstIncomplete > start &&
+    firstIncomplete <= today
+  ) {
     return addCalendarDays(firstIncomplete, -1);
   }
   const finalRes = await querySearchAnalytics(
     property,
     accessToken,
-    { startDate: start, endDate: addCalendarDays(today, -1), dimensions: ["date"], dataState: "final", rowLimit: 31 },
+    {
+      startDate: start,
+      endDate: addCalendarDays(today, -1),
+      dimensions: ["date"],
+      dataState: "final",
+      rowLimit: 31,
+    },
     signal,
   );
   if (!finalRes) return null;
@@ -388,17 +445,27 @@ async function fetchSearchStats(
 ): Promise<SearchStats | null> {
   const queryLimit = 1000;
   const [daily, queries] = await Promise.all([
-    querySearchAnalytics(property, accessToken, { startDate: from, endDate: to, dimensions: ["date"], rowLimit: 100 }, signal),
-    querySearchAnalytics(property, accessToken, { startDate: from, endDate: to, dimensions: ["query"], rowLimit: queryLimit }, signal),
+    querySearchAnalytics(
+      property,
+      accessToken,
+      { startDate: from, endDate: to, dimensions: ["date"], rowLimit: 100 },
+      signal,
+    ),
+    querySearchAnalytics(
+      property,
+      accessToken,
+      { startDate: from, endDate: to, dimensions: ["query"], rowLimit: queryLimit },
+      signal,
+    ),
   ]);
   if (!daily || !queries) return null;
   let clicks = 0;
   let impressions = 0;
   let weightedPos = 0;
   for (const r of daily.rows) {
-    const c = Number(r.clicks ?? 0) || 0;
-    const imp = Number(r.impressions ?? 0) || 0;
-    const pos = Number(r.position ?? 0) || 0;
+    const c = r.clicks ?? 0;
+    const imp = r.impressions ?? 0;
+    const pos = r.position ?? 0;
     clicks += c;
     impressions += imp;
     weightedPos += pos * imp;
@@ -412,9 +479,9 @@ async function fetchSearchStats(
     )
     .slice(0, 10)
     .map((r) => ({
-      query: String(r.keys?.[0] ?? ""),
-      impressions: Number(r.impressions ?? 0) || 0,
-      clicks: Number(r.clicks ?? 0) || 0,
+      query: r.keys?.[0] ?? "",
+      impressions: r.impressions ?? 0,
+      clicks: r.clicks ?? 0,
     }));
   return {
     totals: {
@@ -437,29 +504,24 @@ async function inspectUrls(
   const results: Record<string, InspectionVerdict> = {};
   for (const url of urls) {
     try {
-      const response = await fetch("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
+      const response = await fetch(
+        "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ inspectionUrl: url, siteUrl: property, languageCode: "ko" }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
         },
-        body: JSON.stringify({ inspectionUrl: url, siteUrl: property, languageCode: "ko" }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
-      });
+      );
       if (!response.ok) {
         await response.body?.cancel();
         continue;
       }
-      const data = (await response.json()) as {
-        inspectionResult?: {
-          indexStatusResult?: {
-            verdict?: string;
-            coverageState?: string;
-            lastCrawlTime?: string;
-          };
-        };
-      };
-      const status = data.inspectionResult?.indexStatusResult;
+      const parsed = UrlInspectionResponseSchema.safeParse(await response.json());
+      const status = parsed.success ? parsed.data.inspectionResult?.indexStatusResult : undefined;
       if (status?.verdict) {
         results[url] = {
           verdict: status.verdict,
@@ -557,10 +619,9 @@ async function updateCohortAndInspect(
     return lastA.localeCompare(lastB);
   });
 
-  const combinedUrls = [...new Set([...Object.keys(priority), ...orderedDue.map(([u]) => u)])].slice(
-    0,
-    INSPECTION_BUDGET,
-  );
+  const combinedUrls = [
+    ...new Set([...Object.keys(priority), ...orderedDue.map(([u]) => u)]),
+  ].slice(0, INSPECTION_BUDGET);
   const results = await inspectUrls(property, accessToken, combinedUrls, signal);
 
   const entryPoints = Object.entries(priority).map(([url, label]) => ({
@@ -643,12 +704,30 @@ async function fetchVisibilityWindow(
   signal: AbortSignal,
 ) {
   const [pagesRes, queriesRes] = await Promise.all([
-    querySearchAnalytics(gscProperty, accessToken, { startDate: from, endDate: to, dimensions: ["page"], rowLimit: 1000 }, signal),
-    querySearchAnalytics(gscProperty, accessToken, { startDate: from, endDate: to, dimensions: ["query", "page"], rowLimit: 1000 }, signal),
+    querySearchAnalytics(
+      gscProperty,
+      accessToken,
+      { startDate: from, endDate: to, dimensions: ["page"], rowLimit: 1000 },
+      signal,
+    ),
+    querySearchAnalytics(
+      gscProperty,
+      accessToken,
+      { startDate: from, endDate: to, dimensions: ["query", "page"], rowLimit: 1000 },
+      signal,
+    ),
   ]);
-  const eventsFrom = to >= BLOG_TOOL_CLICK_START ? (from > BLOG_TOOL_CLICK_START ? from : BLOG_TOOL_CLICK_START) : null;
+  const eventsFrom =
+    to >= BLOG_TOOL_CLICK_START
+      ? from > BLOG_TOOL_CLICK_START
+        ? from
+        : BLOG_TOOL_CLICK_START
+      : null;
   const eventsDays = eventsFrom === null ? 0 : 1 + diffDays(eventsFrom, to);
-  const events = eventsFrom === null ? null : await fetchToolClicks(propertyId, accessToken, eventsFrom, to, signal);
+  const events =
+    eventsFrom === null
+      ? null
+      : await fetchToolClicks(propertyId, accessToken, eventsFrom, to, signal);
 
   let housingQueries: number | null = null;
   let housingPages: number | null = null;
@@ -663,7 +742,7 @@ async function fetchVisibilityWindow(
     for (const row of queriesRes.rows) {
       const q = row.keys?.[0] ?? "";
       const p = row.keys?.[1] ?? "";
-      const imp = Number(row.impressions ?? 0) || 0;
+      const imp = row.impressions ?? 0;
       if (imp > 0 && /청약|분양|주택|아파트|전세|디딤돌|주담대/u.test(q) && !isIpoText(q)) {
         housingMap.set(q, (housingMap.get(q) ?? 0) + imp);
         hPages.add(p);
@@ -748,9 +827,10 @@ export async function runVisitorsReport(
 
   const gaError = !stats || !before || !sofar;
   const weekFrom = settled ? addCalendarDays(settled, -6) : null;
-  const search = settled && weekFrom
-    ? await fetchSearchStats(gscProperty, accessToken, weekFrom, settled, signal)
-    : null;
+  const search =
+    settled && weekFrom
+      ? await fetchSearchStats(gscProperty, accessToken, weekFrom, settled, signal)
+      : null;
 
   let rollingWindow: Awaited<ReturnType<typeof fetchVisibilityWindow>> | null = null;
   let fixedWindow: Awaited<ReturnType<typeof fetchVisibilityWindow>> | null = null;
@@ -772,7 +852,14 @@ export async function runVisitorsReport(
       fixedWindow =
         postTo === settled
           ? rollingWindow
-          : await fetchVisibilityWindow(propertyId, gscProperty, accessToken, postFrom, postTo, signal);
+          : await fetchVisibilityWindow(
+              propertyId,
+              gscProperty,
+              accessToken,
+              postFrom,
+              postTo,
+              signal,
+            );
     }
   }
 
@@ -786,7 +873,9 @@ export async function runVisitorsReport(
     const delta = stats.totals.users - before.totals.users;
     const change =
       delta === 0 ? "변동 없음" : `${fmt(Math.abs(delta))}명 ${delta > 0 ? "증가" : "감소"}`;
-    lines.push(`방문자 ${fmt(stats.totals.users)}명 · 그제 ${fmt(before.totals.users)}명 대비 ${change}`);
+    lines.push(
+      `방문자 ${fmt(stats.totals.users)}명 · 그제 ${fmt(before.totals.users)}명 대비 ${change}`,
+    );
     lines.push(`세션 ${fmt(stats.totals.sessions)}회 · 페이지뷰 ${fmt(stats.totals.views)}회`);
     if (split.status === "ok") {
       lines.push(
@@ -797,7 +886,9 @@ export async function runVisitorsReport(
     } else {
       lines.push("세션 분류 · 확인 실패");
     }
-    lines.push(`오늘 ${today} ${formatKstHm(now)} KST까지 방문자 ${fmt(sofar.totals.users)}명 (잠정)`);
+    lines.push(
+      `오늘 ${today} ${formatKstHm(now)} KST까지 방문자 ${fmt(sofar.totals.users)}명 (잠정)`,
+    );
     lines.push("");
     const chList = stats.channels.map((c) => `${cleanLabel(c.channel)} ${fmt(c.sessions)}`);
     lines.push(`유입 세션 · ${chList.length ? chList.join(", ") : "없음"}`);
@@ -809,7 +900,11 @@ export async function runVisitorsReport(
 
   lines.push("", "구글 검색 · 확정 7일");
   if (!settled || !weekFrom || !search) {
-    lines.push(settled && weekFrom ? `${weekFrom}~${settled} (미국 태평양시간) · 확인 실패` : "확정 기준일 확인 불가");
+    lines.push(
+      settled && weekFrom
+        ? `${weekFrom}~${settled} (미국 태평양시간) · 확인 실패`
+        : "확정 기준일 확인 불가",
+    );
   } else {
     lines.push(`${weekFrom}~${settled} (미국 태평양시간)`);
     lines.push(`노출 ${fmt(search.totals.impressions)}회 · 클릭 ${fmt(search.totals.clicks)}회`);
@@ -817,7 +912,9 @@ export async function runVisitorsReport(
       const top = search.queries
         .slice(0, 3)
         .map((q) => `${cleanLabel(q.query)} ${fmt(q.impressions)}회`);
-      lines.push(`공개 검색어 (${search.queryLimit ? "조회한 1,000개 중 노출순" : "노출순"}): ${top.join(", ")}`);
+      lines.push(
+        `공개 검색어 (${search.queryLimit ? "조회한 1,000개 중 노출순" : "노출순"}): ${top.join(", ")}`,
+      );
     } else if (search.totals.impressions > 0) {
       lines.push("공개 검색어 없음");
     }
@@ -825,7 +922,9 @@ export async function runVisitorsReport(
 
   lines.push("", "구글 색인");
   for (const ep of cohort.entryPoints) {
-    const last = ep.result?.lastCrawlTime ? ` · 최근 수집 ${kstDay(ep.result.lastCrawlTime).slice(5)}` : "";
+    const last = ep.result?.lastCrawlTime
+      ? ` · 최근 수집 ${kstDay(ep.result.lastCrawlTime).slice(5)}`
+      : "";
     lines.push(`• ${ep.label} · ${cleanLabel(ep.result?.coverage ?? "검사 실패")}${last}`);
   }
   if (cohort.sample.checked > 0) {
@@ -859,7 +958,9 @@ export async function runVisitorsReport(
       const dlDate = sm.lastDownloaded ? kstDay(sm.lastDownloaded).slice(5) : "미수집";
       const urlCount = sm.submitted !== null ? ` / URL ${fmt(sm.submitted)}개` : "";
       const warn = sm.warnings > 0 ? ` 경고 ${sm.warnings}` : "";
-      lines.push(`사이트맵 · wp-sitemap 제출 ${subDate} / 다운로드 ${dlDate}${urlCount} / 오류 ${sm.errors}${warn}`);
+      lines.push(
+        `사이트맵 · wp-sitemap 제출 ${subDate} / 다운로드 ${dlDate}${urlCount} / 오류 ${sm.errors}${warn}`,
+      );
     }
   }
   const smErr = submitState["/wp-sitemap.xml"];
@@ -899,7 +1000,9 @@ export async function runVisitorsReport(
     if (win.eventsDays === 0) {
       lines.push(`GA4 기사->도구 클릭 · 측정 시작 전 (시작일 ${BLOG_TOOL_CLICK_START} KST)`);
     } else {
-      lines.push(`GA4 기사->도구 클릭 · ${win.eventsFrom}~${win.to} KST · 관측 ${win.eventsDays}일`);
+      lines.push(
+        `GA4 기사->도구 클릭 · ${win.eventsFrom}~${win.to} KST · 관측 ${win.eventsDays}일`,
+      );
       lines.push(
         win.events === null
           ? "관측 데이터 확인 불가"

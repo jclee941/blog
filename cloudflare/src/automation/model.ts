@@ -193,10 +193,18 @@ export async function consumeChatCompletionSse(
     const chunk = parsed.data;
     if (chunk.error !== undefined && chunk.error !== null) {
       const errObj = z
-        .looseObject({ code: z.union([z.number(), z.string()]).optional(), status: z.number().optional() })
+        .looseObject({
+          code: z.union([z.number(), z.string()]).optional(),
+          status: z.number().optional(),
+        })
         .safeParse(chunk.error);
       const rawCode = errObj.success ? (errObj.data.status ?? errObj.data.code) : undefined;
-      const numeric = typeof rawCode === "number" ? rawCode : typeof rawCode === "string" && /^\d+$/.test(rawCode) ? Number(rawCode) : 502;
+      const numeric =
+        typeof rawCode === "number"
+          ? rawCode
+          : typeof rawCode === "string" && /^\d+$/.test(rawCode)
+            ? Number(rawCode)
+            : 502;
       const httpCode = numeric >= 400 && numeric <= 599 ? numeric : 502;
       throw new WorkerError(`http-${httpCode}`, httpCode === 429 || httpCode >= 500);
     }
@@ -453,59 +461,69 @@ async function chatOnce(
     ],
   };
 
-  const rawContent = await timed(model === settings.LLM_MODEL ? call : `${call}@${model}`, async () => {
-    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(settings.LLM_TIMEOUT_MS)]);
-    let response: Response;
-    try {
-      response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${settings.LLM_API_KEY}`,
-          "Content-Type": "application/json",
-          Accept: "text/event-stream, application/json",
-        },
-        body: JSON.stringify(payload),
-        signal: requestSignal,
-        redirect: "manual",
-      });
-    } catch (error) {
-      if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-        throw new WorkerError("http-timeout-or-cancelled", true);
-      }
-      if (error instanceof TypeError) {
-        throw new WorkerError("http-network-or-redirect", true, error.message);
-      }
-      throw error;
-    }
-
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new WorkerError(
-        `http-${response.status}`,
-        response.status === 429 || response.status >= 500,
-      );
-    }
-
-    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-    if (contentType.includes("text/event-stream")) {
-      if (!response.body) throw new WorkerError("empty-http-body");
+  const rawContent = await timed(
+    model === settings.LLM_MODEL ? call : `${call}@${model}`,
+    async () => {
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(settings.LLM_TIMEOUT_MS)]);
+      let response: Response;
       try {
-        return await consumeChatCompletionSse(response.body);
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${settings.LLM_API_KEY}`,
+            "Content-Type": "application/json",
+            Accept: "text/event-stream, application/json",
+          },
+          body: JSON.stringify(payload),
+          signal: requestSignal,
+          redirect: "manual",
+        });
       } catch (error) {
-        if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+        if (
+          error instanceof DOMException &&
+          (error.name === "TimeoutError" || error.name === "AbortError")
+        ) {
           throw new WorkerError("http-timeout-or-cancelled", true);
+        }
+        if (error instanceof TypeError) {
+          throw new WorkerError("http-network-or-redirect", true, error.message);
         }
         throw error;
       }
-    }
 
-    // Fallback for gateways that return a non-streamed JSON completion despite stream: true
-    const text = await response.text();
-    const completion = modelOutput(() => NonStreamingCompletionSchema.parse(JSON.parse(text))).choices[0];
-    if (!completion) throw new WorkerError("model-empty-response");
-    if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
-    return completion.message.content;
-  });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new WorkerError(
+          `http-${response.status}`,
+          response.status === 429 || response.status >= 500,
+        );
+      }
+
+      const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+      if (contentType.includes("text/event-stream")) {
+        if (!response.body) throw new WorkerError("empty-http-body");
+        try {
+          return await consumeChatCompletionSse(response.body);
+        } catch (error) {
+          if (
+            error instanceof DOMException &&
+            (error.name === "TimeoutError" || error.name === "AbortError")
+          ) {
+            throw new WorkerError("http-timeout-or-cancelled", true);
+          }
+          throw error;
+        }
+      }
+
+      // Fallback for gateways that return a non-streamed JSON completion despite stream: true
+      const text = await response.text();
+      const completion = modelOutput(() => NonStreamingCompletionSchema.parse(JSON.parse(text)))
+        .choices[0];
+      if (!completion) throw new WorkerError("model-empty-response");
+      if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
+      return completion.message.content;
+    },
+  );
 
   return normalizeJsonReply(rawContent);
 }
@@ -605,7 +623,12 @@ async function broadenSources(
   if (input.sources.length < MIN_SOURCES_TO_BROADEN || article.sources.length > 1) return article;
   let cause: string;
   try {
-    const broader = await generate({ ...input, broaden: article.markdown }, settings, bucket, signal);
+    const broader = await generate(
+      { ...input, broaden: article.markdown },
+      settings,
+      bucket,
+      signal,
+    );
     checkPublicContent(broader, settings);
     citationLinks(broader);
     if (broader.sources.length <= article.sources.length) cause = "no-additional-source";

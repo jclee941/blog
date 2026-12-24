@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Env } from "../types";
 import { kstDay, reportOutcome, reportRuns } from "./alerts";
 import { purgeEdgeCache } from "./discovery";
@@ -52,7 +53,10 @@ export function renderDigestHtml(day: string, entries: readonly DigestEntry[]): 
 
   const cover = entries
     .filter((e) => e.media > 0)
-    .reduce<DigestEntry | undefined>((top, e) => (!top || e.traffic > top.traffic ? e : top), undefined);
+    .reduce<DigestEntry | undefined>(
+      (top, e) => (!top || e.traffic > top.traffic ? e : top),
+      undefined,
+    );
 
   return {
     title: `오늘의 온도 하루 정리 - ${label}`,
@@ -175,7 +179,9 @@ export async function publishDigest(
           ? `storage-${error.code}`
           : "digest-failed";
     if (claimed) {
-      await store.finishJob(lease, key, { status: "retryable", error: code }).catch(() => undefined);
+      await store
+        .finishJob(lease, key, { status: "retryable", error: code })
+        .catch(() => undefined);
     }
     await saveRunToD1(env.DB, {
       at: new Date().toISOString(),
@@ -198,9 +204,18 @@ async function finalizeDigestEvening(
 ): Promise<void> {
   await pruneRunsInD1(env.DB).catch(() => undefined);
   await reportRuns(env.DB, day, settings).catch((error) => {
-    console.error("Evening run summary failed:", error instanceof Error ? error.message : String(error));
+    console.error(
+      "Evening run summary failed:",
+      error instanceof Error ? error.message : String(error),
+    );
   });
 }
+
+const DigestSkipSchema = z.object({
+  status: z.literal("skipped"),
+  code: z.string().optional(),
+  articles: z.number().optional(),
+});
 
 function parseExistingDigestResult(raw: string): {
   readonly status: "succeeded" | "skipped";
@@ -213,16 +228,12 @@ function parseExistingDigestResult(raw: string): {
     return { status: "succeeded", postId: num };
   }
   try {
-    const parsed = JSON.parse(raw) as {
-      status?: string;
-      code?: string;
-      articles?: number;
-    };
-    if (parsed.status === "skipped") {
+    const parsed = DigestSkipSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) {
       return {
         status: "skipped",
-        ...(parsed.code ? { code: parsed.code } : {}),
-        ...(typeof parsed.articles === "number" ? { articles: parsed.articles } : {}),
+        ...(parsed.data.code ? { code: parsed.data.code } : {}),
+        ...(typeof parsed.data.articles === "number" ? { articles: parsed.data.articles } : {}),
       };
     }
   } catch {

@@ -7,7 +7,8 @@ import { feedClusters, newsOutlets, officialOutlets, storyTokens } from "./feeds
 import type { FeedCluster } from "./feeds";
 import { decodePublisher, googleNews, MAX_GOOGLE_NEWS_CLUSTERS } from "./google-news";
 import type { GoogleNewsCluster } from "./google-news";
-import { localFailure, request, WorkerError } from "./http";
+import { localFailure, request } from "./http";
+import type { WorkerError } from "./http";
 import { classify } from "./model";
 import { matchingPolicyRelease } from "./policy-release";
 import { record as recordRunEvent } from "./runlog";
@@ -366,7 +367,13 @@ export async function screenTopicCandidates(
     } catch (error) {
       const { code } = localFailure(error, signal, sharedFailureCodes(classifying));
       phaseFailed = true;
-      recordRunEvent({ status: "warning", code: "phase-rejected", articleId: id, phase, cause: code });
+      recordRunEvent({
+        status: "warning",
+        code: "phase-rejected",
+        articleId: id,
+        phase,
+        cause: code,
+      });
       return [];
     }
   }
@@ -396,7 +403,12 @@ export async function prepareAndEnrichCandidate(
   readonly sources: readonly SourceInput[];
   readonly researchBrief: string | null;
 } | null> {
-  const newsSources = await fetchCandidateNews(topic, context.store.db, context.settings, context.signal);
+  const newsSources = await fetchCandidateNews(
+    topic,
+    context.store.db,
+    context.settings,
+    context.signal,
+  );
   if (newsSources.length < MIN_SOURCES) return null;
 
   const { extraSources, brief } = await enrichWithDeepResearch(
@@ -447,7 +459,10 @@ async function fetchCandidateNews(
   }
 
   const listed = trend.kind === "feeds" ? pressReleasesFirst(trend.news, official) : trend.news;
-  const originals = [...new Map(listed.map((n) => [n.url, n])).values()].slice(0, MAX_NEWS_PER_TREND);
+  const originals = [...new Map(listed.map((n) => [n.url, n])).values()].slice(
+    0,
+    MAX_NEWS_PER_TREND,
+  );
   const urls = originals.map((item) => ({ ...item, decode: trend.kind === "google-news" }));
   if (release) urls.unshift({ ...release, decode: false });
 

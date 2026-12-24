@@ -20,11 +20,7 @@ export default {
     return handlePublicRequest(request, env, ctx);
   },
 
-  async scheduled(
-    controller: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     if (env.STAGING_MODE === "true") {
       return;
     }

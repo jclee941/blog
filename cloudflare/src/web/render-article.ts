@@ -150,7 +150,8 @@ function bmCoverKeyword(title: string): string {
 }
 
 function bmCoverArt(variant: number): string {
-  const art = COVER_ARTS[((variant % COVER_ARTS.length) + COVER_ARTS.length) % COVER_ARTS.length] ?? "";
+  const art =
+    COVER_ARTS[((variant % COVER_ARTS.length) + COVER_ARTS.length) % COVER_ARTS.length] ?? "";
   return `<svg class="bm-cover__art" viewBox="0 0 400 250" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false">${art}</svg>`;
 }
 
@@ -224,9 +225,7 @@ export function renderReadTime(post: PostRow, nowMs: number = Date.now()): strin
   if (Number.isFinite(modMs) && Number.isFinite(pubMs) && (modMs - pubMs) / 1000 >= 600) {
     const sameDay = toKstParts(pubMs).isoDate === toKstParts(modMs).isoDate;
     const modLabel =
-      sameDay && toKstParts(modMs).year === currentYear
-        ? formatKstTime(modMs)
-        : formatStamp(modMs);
+      sameDay && toKstParts(modMs).year === currentYear ? formatKstTime(modMs) : formatStamp(modMs);
     times += ` · <time class="bm-updated" datetime="${escapeHtml(toW3c(modMs))}">${escapeHtml(modLabel)} 수정</time>`;
   }
   return `<p class="bm-readtime">${times} · 읽는 시간 약 ${minutes}분</p>`;
@@ -352,9 +351,7 @@ export function enrichContentImages(
   );
 }
 
-export function bmArticleTool(
-  subject: string,
-): readonly [string, string, string] | null {
+export function bmArticleTool(subject: string): readonly [string, string, string] | null {
   switch (blogFinanceIntent(subject)) {
     case "score":
       return [
@@ -370,6 +367,8 @@ export function bmArticleTool(
       ];
     case "loan":
       return ["loan-calculator", "article_tool_loan_click", "대출 금리로 월 상환액 계산하기"];
+    case null:
+      return null;
     default:
       return null;
   }
@@ -410,7 +409,9 @@ export function applyArticleToolCta(
   const postDateIso = toKstParts(post.published_at).isoDate;
   const earlier =
     slug === "housing-subscription-schedule" && choices.length === 0 && postDateIso < monday;
-  const heading = earlier ? `${formatKstDate(post.published_at)}에 작성한 글입니다` : "함께 확인하기";
+  const heading = earlier
+    ? `${formatKstDate(post.published_at)}에 작성한 글입니다`
+    : "함께 확인하기";
   const body =
     links.length === 1 ? `<p>${links[0]}</p>` : `<ul><li>${links.join("</li><li>")}</li></ul>`;
   const cta = `<aside class="bm-tool-cta" aria-label="관련 도구"><p class="bm-tool-cta__label">${escapeHtml(heading)}</p>${body}</aside>`;
@@ -464,7 +465,7 @@ function followupRelated(current: FollowupSubject, prior: FollowupSubject): bool
   }
   for (const tag of shared) {
     if (
-      [...tag].length < 4 ||
+      Array.from(tag).length < 4 ||
       !current.title.includes(tag) ||
       !prior.title.includes(tag) ||
       !current.lead.includes(tag) ||
@@ -474,7 +475,7 @@ function followupRelated(current: FollowupSubject, prior: FollowupSubject): bool
     }
     for (const context of shared) {
       if (
-        [...context].length >= 3 &&
+        Array.from(context).length >= 3 &&
         !tag.includes(context) &&
         !context.includes(tag) &&
         current.excerpt.includes(context) &&
@@ -540,7 +541,7 @@ function followupDetail(
         const numsInMeasure = extractNumbers(m[0]);
         if (numsInMeasure.some((n) => newNums.has(n))) {
           const text = plainText(sentence).trim();
-          if ([...text].length <= 200 && /[.!?]$/u.test(text)) {
+          if (Array.from(text).length <= 200 && /[.!?]$/u.test(text)) {
             return [text, url];
           }
         }
@@ -566,7 +567,11 @@ function findFollowupPrevious(
   neighbors: readonly FollowupPost[],
   siteUrl: string,
   siteHost: string,
-): { readonly post: PostRow; readonly url: string; readonly detail: readonly [string, string] } | null {
+): {
+  readonly post: PostRow;
+  readonly url: string;
+  readonly detail: readonly [string, string];
+} | null {
   const minMs = targetPubMs - 2 * 86400 * 1000;
   const maxMs = targetPubMs - 1000;
   const priors = neighbors
@@ -621,7 +626,14 @@ export function bmFollowupContent(
   }
 
   let banner = "";
-  const previous = findFollowupPrevious(current, subject, pubMs, neighbors, normalizedSite, siteHost);
+  const previous = findFollowupPrevious(
+    current,
+    subject,
+    pubMs,
+    neighbors,
+    normalizedSite,
+    siteHost,
+  );
   if (previous) {
     banner += `<aside class="bm-followup" aria-label="후속 보도"><p><strong>후속 보도</strong> · 이전 기사 <a href="${escapeHtml(previous.url)}">${escapeHtml(plainText(previous.post.title))}</a></p><p>${escapeHtml(previous.detail[0])} <a href="${escapeHtml(previous.detail[1])}">근거 자료</a></p></aside>`;
   }
@@ -782,7 +794,9 @@ export function renderLoopArticle(
     options.excerptWidth !== undefined
       ? truncateWidth(excerptRaw, options.excerptWidth, "…")
       : excerptRaw;
-  const summaryHtml = excerpt ? `<div class="entry-summary"><p>${escapeHtml(excerpt)}</p></div>` : "";
+  const summaryHtml = excerpt
+    ? `<div class="entry-summary"><p>${escapeHtml(excerpt)}</p></div>`
+    : "";
   const isoDate = toW3c(post.published_at);
   const dateLabel = formatKstDate(post.published_at, true);
 
@@ -843,7 +857,9 @@ export function renderHubTimeline(
 ): string {
   const rows: string[] = [];
   for (const post of posts.slice(0, 8)) {
-    const boxMatch = /<div class="bm-keypoints"[\s\S]*?<ul>([\s\S]*?)<\/ul>/u.exec(post.content_html);
+    const boxMatch = /<div class="bm-keypoints"[\s\S]*?<ul>([\s\S]*?)<\/ul>/u.exec(
+      post.content_html,
+    );
     if (!boxMatch) continue;
     const points = [...(boxMatch[1] ?? "").matchAll(/<li>([\s\S]*?)<\/li>/gu)];
     if (points.length === 0) continue;

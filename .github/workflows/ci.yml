@@ -1,9 +1,5 @@
 name: ci
 
-# Gate for every pull request and every push to main. Runs on the repository's self-hosted blog
-# runner (private single-owner repository) with a read-only token, persist-credentials: false,
-# and no secrets; tools come pre-installed from .cicd/runner/Dockerfile. A successful push run on
-# main is what release.yml waits for.
 on:
   pull_request:
   push:
@@ -18,24 +14,28 @@ concurrency:
 
 jobs:
   check:
-    runs-on: [self-hosted, blog, k3s, docker]
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Gates (types, lint, format, tests)
-        run: .cicd/check.sh
-
-  image:
-    needs: check
-    runs-on: [self-hosted, blog, k3s, docker]
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@v2
         with:
-          persist-credentials: false
-      - name: Build and smoke-test the image (never pushed from here)
-        run: .cicd/build.sh
-      - name: WordPress PHP, Apache and shell files in their production images
-        run: .cicd/wordpress-check.sh
+          bun-version: "1.4.4"
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          bun install --cwd cloudflare --frozen-lockfile
+      - name: Typecheck
+        run: bun run check
+      - name: Lint
+        run: bun run lint
+      - name: Format check
+        run: bun run format:check
+      - name: Tests
+        run: bun run test
+      - name: Build
+        run: bun run build
+      - name: Wrangler dry-run
+        run: bun run deploy:dry-run

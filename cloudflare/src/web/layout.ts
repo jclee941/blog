@@ -113,7 +113,8 @@ export function renderLayout(options: LayoutOptions): string {
   const includeMeta = head.includeHeadMeta !== false;
   const description = head.description ?? "";
   const titlePlain = plainText(head.title);
-  const ogImage = head.ogImage && head.ogImage !== "" ? head.ogImage : `${siteUrl}/apple-touch-icon.png`;
+  const ogImage =
+    head.ogImage && head.ogImage !== "" ? head.ogImage : `${siteUrl}/apple-touch-icon.png`;
   const ogImageAlt = head.ogImageAlt && head.ogImageAlt !== "" ? head.ogImageAlt : titlePlain;
   const twitterCard = head.ogImage && head.ogImage !== "" ? "summary_large_image" : "summary";
 
@@ -188,9 +189,7 @@ export function renderLayout(options: LayoutOptions): string {
     headParts.push(`<meta name="twitter:image:alt" content="${escapeHtml(ogImageAlt)}">`);
     if (head.jsonLd && head.jsonLd.length > 0) {
       const schema = { "@context": "https://schema.org", "@graph": head.jsonLd };
-      headParts.push(
-        `<script type="application/ld+json">${escapeJsonForScript(schema)}</script>`,
-      );
+      headParts.push(`<script type="application/ld+json">${escapeJsonForScript(schema)}</script>`);
     }
   }
 

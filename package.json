@@ -1,25 +1,16 @@
 {
   "name": "jclee-blog",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "bun run check:core && bun check --no-script --project tests/automation/tsconfig.json",
-    "check:core": "bun check --no-script --project tsconfig.core.json",
-    "check:types": "bun check --no-script --project tsconfig.json",
-    "lint": "oxlint --type-aware --deny-warnings",
+    "check": "bun run --cwd cloudflare typecheck",
+    "typecheck": "bun run --cwd cloudflare typecheck",
+    "lint": "oxlint --type-aware --tsconfig cloudflare/tsconfig.json --deny-warnings cloudflare/src cloudflare/scripts cloudflare/tests",
     "format:check": "bun fmt --no-script --check",
-    "test": "bun test --timeout 30000 ./tests",
-    "test:core": "bun test --timeout 30000 ./tests/core",
-    "worker": "bun run automation/cli.ts",
-    "job:daily": "bun run automation/cli.ts daily",
-    "job:digest": "bun run automation/cli.ts digest",
-    "job:feeds": "bun run automation/cli.ts feeds",
-    "job:opendata": "bun run automation/cli.ts opendata"
-  },
-  "dependencies": {
-    "ky": "2.2.0",
-    "zod": "4.6.7"
+    "test": "bun run --cwd cloudflare test",
+    "build": "bun run --cwd cloudflare build",
+    "deploy:dry-run": "bun run --cwd cloudflare wrangler deploy --dry-run --env=\"\""
   },
   "devDependencies": {
     "@types/bun": "1.4.4",

@@ -25,10 +25,7 @@ export async function promptVersion(name: PromptName, bytes: Uint8Array): Promis
 }
 
 /** Load a prompt file from R2 (`assets/prompts/<name>`) with isolate-level caching. */
-export async function readPrompt(
-  name: PromptName,
-  bucket: R2Bucket,
-): Promise<LoadedPrompt> {
+export async function readPrompt(name: PromptName, bucket: R2Bucket): Promise<LoadedPrompt> {
   const key = `${ASSET_KEYS.promptPrefix}${name}`;
   const cached = promptCache.get(key);
   if (cached) return cached;

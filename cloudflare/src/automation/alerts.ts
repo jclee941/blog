@@ -42,7 +42,9 @@ export type SlackChannel = {
 export function slackChannel(settings: WorkerSettings): SlackChannel | null {
   const token = settings.SLACK_BOT_TOKEN?.trim() ?? "";
   const channel = settings.SLACK_CHANNEL_ID?.trim() ?? "";
-  return token && channel ? { token, channel, thread: settings.SLACK_THREAD_TS?.trim() ?? "" } : null;
+  return token && channel
+    ? { token, channel, thread: settings.SLACK_THREAD_TS?.trim() ?? "" }
+    : null;
 }
 
 export function escapeSlackText(text: string): string {

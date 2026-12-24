@@ -39,26 +39,66 @@ export const DEFAULT_FEEDS: readonly ConfiguredFeed[] = [
   { url: "https://www.yna.co.kr/rss/news.xml", outlet: "연합뉴스", category: "society" },
   { url: "https://www.yna.co.kr/rss/economy.xml", outlet: "연합뉴스", category: "economy" },
   { url: "https://www.yna.co.kr/rss/society.xml", outlet: "연합뉴스", category: "society" },
-  { url: "https://www.khan.co.kr/rss/rssdata/total_news.xml", outlet: "경향신문", category: "society" },
+  {
+    url: "https://www.khan.co.kr/rss/rssdata/total_news.xml",
+    outlet: "경향신문",
+    category: "society",
+  },
   { url: "https://rss.donga.com/total.xml", outlet: "동아일보", category: "society" },
   { url: "https://rss.donga.com/economy.xml", outlet: "동아일보", category: "economy" },
-  { url: "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml", outlet: "조선일보", category: "society" },
-  { url: "https://www.chosun.com/arc/outboundfeeds/rss/category/economy/?outputType=xml", outlet: "조선일보", category: "economy" },
+  {
+    url: "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml",
+    outlet: "조선일보",
+    category: "society",
+  },
+  {
+    url: "https://www.chosun.com/arc/outboundfeeds/rss/category/economy/?outputType=xml",
+    outlet: "조선일보",
+    category: "economy",
+  },
   { url: "https://www.hankyung.com/feed/all-news", outlet: "한국경제", category: "economy" },
   { url: "https://www.mk.co.kr/rss/30000001/", outlet: "매일경제", category: "economy" },
-  { url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER", outlet: "SBS", category: "society" },
-  { url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=02&plink=RSSREADER", outlet: "SBS", category: "economy" },
-  { url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03&plink=RSSREADER", outlet: "SBS", category: "society" },
-  { url: "https://news-ex.jtbc.co.kr/v1/get/rss/section/economy", outlet: "JTBC", category: "economy" },
+  {
+    url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER",
+    outlet: "SBS",
+    category: "society",
+  },
+  {
+    url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=02&plink=RSSREADER",
+    outlet: "SBS",
+    category: "economy",
+  },
+  {
+    url: "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03&plink=RSSREADER",
+    outlet: "SBS",
+    category: "society",
+  },
+  {
+    url: "https://news-ex.jtbc.co.kr/v1/get/rss/section/economy",
+    outlet: "JTBC",
+    category: "economy",
+  },
   { url: "https://www.newsis.com/RSS/sokbo.xml", outlet: "뉴시스", category: "society" },
   { url: "https://www.newsis.com/RSS/economy.xml", outlet: "뉴시스", category: "economy" },
   { url: "https://rss.mt.co.kr/mt_news.xml", outlet: "머니투데이", category: "economy" },
-  { url: "https://www.fnnews.com/rss/r20/fn_realnews_all.xml", outlet: "파이낸셜뉴스", category: "economy" },
+  {
+    url: "https://www.fnnews.com/rss/r20/fn_realnews_all.xml",
+    outlet: "파이낸셜뉴스",
+    category: "economy",
+  },
   { url: "https://www.sedaily.com/rss/newsall", outlet: "서울경제", category: "economy" },
-  { url: "https://biz.heraldcorp.com/rss/google/newsAll", outlet: "헤럴드경제", category: "economy" },
+  {
+    url: "https://biz.heraldcorp.com/rss/google/newsAll",
+    outlet: "헤럴드경제",
+    category: "economy",
+  },
   { url: "https://view.asiae.co.kr/rss/all.htm", outlet: "아시아경제", category: "economy" },
   { url: "https://rss.ohmynews.com/rss/ohmynews.xml", outlet: "오마이뉴스", category: "society" },
-  { url: "https://www.segye.com/Articles/RSSList/segye_recent.xml", outlet: "세계일보", category: "society" },
+  {
+    url: "https://www.segye.com/Articles/RSSList/segye_recent.xml",
+    outlet: "세계일보",
+    category: "society",
+  },
   { url: "https://www.pressian.com/api/v3/site/rss/news", outlet: "프레시안", category: "society" },
   {
     url: "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027",
@@ -75,7 +115,9 @@ export const DEFAULT_FEEDS: readonly ConfiguredFeed[] = [
   },
 ];
 
-export function officialOutlets(feeds: readonly ConfiguredFeed[] = DEFAULT_FEEDS): ReadonlySet<string> {
+export function officialOutlets(
+  feeds: readonly ConfiguredFeed[] = DEFAULT_FEEDS,
+): ReadonlySet<string> {
   return new Set(feeds.filter((f) => Boolean(f.official)).map((f) => f.outlet));
 }
 
@@ -163,7 +205,11 @@ export type FeedCluster = {
   readonly kind: "feeds";
   readonly keyword: string;
   readonly traffic: null;
-  readonly news: readonly { readonly url: string; readonly title: string; readonly outlet: string }[];
+  readonly news: readonly {
+    readonly url: string;
+    readonly title: string;
+    readonly outlet: string;
+  }[];
 };
 
 export type FeedRow = {

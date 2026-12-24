@@ -41,15 +41,13 @@ function pemToDer(pem: string): ArrayBuffer {
 }
 
 /** Sign an RS256 Google OAuth2 Service Account JWT using WebCrypto. */
-export async function createServiceAccountJwt(
-  input: {
-    readonly clientEmail: string;
-    readonly privateKeyPem: string;
-    readonly tokenUri?: string;
-    readonly scopes?: readonly string[];
-    readonly nowSec?: number;
-  },
-): Promise<string> {
+export async function createServiceAccountJwt(input: {
+  readonly clientEmail: string;
+  readonly privateKeyPem: string;
+  readonly tokenUri?: string;
+  readonly scopes?: readonly string[];
+  readonly nowSec?: number;
+}): Promise<string> {
   const now = input.nowSec ?? Math.floor(Date.now() / 1000);
   const header = { alg: "RS256", typ: "JWT" };
   const payload = {
@@ -81,8 +79,8 @@ export function hasGoogleCredentials(env: Env): boolean {
   }
   return Boolean(
     env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim() &&
-      env.GOOGLE_OAUTH_CLIENT_ID?.trim() &&
-      env.GOOGLE_OAUTH_CLIENT_SECRET?.trim(),
+    env.GOOGLE_OAUTH_CLIENT_ID?.trim() &&
+    env.GOOGLE_OAUTH_CLIENT_SECRET?.trim(),
   );
 }
 

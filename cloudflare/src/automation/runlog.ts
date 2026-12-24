@@ -102,7 +102,10 @@ interface RawRunRow {
   readonly events_json: string;
 }
 
-export async function readRunsFromD1(db: D1Database, sinceIso?: string): Promise<readonly RunRecord[]> {
+export async function readRunsFromD1(
+  db: D1Database,
+  sinceIso?: string,
+): Promise<readonly RunRecord[]> {
   const result = sinceIso
     ? await db
         .prepare(

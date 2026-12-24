@@ -71,10 +71,13 @@ export class WriterLockDO extends DurableObject<Env> {
     const rows = cursor.toArray();
     const row = rows[0];
     if (!row) return null;
+    const tokenVal = row["token"];
+    const ownerVal = row["owner"];
+    if (typeof tokenVal !== "string" || typeof ownerVal !== "string") return null;
     return {
       singleton: Number(row["singleton"]),
-      token: String(row["token"]),
-      owner: String(row["owner"]),
+      token: tokenVal,
+      owner: ownerVal,
       expires_at: Number(row["expires_at"]),
     };
   }
@@ -158,6 +161,16 @@ export class WriterLockDO extends DurableObject<Env> {
   }
 }
 
+const LockAcquireResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), token: z.string(), expiresAt: z.number() }),
+  z.object({ ok: z.literal(false), owner: z.string(), expiresAt: z.number() }),
+]);
+
+const LockHeartbeatResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), expiresAt: z.number() }),
+  z.object({ ok: z.literal(false) }),
+]);
+
 export class WriterLockClient {
   constructor(private readonly namespace: DurableObjectNamespace) {}
 
@@ -171,7 +184,7 @@ export class WriterLockClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ owner, ttlMs }),
     });
-    const data = (await res.json()) as LockAcquireResult;
+    const data = LockAcquireResultSchema.parse(await res.json());
     if (!data.ok) {
       throw new StorageError("busy", `Writer lock held by ${data.owner}`);
     }
@@ -184,7 +197,7 @@ export class WriterLockClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token, ttlMs }),
     });
-    const data = (await res.json()) as LockHeartbeatResult;
+    const data = LockHeartbeatResultSchema.parse(await res.json());
     if (!data.ok) {
       throw new StorageError("lease-lost", "Writer lease expired or lost");
     }
@@ -288,15 +301,7 @@ export class CfBlogStore {
         `INSERT OR IGNORE INTO sources (id, url, content_hash, title, fetched_at, published_at, r2_key)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(
-        id,
-        source.url,
-        contentHash,
-        source.title,
-        source.fetchedAt,
-        source.publishedAt,
-        r2Key,
-      )
+      .bind(id, source.url, contentHash, source.title, source.fetchedAt, source.publishedAt, r2Key)
       .run();
     return snapshot;
   }
@@ -312,7 +317,9 @@ export class CfBlogStore {
     const raw = await obj.text();
     const source = SourceSchema.parse(JSON.parse(raw));
     const computedContentHash = await sha256Hex(source.content);
-    const computedId = SourceIdSchema.parse(await sha256Hex(`${source.url}\n${source.contentHash}`));
+    const computedId = SourceIdSchema.parse(
+      await sha256Hex(`${source.url}\n${source.contentHash}`),
+    );
     if (source.id !== id || computedContentHash !== source.contentHash || computedId !== id) {
       throw new StorageError("provenance", "Source snapshot integrity failed");
     }
@@ -403,7 +410,15 @@ export class CfBlogStore {
            updated_at = excluded.updated_at,
            r2_key = excluded.r2_key`,
       )
-      .bind(article.id, article.slug, revision, bodyHash, article.publishedAt, article.updatedAt, r2Key)
+      .bind(
+        article.id,
+        article.slug,
+        revision,
+        bodyHash,
+        article.publishedAt,
+        article.updatedAt,
+        r2Key,
+      )
       .run();
     return article;
   }
@@ -479,10 +494,7 @@ export class CfBlogStore {
   }
 
   async recordArticlePostId(id: ArticleId, postId: number): Promise<void> {
-    await this.db
-      .prepare("UPDATE articles SET wp_post_id = ? WHERE id = ?")
-      .bind(postId, id)
-      .run();
+    await this.db.prepare("UPDATE articles SET wp_post_id = ? WHERE id = ?").bind(postId, id).run();
   }
 
   async getArticlePostId(id: ArticleId): Promise<number | null> {

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import type { WorkflowStep } from "cloudflare:workers";
 import { z } from "zod";
+import type { WorkerSettings } from "../src/automation/env";
+import type { Article, Source } from "../src/automation/schema";
 import type { Env } from "../src/types";
 
-mock.module("cloudflare:workers", () => ({
+await mock.module("cloudflare:workers", () => ({
   DurableObject: class DurableObject<E = unknown> {
     protected ctx: DurableObjectState;
     protected env: E;
@@ -21,9 +24,8 @@ mock.module("cloudflare:workers", () => ({
   },
 }));
 
-const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } = await import(
-  "../src/automation/admin"
-);
+const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } =
+  await import("../src/automation/admin");
 const { DailyArticleWorkflow, LEASE_TTL_MS } = await import("../src/automation/daily-workflow");
 const {
   consumeDeepResearchSse,
@@ -34,45 +36,24 @@ const {
 } = await import("../src/automation/deep-research");
 const { buildIndexNowTargets } = await import("../src/automation/discovery");
 const { parseSettings } = await import("../src/automation/env");
-type WorkerSettings = import("../src/automation/env").WorkerSettings;
-const { clusterFeedRows, DEFAULT_FEEDS, parseFeedItems, storyTokens } = await import(
-  "../src/automation/feeds"
-);
-const { createServiceAccountJwt, getGoogleAccessToken } = await import(
-  "../src/automation/google-auth"
-);
+const { clusterFeedRows, DEFAULT_FEEDS, parseFeedItems, storyTokens } =
+  await import("../src/automation/feeds");
+const { createServiceAccountJwt, getGoogleAccessToken } =
+  await import("../src/automation/google-auth");
 const { isIpLiteral, redirectTarget, WorkerError } = await import("../src/automation/http");
-const {
-  bodySectionIndices,
-  cutExcerpt,
-  extractMarkdownLinks,
-  renderMarkdownSafe,
-  renderPostHtml,
-} = await import("../src/automation/markdown");
-const { classify, consumeChatCompletionSse, repairModelArticleOutput } = await import(
-  "../src/automation/model"
-);
-const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument } = await import(
-  "../src/automation/opendata"
-);
+const { bodySectionIndices, cutExcerpt, extractMarkdownLinks, renderMarkdownSafe, renderPostHtml } =
+  await import("../src/automation/markdown");
+const { classify, consumeChatCompletionSse, repairModelArticleOutput } =
+  await import("../src/automation/model");
+const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument } =
+  await import("../src/automation/opendata");
 const { clearPromptCache, seedPromptForTest } = await import("../src/automation/prompts");
-const {
-  ArticleIdSchema,
-  ArticleSchema,
-  HashSchema,
-  sha256Hex,
-  SourceIdSchema,
-  SourceSchema,
-} = await import("../src/automation/schema");
-type Article = import("../src/automation/schema").Article;
-type Source = import("../src/automation/schema").Source;
+const { ArticleIdSchema, ArticleSchema, HashSchema, sha256Hex, SourceIdSchema, SourceSchema } =
+  await import("../src/automation/schema");
 const { CfBlogStore, WriterLockDO } = await import("../src/automation/storage");
-const { checkPublicContent, citationLinks, unlinkedSections } = await import(
-  "../src/automation/validate"
-);
-const { parseCohortState, runVisitorsReport } = await import(
-  "../src/automation/visitors-workflow"
-);
+const { checkPublicContent, citationLinks, unlinkedSections } =
+  await import("../src/automation/validate");
+const { parseCohortState, runVisitorsReport } = await import("../src/automation/visitors-workflow");
 const { many, parseXml } = await import("../src/automation/xml");
 
 const originalFetch = globalThis.fetch;
@@ -221,7 +202,11 @@ function streamFromChunks(chunks: readonly string[]): ReadableStream<Uint8Array>
   });
 }
 
-async function makeSampleSource(url: string, content: string, title = "공식 기사"): Promise<Source> {
+async function makeSampleSource(
+  url: string,
+  content: string,
+  title = "공식 기사",
+): Promise<Source> {
   const contentHash = await sha256Hex(content);
   const id = SourceIdSchema.parse(await sha256Hex(`${url}\n${contentHash}`));
   return SourceSchema.parse({
@@ -235,7 +220,10 @@ async function makeSampleSource(url: string, content: string, title = "공식 �
   });
 }
 
-async function makeSampleArticle(sources: readonly Source[], overrides: Record<string, unknown> = {}): Promise<Article> {
+async function makeSampleArticle(
+  sources: readonly Source[],
+  overrides: Record<string, unknown> = {},
+): Promise<Article> {
   const first = sources[0];
   if (!first) throw new Error("needs at least one source");
   return ArticleSchema.parse({
@@ -288,7 +276,9 @@ describe("xml.ts", () => {
         cmmMsgHeader: z.object({ returnReasonCode: z.literal("04") }),
       }),
     });
-    expect(RefusalSchema.parse(refusal).OpenAPI_ServiceResponse.cmmMsgHeader.returnReasonCode).toBe("04");
+    expect(RefusalSchema.parse(refusal).OpenAPI_ServiceResponse.cmmMsgHeader.returnReasonCode).toBe(
+      "04",
+    );
 
     const atom = parseXml(
       `<feed><entry><title type="html">제목</title><link href="https://example.com/1" rel="alternate"/></entry></feed>`,
@@ -322,7 +312,9 @@ describe("markdown.ts", () => {
     expect(() => renderMarkdownSafe("정상 <script>alert(1)</script>")).toThrow(WorkerError);
     expect(() => renderMarkdownSafe("본문 ![alt](https://example.com/a.png)")).toThrow(WorkerError);
     expect(() => renderMarkdownSafe("[클릭](javascript:alert(1))")).toThrow(WorkerError);
-    expect(() => extractMarkdownLinks("본문 ![img](https://example.com/x.png)")).toThrow(WorkerError);
+    expect(() => extractMarkdownLinks("본문 ![img](https://example.com/x.png)")).toThrow(
+      WorkerError,
+    );
   });
 
   test("extracts citation links cleanly and renders post HTML with keypoints, figures, and references", async () => {
@@ -379,7 +371,9 @@ describe("markdown.ts", () => {
     });
 
     expect(rendered.featured_media).toBe(10);
-    expect(rendered.content).toContain('<div class="bm-keypoints"><p class="bm-keypoints__title">핵심 요약</p>');
+    expect(rendered.content).toContain(
+      '<div class="bm-keypoints"><p class="bm-keypoints__title">핵심 요약</p>',
+    );
     expect(rendered.content).toContain('class="wp-image-11"');
     expect(rendered.content).toContain('class="wp-image-12"');
     expect(rendered.content).toContain("<h2>참고 자료</h2>");
@@ -430,7 +424,10 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
     const seenRequests: { model: string; stream: boolean }[] = [];
 
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { model: string; stream: boolean };
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model: string;
+        stream: boolean;
+      };
       seenRequests.push({ model: body.model, stream: body.stream });
       if (body.model === "gemini-4-neon") {
         return new Response("upstream bad gateway", { status: 502 });
@@ -492,9 +489,7 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
             contentHash: "0".repeat(64),
           },
         ],
-        evidence: [
-          { sourceId: src.id, quote: "원문에 없는 지어낸 인용문입니다." },
-        ],
+        evidence: [{ sourceId: src.id, quote: "원문에 없는 지어낸 인용문입니다." }],
         generation: {
           model: "gemini-4-neon",
           promptVersion: "trend-article-1234567890ab",
@@ -519,7 +514,9 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
 
     expect(repaired.article.sources[0]?.url).toBe(src.url);
     expect(repaired.article.sources[0]?.title).toBe(src.title);
-    expect(repaired.article.evidence).toEqual([{ sourceId: src.id, quote: src.content.slice(0, 40) }]);
+    expect(repaired.article.evidence).toEqual([
+      { sourceId: src.id, quote: src.content.slice(0, 40) },
+    ]);
     expect(repaired.article.keyPoints).toEqual([
       "기본 금리는 연 2.65%부터 적용됩니다",
       "소득 구간에 따라 금리가 달라집니다",
@@ -569,7 +566,9 @@ describe("deep-research.ts SSE parsing and URL ranking", () => {
       "https://www.molit.go.kr/notice/1",
       "https://www.hf.go.kr/info",
     ]);
-    expect(deepResearchStreamUrl("https://cliproxy.jclee.me/v1", "deep-research-preview-04-2026")).toBe(
+    expect(
+      deepResearchStreamUrl("https://cliproxy.jclee.me/v1", "deep-research-preview-04-2026"),
+    ).toBe(
       "https://cliproxy.jclee.me/v1beta/models/deep-research-preview-04-2026:streamGenerateContent?alt=sse",
     );
   });
@@ -579,7 +578,9 @@ describe("deep-research.ts SSE parsing and URL ranking", () => {
       ": keep-alive\n\n",
       `data: ${JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota_exhausted" } })}\n\n`,
     ]);
-    await expect(consumeDeepResearchSse(sse, "deep-research-preview-04-2026")).rejects.toMatchObject({
+    await expect(
+      consumeDeepResearchSse(sse, "deep-research-preview-04-2026"),
+    ).rejects.toMatchObject({
       code: "http-429",
     });
   });
@@ -772,7 +773,7 @@ describe("admin.ts auth, key sanitization, and migration", () => {
 
 describe("google-auth.ts", () => {
   test("creates a cryptographically valid RS256 Service Account JWT via WebCrypto", async () => {
-    const keyPair = (await crypto.subtle.generateKey(
+    const keyPair = await crypto.subtle.generateKey(
       {
         name: "RSASSA-PKCS1-v1_5",
         modulusLength: 2048,
@@ -781,7 +782,7 @@ describe("google-auth.ts", () => {
       },
       true,
       ["sign", "verify"],
-    )) as CryptoKeyPair;
+    );
 
     const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
     let b64 = "";
@@ -800,7 +801,8 @@ describe("google-auth.ts", () => {
     if (!headerB64 || !payloadB64 || !sigB64) throw new Error("malformed jwt");
 
     const decodeB64Url = (s: string) => {
-      const padded = s.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (s.length % 4)) % 4);
+      const padded =
+        s.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (s.length % 4)) % 4);
       const bin = atob(padded);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -842,7 +844,13 @@ describe("feeds.ts", () => {
   });
 
   test("clusters multi-outlet stories and parses RSS + policy-news feeds", async () => {
-    expect(storyTokens("2026년 수도권 청약 일정 대폭 개편")).toEqual(["수도권", "청약", "일정", "대폭", "개편"]);
+    expect(storyTokens("2026년 수도권 청약 일정 대폭 개편")).toEqual([
+      "수도권",
+      "청약",
+      "일정",
+      "대폭",
+      "개편",
+    ]);
 
     const now = Date.now();
     const clusters = clusterFeedRows([
@@ -1087,7 +1095,9 @@ describe("WriterLockDO & VisitorsReportWorkflow", () => {
 describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards, and DailyArticleWorkflow", () => {
   async function createSqliteD1(): Promise<D1Database> {
     const { Database } = await import("bun:sqlite");
-    const schemaSql = await Bun.file(new URL("../migrations/0001_initial.sql", import.meta.url)).text();
+    const schemaSql = await Bun.file(
+      new URL("../migrations/0001_initial.sql", import.meta.url),
+    ).text();
     const sqlite = new Database(":memory:");
     sqlite.exec(schemaSql);
     sqlite.exec("PRAGMA foreign_keys = ON;");
@@ -1132,7 +1142,9 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
   test("buildMigrateUpsertSql uses ON CONFLICT DO UPDATE / DO NOTHING and preserves post_tags under foreign_keys=ON", async () => {
     const postsSql = buildMigrateUpsertSql("posts", ["id", "slug", "title"]);
     expect(postsSql).not.toContain("INSERT OR REPLACE");
-    expect(postsSql).toContain("ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title");
+    expect(postsSql).toContain(
+      "ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title",
+    );
 
     const postTagsSql = buildMigrateUpsertSql("post_tags", ["post_id", "tag_id"]);
     expect(postTagsSql).toContain("ON CONFLICT(post_id, tag_id) DO NOTHING");
@@ -1341,7 +1353,7 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
       get: () => ({
         async fetch(url: string, init?: RequestInit) {
           const path = new URL(url).pathname;
-          const body = JSON.parse(String(init?.body ?? "{}")) as {
+          const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
             owner?: string;
             token?: string;
             ttlMs?: number;
@@ -1385,11 +1397,12 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
     const fakeStep = {
       async do(name: string, configOrFn: unknown, maybeFn?: () => Promise<unknown>) {
         executedSteps.push(name);
-        const fn = typeof configOrFn === "function" ? (configOrFn as () => Promise<unknown>) : maybeFn;
+        const fn =
+          typeof configOrFn === "function" ? (configOrFn as () => Promise<unknown>) : maybeFn;
         if (!fn) throw new Error("missing step callback");
         return fn();
       },
-    } as unknown as import("cloudflare:workers").WorkflowStep;
+    } as unknown as WorkflowStep;
 
     // Case A: LLM_API_KEY missing -> acquire-lock throws AFTER lock.acquire & claimJob, must release lock & mark job failed
     const envNoKey = makeMockEnv({
@@ -1445,7 +1458,8 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
 
     // Seed an existing alerts-daily failure so notify-after-publish attempts a Slack call that fails 500
     await store.setKv("alerts-daily", { code: "prev-err", since: "2026-12-24 00:00:00 KST" });
-    globalThis.fetch = (async () => new Response("slack down", { status: 500 })) as unknown as typeof fetch;
+    globalThis.fetch = (async () =>
+      new Response("slack down", { status: 500 })) as unknown as typeof fetch;
 
     executedSteps.length = 0;
     const wfB = new DailyArticleWorkflow({} as ExecutionContext, envPublish);

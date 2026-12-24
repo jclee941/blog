@@ -38,6 +38,15 @@ export function buildIndexNowTargets(
   return targets;
 }
 
+function isCacheStorageDefault(value: unknown): value is Cache {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "delete" in value &&
+    typeof value.delete === "function"
+  );
+}
+
 /** Purge URLs from Cloudflare Workers Cache API (`caches.default`). */
 export async function purgeEdgeCache(urls: readonly string[]): Promise<{
   readonly purged: readonly string[];
@@ -48,10 +57,11 @@ export async function purgeEdgeCache(urls: readonly string[]): Promise<{
   if (typeof caches === "undefined" || !("default" in caches)) {
     return { purged, skipped: [...urls] };
   }
-  const cache = (caches as unknown as { readonly default?: Cache }).default;
-  if (!cache) {
+  const cacheCandidate: unknown = caches.default;
+  if (!isCacheStorageDefault(cacheCandidate)) {
     return { purged, skipped: [...urls] };
   }
+  const cache = cacheCandidate;
   for (const rawUrl of new Set(urls)) {
     try {
       const normalized = new URL(rawUrl).href;
@@ -133,10 +143,7 @@ export async function getGscSitemapSubmitState(db: D1Database): Promise<SitemapS
   }
 }
 
-async function saveGscSitemapSubmitState(
-  db: D1Database,
-  state: SitemapSubmitState,
-): Promise<void> {
+async function saveGscSitemapSubmitState(db: D1Database, state: SitemapSubmitState): Promise<void> {
   await db
     .prepare(
       `INSERT INTO kv_options (key, value_json, updated_at)
@@ -153,7 +160,10 @@ export async function submitGscSitemap(
   path: "/wp-sitemap.xml",
   signal: AbortSignal,
   force = false,
-): Promise<{ readonly status: "submitted" | "deferred" | "skipped" | "failed"; readonly code?: number }> {
+): Promise<{
+  readonly status: "submitted" | "deferred" | "skipped" | "failed";
+  readonly code?: number;
+}> {
   if (env.STAGING_MODE === "true") return { status: "skipped" };
   const siteUrl = env.SITE_URL.replace(/\/$/, "");
   const host = URL.parse(siteUrl)?.hostname;
@@ -163,7 +173,12 @@ export async function submitGscSitemap(
   const nowSec = Math.floor(Date.now() / 1000);
   const state = await getGscSitemapSubmitState(env.DB);
   const entry = state[path];
-  if (!force && entry && entry.lastSuccess > 0 && nowSec - entry.lastSuccess < GSC_SITEMAP_COOLDOWN_SEC) {
+  if (
+    !force &&
+    entry &&
+    entry.lastSuccess > 0 &&
+    nowSec - entry.lastSuccess < GSC_SITEMAP_COOLDOWN_SEC
+  ) {
     return { status: "deferred" };
   }
 

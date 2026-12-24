@@ -124,7 +124,10 @@ export async function requestBytes(
     }
     return concatBytes(chunks, size);
   } catch (error) {
-    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    if (
+      error instanceof DOMException &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
       throw new WorkerError("http-timeout-or-cancelled", true);
     }
     if (error instanceof TypeError) {
@@ -146,9 +149,8 @@ export function concatBytes(chunks: readonly Uint8Array[], totalLength?: number)
 }
 
 export function isIpLiteral(hostname: string): boolean {
-  const clean = hostname.startsWith("[") && hostname.endsWith("]")
-    ? hostname.slice(1, -1)
-    : hostname;
+  const clean =
+    hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
   if (!clean) return false;
   // IPv4 dotted decimal
   const ipv4Parts = clean.split(".");

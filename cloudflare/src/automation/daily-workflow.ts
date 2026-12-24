@@ -1,5 +1,6 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import { z } from "zod";
 import type { Env } from "../types";
 import { kstDay, reportOutcome } from "./alerts";
 import { pingIndexNow, purgeEdgeCache, submitGscSitemap } from "./discovery";
@@ -77,7 +78,10 @@ function classifyFailureCode(error: unknown): string {
   const failure = workerFailure(error);
   if (failure) return failure.code;
   if (error instanceof StorageError) return `storage-${error.code}`;
-  if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+  if (
+    error instanceof DOMException &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  ) {
     return "http-timeout-or-cancelled";
   }
   return "worker-operational-failure";
@@ -96,11 +100,28 @@ function isRetryableFailure(error: unknown, attempt: number): boolean {
 
 type AcquireStepOutput =
   | { readonly action: "replay"; readonly result: string; readonly lease: string }
-  | { readonly action: "resume-publish"; readonly lease: string; readonly jobKey: string; readonly articleJson: string; readonly attempt: number }
-  | { readonly action: "run"; readonly lease: string; readonly jobKey: string; readonly articleId: string; readonly attempt: number };
+  | {
+      readonly action: "resume-publish";
+      readonly lease: string;
+      readonly jobKey: string;
+      readonly articleJson: string;
+      readonly attempt: number;
+    }
+  | {
+      readonly action: "run";
+      readonly lease: string;
+      readonly jobKey: string;
+      readonly articleId: string;
+      readonly attempt: number;
+    };
 
 type CandidateCollectOutput =
-  | { readonly ok: false; readonly transient: boolean; readonly code: string; readonly events: RunEvent[] }
+  | {
+      readonly ok: false;
+      readonly transient: boolean;
+      readonly code: string;
+      readonly events: RunEvent[];
+    }
   | {
       readonly ok: true;
       readonly pickJson: string;
@@ -110,7 +131,12 @@ type CandidateCollectOutput =
     };
 
 type CandidateGenerateOutput =
-  | { readonly ok: false; readonly transient: boolean; readonly code: string; readonly events: RunEvent[] }
+  | {
+      readonly ok: false;
+      readonly transient: boolean;
+      readonly code: string;
+      readonly events: RunEvent[];
+    }
   | { readonly ok: true; readonly articleJson: string; readonly events: RunEvent[] };
 
 export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowParams> {
@@ -187,7 +213,8 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             if (operatorKey !== undefined && !forceNew) {
               const approved = await store.listApproved();
               const countInPeriod = approved.filter(
-                (a) => publicationPeriod(new Date(a.publishedAt), settings.PUBLISH_PERIOD) === period,
+                (a) =>
+                  publicationPeriod(new Date(a.publishedAt), settings.PUBLISH_PERIOD) === period,
               ).length;
               if (countInPeriod >= settings.MAX_NEW_ARTICLES) {
                 throw new WorkerError("daily-limit-reached");
@@ -260,7 +287,10 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
         );
         aggregatedEvents.push(...screened.events);
 
-        const candidates = JSON.parse(screened.candidatesJson) as readonly TopicCandidate[];
+        const parsedCandidates: unknown = JSON.parse(screened.candidatesJson);
+        const candidates = z
+          .array(z.custom<TopicCandidate>((v) => typeof v === "object" && v !== null))
+          .parse(parsedCandidates);
         const rejected: { keyword: string; code: string }[] = [];
         let transientCount = 0;
 
@@ -313,7 +343,11 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                     cause: "no-new-source-revisions",
                   });
                   if (!dryRun) {
-                    await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+                    await rejectTrend(
+                      { store, lease: leaseForSteps },
+                      candidate.keyword,
+                      articleId,
+                    );
                   }
                   return {
                     ok: false,
@@ -360,10 +394,12 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             continue;
           }
 
-          const pick = JSON.parse(collected.pickJson) as TrendPick;
-          const eligibleSources = (JSON.parse(collected.sourcesJson) as unknown[]).map((s) =>
-            SourceSchema.parse(s),
-          );
+          const parsedPick: unknown = JSON.parse(collected.pickJson);
+          const pick = z
+            .custom<TrendPick>((v) => typeof v === "object" && v !== null)
+            .parse(parsedPick);
+          const parsedSources: unknown = JSON.parse(collected.sourcesJson);
+          const eligibleSources = z.array(SourceSchema).parse(parsedSources);
 
           const generated = await step.do(
             `generate-and-validate-${idx}`,
@@ -390,11 +426,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                   this.env.MEDIA,
                   signal,
                 );
-                await validateArticle(
-                  article,
-                  { store, config: pick.config, settings },
-                  signal,
-                );
+                await validateArticle(article, { store, config: pick.config, settings }, signal);
                 if (!dryRun) {
                   await store.saveDraft(article);
                 }
@@ -473,7 +505,10 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                 await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
               })
               .catch((err) => {
-                console.error("notify-skipped warning:", err instanceof Error ? err.message : String(err));
+                console.error(
+                  "notify-skipped warning:",
+                  err instanceof Error ? err.message : String(err),
+                );
               });
           } else {
             runFinished = true;
@@ -492,7 +527,10 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
           retries: { limit: 1, delay: "5 seconds" },
           timeout: "5 minutes",
         },
-        async (): Promise<{ readonly images: ArticleImages | null; readonly events: RunEvent[] }> => {
+        async (): Promise<{
+          readonly images: ArticleImages | null;
+          readonly events: RunEvent[];
+        }> => {
           beginRun();
           if (dryRun) return { images: null, events: [] };
           await lock.heartbeat(leaseForPublish, LEASE_TTL_MS);

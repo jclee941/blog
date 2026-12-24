@@ -72,7 +72,11 @@ function createSafeMarked(): Marked {
     },
     renderer: {
       html(token: Tokens.HTML | Tokens.Tag): string {
-        throw new WorkerError("unsafe-markdown", false, `raw HTML rejected: ${token.raw.slice(0, 40)}`);
+        throw new WorkerError(
+          "unsafe-markdown",
+          false,
+          `raw HTML rejected: ${token.raw.slice(0, 40)}`,
+        );
       },
       image(): string {
         throw new WorkerError("unsafe-markdown", false, "markdown image syntax is forbidden");
@@ -120,26 +124,46 @@ export function extractMarkdownLinks(markdown: string): readonly string[] {
       if (token.type === "image") {
         throw new WorkerError("unsafe-markdown");
       }
-      if (token.type === "link") {
-        const href = (token as Tokens.Link).href;
-        if (!HttpUrlSchema.safeParse(href).success) {
+      if (token.type === "link" && "href" in token && typeof token.href === "string") {
+        if (!HttpUrlSchema.safeParse(token.href).success) {
           throw new WorkerError("unsafe-markdown");
         }
-        links.push(href);
+        links.push(token.href);
       }
       if ("tokens" in token && Array.isArray(token.tokens)) {
         visit(token.tokens);
       }
-      if (token.type === "list") {
-        for (const item of (token as Tokens.List).items) {
-          visit(item.tokens);
+      if (token.type === "list" && "items" in token && Array.isArray(token.items)) {
+        for (const item of token.items) {
+          if (item && typeof item === "object" && "tokens" in item && Array.isArray(item.tokens)) {
+            visit(item.tokens);
+          }
         }
       }
-      if (token.type === "table") {
-        const table = token as Tokens.Table;
-        for (const cell of table.header) visit(cell.tokens);
-        for (const row of table.rows) {
-          for (const cell of row) visit(cell.tokens);
+      if (
+        token.type === "table" &&
+        "header" in token &&
+        Array.isArray(token.header) &&
+        "rows" in token &&
+        Array.isArray(token.rows)
+      ) {
+        for (const cell of token.header) {
+          if (cell && typeof cell === "object" && "tokens" in cell && Array.isArray(cell.tokens)) {
+            visit(cell.tokens);
+          }
+        }
+        for (const row of token.rows) {
+          if (!Array.isArray(row)) continue;
+          for (const cell of row) {
+            if (
+              cell &&
+              typeof cell === "object" &&
+              "tokens" in cell &&
+              Array.isArray(cell.tokens)
+            ) {
+              visit(cell.tokens);
+            }
+          }
         }
       }
     }

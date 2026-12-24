@@ -152,10 +152,7 @@ export function blogHomeScheduleNotices(html: string, todayIso: string): Schedul
 /**
  * Index complex anchors in a data block HTML string. Keeps the first destination for each notice.
  */
-export function blogDataComplexIndex(
-  html: string,
-  prefix = "housing-",
-): ComplexIndexEntry[] {
+export function blogDataComplexIndex(html: string, prefix = "housing-"): ComplexIndexEntry[] {
   const seen = new Set<string>();
   const entries: ComplexIndexEntry[] = [];
   const tagRe = /<[a-zA-Z0-9-]+\b[^>]*data-complex-name=[^>]*>/g;
@@ -201,7 +198,7 @@ export function blogArticleScheduleNotices(
     const base = nameMatch[1] ?? "";
     const baseLot = nameMatch[2] ?? "";
     const baseType = nameMatch[3] ?? "";
-    if ([...blogDataSearchKey(base)].length < 4) continue;
+    if (Array.from(blogDataSearchKey(base)).length < 4) continue;
     const words = base.trim().split(/\s+/u).filter(Boolean);
     const pattern = words.map(escapeRegExp).join("\\s*");
     const mentionRe = new RegExp(
@@ -1198,8 +1195,7 @@ export function blogDataComplexResults(
       } else if (tokens.length === 0 || tokens.some((tok) => !nameKey.includes(tok))) {
         continue;
       }
-      const notice =
-        (nameCounts.get(entry.name) ?? 0) > 1 ? ` · 공고 ${entry.key}` : "";
+      const notice = (nameCounts.get(entry.name) ?? 0) > 1 ? ` · 공고 ${entry.key}` : "";
       const link: SearchLink = {
         url: `${baseUrl}/${section.slug}/#${entry.id}`,
         title: `${entry.name}${notice} · ${section.label}`,

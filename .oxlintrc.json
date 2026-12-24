@@ -1,6 +1,5 @@
 {
   "plugins": ["typescript", "import", "oxc"],
-  "jsPlugins": [{ "name": "blog", "specifier": "./oxlint-plugin.ts" }],
   "categories": { "correctness": "error", "suspicious": "error" },
   "rules": {
     "typescript/no-explicit-any": "error",
@@ -17,13 +16,23 @@
     "no-unused-vars": "error",
     "no-empty": "error",
     "no-fallthrough": "error",
-    "prefer-const": "error",
-    "blog/require-suppression-reason": "error"
+    "prefer-const": "error"
   },
   "overrides": [
-    { "files": ["src/**/*", "automation/**/*"], "rules": { "blog/no-em-dash-copy": "error" } },
-    { "files": ["tests/**/*"], "rules": { "blog/hermetic-test-process": "error" } },
-    { "files": ["tests/ci/sh.ts"], "rules": { "blog/hermetic-test-process": "off" } }
+    {
+      "files": ["cloudflare/tests/**/*"],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/no-unnecessary-type-parameters": "off",
+        "typescript/await-thenable": "off"
+      }
+    }
   ],
-  "ignorePatterns": ["node_modules/**", ".data/**"]
+  "ignorePatterns": [
+    "node_modules/**",
+    ".data/**",
+    "cloudflare/node_modules/**",
+    "cloudflare/dist/**",
+    "cloudflare/.wrangler/**"
+  ]
 }

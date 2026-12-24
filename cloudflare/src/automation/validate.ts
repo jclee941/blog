@@ -90,7 +90,9 @@ export async function validateArticle(
     if (age < 0 || age > context.settings.SOURCE_MAX_AGE_HOURS * 3_600_000) {
       throw new WorkerError("stale-source");
     }
-    if (!article.evidence.some((e) => e.sourceId === source.id && source.content.includes(e.quote))) {
+    if (
+      !article.evidence.some((e) => e.sourceId === source.id && source.content.includes(e.quote))
+    ) {
       throw new WorkerError("unsupported-evidence");
     }
   }

@@ -527,7 +527,10 @@ async function streamDeepResearchOnce(
     }
     return await consumeDeepResearchSse(response.body, model);
   } catch (error) {
-    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    if (
+      error instanceof DOMException &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
       throw new WorkerError("http-timeout-or-cancelled", true);
     }
     if (error instanceof TypeError) {

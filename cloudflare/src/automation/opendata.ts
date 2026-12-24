@@ -392,9 +392,7 @@ export function schedule(complexes: readonly Complex[], today: Day) {
         ({ reception }) =>
           reception.to < today && reception.to >= addDays(today, -CLOSED_WITHIN_DAYS),
       )
-      .sort(
-        (a, b) => b.reception.to.localeCompare(a.reception.to) || a.name.localeCompare(b.name),
-      ),
+      .sort((a, b) => b.reception.to.localeCompare(a.reception.to) || a.name.localeCompare(b.name)),
   };
 }
 type Schedule = ReturnType<typeof schedule>;
@@ -980,9 +978,8 @@ async function didimdolBlock(today: Day, context: OpenDataContext): Promise<stri
 }
 
 async function jeonseBlock(today: Day, context: OpenDataContext): Promise<string> {
-  const { item } = JeonseSchema.parse(
-    await fetchOpenDataDocument(HOUSING_FINANCE.jeonse, context),
-  ).response.body.items;
+  const { item } = JeonseSchema.parse(await fetchOpenDataDocument(HOUSING_FINANCE.jeonse, context))
+    .response.body.items;
   const valid = parsedRows(item, JeonseRowSchema);
   warnRejected(HOUSING_FINANCE.jeonse, item.length, valid.length);
   const eligible = valid.flatMap((row) => {
@@ -1254,7 +1251,13 @@ export async function publishOpenData(
       ...(includeHome ? [`${siteUrl}/`] : []),
     ];
     await purgeEdgeCache(cacheUrls);
-    await pingIndexNow(env, changedPageUrls, includeHome, `opendata:${changedBlocks.join(",")}`, signal);
+    await pingIndexNow(
+      env,
+      changedPageUrls,
+      includeHome,
+      `opendata:${changedBlocks.join(",")}`,
+      signal,
+    );
     await submitGscSitemap(env, "/wp-sitemap.xml", signal);
   }
 
