@@ -1,0 +1,21 @@
+{
+  "name": "jclee-blog-cf",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test --timeout 30000 ./tests",
+    "build": "bun build src/index.ts --target=browser --format=esm --minify --external=cloudflare:workers --outfile=dist/worker.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "5.12.1",
+    "marked": "18.4.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/bun": "1.4.4",
+    "typescript": "5.9.3"
+  }
+}
