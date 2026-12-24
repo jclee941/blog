@@ -1,0 +1,586 @@
+import { WorkflowEntrypoint } from "cloudflare:workers";
+import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import type { Env } from "../types";
+import { kstDay, reportOutcome } from "./alerts";
+import { pingIndexNow, purgeEdgeCache, submitGscSitemap } from "./discovery";
+import { parseSettings } from "./env";
+import type { WorkerSettings } from "./env";
+import { localFailure, WorkerError, workerFailure } from "./http";
+import { generateArticleImages } from "./images";
+import type { ArticleImages } from "./markdown";
+import { renderPostHtml } from "./markdown";
+import { generateLongEnough, recentTags } from "./model";
+import { beginRun, record, runEvents, saveRunToD1 } from "./runlog";
+import {
+  ArticleIdSchema,
+  ArticleSchema,
+  LeaseSchema,
+  sha256Hex,
+  SourceSchema,
+  StorageError,
+  UNINDEXED_CATEGORIES,
+} from "./schema";
+import type { Article, ArticleId, Lease, Source } from "./schema";
+import { CfBlogStore, WriterLockClient } from "./storage";
+import {
+  prepareAndEnrichCandidate,
+  rejectTrend,
+  rememberTrend,
+  screenTopicCandidates,
+  sharedFailureCodes,
+} from "./trends";
+import type { TopicCandidate, TrendPick } from "./trends";
+import { checkPublicContent, validateArticle } from "./validate";
+
+export interface DailyWorkflowParams {
+  readonly dryRun?: boolean;
+  readonly forceNew?: boolean;
+  readonly key?: string;
+}
+
+const LEASE_TTL_MS = 600_000;
+const MAX_OUTPUT_ATTEMPTS = 3;
+const HUB_MIN_POSTS = 5;
+const OUTPUT_FAILURES: ReadonlySet<string> = new Set([
+  "article-too-short",
+  "invalid-external-data",
+  "invalid-model-output",
+  "model-empty-response",
+  "model-output-truncated",
+  "model-changed-identity",
+  "model-invalid-slug",
+  "secret-in-output",
+  "unsafe-markdown",
+  "internal-metadata-in-output",
+  "unsupported-link",
+  "missing-citation-link",
+  "unsupported-evidence",
+  "section-without-evidence-link",
+  "excluded-category",
+]);
+
+function publicationPeriod(instant: Date, unit: WorkerSettings["PUBLISH_PERIOD"]): string {
+  return unit === "day" ? kstDay(instant) : instant.toISOString().slice(0, 13);
+}
+
+async function computeDailyId(period: string, operatorKey?: string): Promise<ArticleId> {
+  const timestamp = period.replace("T", "-");
+  if (operatorKey === undefined) {
+    return ArticleIdSchema.parse(`daily-${timestamp}`);
+  }
+  const hash = await sha256Hex(operatorKey);
+  return ArticleIdSchema.parse(`daily-${timestamp}-${hash.slice(0, 12)}`);
+}
+
+function classifyFailureCode(error: unknown): string {
+  const failure = workerFailure(error);
+  if (failure) return failure.code;
+  if (error instanceof StorageError) return `storage-${error.code}`;
+  if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return "http-timeout-or-cancelled";
+  }
+  return "worker-operational-failure";
+}
+
+function isRetryableFailure(error: unknown, attempt: number): boolean {
+  if (error instanceof WorkerError && error.transient) return true;
+  const code = classifyFailureCode(error);
+  return (
+    code === "http-timeout-or-cancelled" ||
+    code === "storage-busy" ||
+    code === "storage-lease-lost" ||
+    (OUTPUT_FAILURES.has(code) && attempt < MAX_OUTPUT_ATTEMPTS)
+  );
+}
+
+type AcquireStepOutput =
+  | { readonly action: "replay"; readonly result: string; readonly lease: string }
+  | { readonly action: "resume-publish"; readonly lease: string; readonly jobKey: string; readonly articleJson: string; readonly attempt: number }
+  | { readonly action: "run"; readonly lease: string; readonly jobKey: string; readonly articleId: string; readonly attempt: number };
+
+type CandidateCollectOutput =
+  | { readonly ok: false; readonly transient: boolean; readonly code: string }
+  | {
+      readonly ok: true;
+      readonly pickJson: string;
+      readonly sourcesJson: string;
+      readonly researchBrief: string | null;
+    };
+
+type CandidateGenerateOutput =
+  | { readonly ok: false; readonly transient: boolean; readonly code: string }
+  | { readonly ok: true; readonly articleJson: string };
+
+export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowParams> {
+  override async run(
+    event: Readonly<WorkflowEvent<DailyWorkflowParams>>,
+    step: WorkflowStep,
+  ): Promise<Record<string, unknown>> {
+    const startedAt = Date.now();
+    const dryRun = Boolean(event.payload?.dryRun);
+    const forceNew = Boolean(event.payload?.forceNew);
+    const operatorKey = event.payload?.key?.trim() || undefined;
+    const settings = parseSettings(this.env);
+    const lock = new WriterLockClient(this.env.WRITER_LOCK);
+    const store = new CfBlogStore(this.env.DB, this.env.MEDIA);
+
+    let acquiredLease: Lease | null = null;
+    let claimedJobKey: string | null = null;
+    let currentAttempt = 1;
+    let runFinished = false;
+
+    try {
+      const acquired = await step.do(
+        "acquire-lock",
+        {
+          retries: { limit: 3, delay: "15 seconds", backoff: "linear" },
+          timeout: "2 minutes",
+        },
+        async (): Promise<AcquireStepOutput> => {
+          beginRun();
+          const period = publicationPeriod(new Date(), settings.PUBLISH_PERIOD);
+          const jobKey = operatorKey ?? `daily:${period}`;
+          const lease = await lock.acquire(jobKey, LEASE_TTL_MS);
+
+          if (dryRun) {
+            const articleId = await computeDailyId(period, operatorKey ?? `dryrun-${event.instanceId}`);
+            return { action: "run", lease, jobKey, articleId, attempt: 1 };
+          }
+
+          await store.recoverJobs(lease);
+          const previousJob = await store.getJob(jobKey);
+          if (previousJob?.kind === "daily" && previousJob.status === "failed") {
+            throw new WorkerError("job-already-failed");
+          }
+          const job = await store.claimJob(lease, { key: jobKey, kind: "daily" });
+          if (job.status === "succeeded") {
+            return { action: "replay", result: job.result ?? "", lease };
+          }
+
+          const articleId = await computeDailyId(period, operatorKey);
+          const previous = await store.getArticle(articleId);
+          if (previous) {
+            checkPublicContent(previous, settings);
+            return {
+              action: "resume-publish",
+              lease,
+              jobKey,
+              articleJson: JSON.stringify(previous),
+              attempt: job.attempt,
+            };
+          }
+
+          if (!settings.LLM_API_KEY) throw new WorkerError("model-not-configured");
+          if (settings.MAX_NEW_ARTICLES === 0) throw new WorkerError("new-articles-disabled");
+
+          if (operatorKey !== undefined && !forceNew) {
+            const approved = await store.listApproved();
+            const countInPeriod = approved.filter(
+              (a) => publicationPeriod(new Date(a.publishedAt), settings.PUBLISH_PERIOD) === period,
+            ).length;
+            if (countInPeriod >= settings.MAX_NEW_ARTICLES) {
+              throw new WorkerError("daily-limit-reached");
+            }
+          }
+
+          return { action: "run", lease, jobKey, articleId, attempt: job.attempt };
+        },
+      );
+
+      acquiredLease = LeaseSchema.parse(acquired.lease);
+      if (acquired.action === "replay") {
+        runFinished = true;
+        return { status: "replayed", result: acquired.result };
+      }
+
+      claimedJobKey = dryRun ? null : acquired.jobKey;
+      currentAttempt = acquired.attempt;
+
+      let chosenArticle: Article | null = null;
+      let chosenPick: TrendPick | null = null;
+      let updating = false;
+
+      if (acquired.action === "resume-publish") {
+        chosenArticle = ArticleSchema.parse(JSON.parse(acquired.articleJson));
+        updating = true;
+      } else {
+        const articleId = ArticleIdSchema.parse(acquired.articleId);
+        const leaseForSteps = acquiredLease;
+
+        const screened = await step.do(
+          "screen-topics",
+          {
+            retries: { limit: 1, delay: "10 seconds" },
+            timeout: "3 minutes",
+          },
+          async () => {
+            await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
+            const result = await screenTopicCandidates(
+              {
+                store,
+                lease: leaseForSteps,
+                settings,
+                bucket: this.env.MEDIA,
+                signal: AbortSignal.timeout(150_000),
+              },
+              articleId,
+            );
+            return {
+              candidatesJson: JSON.stringify(result.candidates),
+              phaseFailed: result.phaseFailed,
+            };
+          },
+        );
+
+        const candidates = JSON.parse(screened.candidatesJson) as readonly TopicCandidate[];
+        const rejected: { keyword: string; code: string }[] = [];
+        let transientCount = 0;
+
+        for (let idx = 0; idx < candidates.length; idx++) {
+          const candidate = candidates[idx];
+          if (!candidate) continue;
+
+          const collected = await step.do(
+            `collect-and-research-${idx}`,
+            {
+              retries: { limit: 1, delay: "5 seconds" },
+              timeout: "15 minutes",
+            },
+            async (): Promise<CandidateCollectOutput> => {
+              await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
+              const signal = AbortSignal.timeout(840_000);
+              try {
+                const enriched = await prepareAndEnrichCandidate(candidate, {
+                  store,
+                  settings,
+                  bucket: this.env.MEDIA,
+                  signal,
+                });
+                if (!enriched) {
+                  return { ok: false, transient: false, code: "insufficient-sources" };
+                }
+                const savedSources: Source[] = [];
+                for (const raw of enriched.sources) {
+                  savedSources.push(await store.saveSource(raw));
+                }
+                const approved = await store.listApproved();
+                const used = new Set(
+                  approved
+                    .filter((a) => a.id !== articleId)
+                    .flatMap((a) => a.sources.map((s) => s.sourceId)),
+                );
+                const eligible = savedSources.filter((s) => !used.has(s.id));
+                if (!eligible.length) {
+                  return { ok: false, transient: false, code: "no-new-source-revisions" };
+                }
+                return {
+                  ok: true,
+                  pickJson: JSON.stringify(enriched.pick),
+                  sourcesJson: JSON.stringify(eligible),
+                  researchBrief: enriched.researchBrief,
+                };
+              } catch (error) {
+                const failure = localFailure(error, signal, sharedFailureCodes(false));
+                return { ok: false, transient: failure.transient, code: failure.code };
+              }
+            },
+          );
+
+          if (!collected.ok) {
+            if (collected.code !== "insufficient-sources") {
+              rejected.push({ keyword: candidate.keyword, code: collected.code });
+              record({
+                status: "warning",
+                code: "candidate-rejected",
+                articleId,
+                keyword: candidate.keyword,
+                cause: collected.code,
+              });
+              if (collected.transient) transientCount++;
+              else if (!dryRun) await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+            }
+            continue;
+          }
+
+          const pick = JSON.parse(collected.pickJson) as TrendPick;
+          const eligibleSources = (JSON.parse(collected.sourcesJson) as unknown[]).map((s) =>
+            SourceSchema.parse(s),
+          );
+
+          const generated = await step.do(
+            `generate-and-validate-${idx}`,
+            {
+              retries: { limit: 1, delay: "5 seconds" },
+              timeout: "10 minutes",
+            },
+            async (): Promise<CandidateGenerateOutput> => {
+              await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
+              const signal = AbortSignal.timeout(540_000);
+              try {
+                const approved = await store.listApproved();
+                const article = await generateLongEnough(
+                  {
+                    id: articleId,
+                    sources: eligibleSources,
+                    previous: null,
+                    trend: { keyword: pick.keyword, traffic: pick.traffic },
+                    existingTags: recentTags(approved, Date.now()),
+                    ...(collected.researchBrief ? { researchBrief: collected.researchBrief } : {}),
+                  },
+                  settings,
+                  this.env.MEDIA,
+                  signal,
+                );
+                await validateArticle(
+                  article,
+                  { store, config: pick.config, settings },
+                  signal,
+                );
+                if (!dryRun) {
+                  await store.saveDraft(article);
+                }
+                return { ok: true, articleJson: JSON.stringify(article) };
+              } catch (error) {
+                const failure = localFailure(error, signal, sharedFailureCodes(true));
+                return {
+                  ok: false,
+                  transient: failure.transient || failure.code.startsWith("http-"),
+                  code: failure.code,
+                };
+              }
+            },
+          );
+
+          if (!generated.ok) {
+            rejected.push({ keyword: candidate.keyword, code: generated.code });
+            record({
+              status: "warning",
+              code: "candidate-rejected",
+              articleId,
+              keyword: candidate.keyword,
+              cause: generated.code,
+            });
+            if (generated.transient) transientCount++;
+            else if (!dryRun) await rejectTrend({ store, lease: leaseForSteps }, candidate.keyword, articleId);
+            continue;
+          }
+
+          chosenArticle = ArticleSchema.parse(JSON.parse(generated.articleJson));
+          chosenPick = pick;
+          break;
+        }
+
+        if (!chosenArticle) {
+          if (screened.phaseFailed || transientCount > 0) {
+            throw new WorkerError(
+              transientCount === rejected.length
+                ? "all-candidates-transient"
+                : "remaining-candidates-transient",
+              true,
+            );
+          }
+          const skippedResult = {
+            status: "skipped",
+            code: "no-eligible-trend",
+            rejected,
+          };
+          if (!dryRun && claimedJobKey) {
+            await step.do("record-skipped", async () => {
+              await store.finishJob(leaseForSteps, claimedJobKey as string, {
+                status: "succeeded",
+                result: JSON.stringify(skippedResult),
+              });
+              await saveRunToD1(this.env.DB, {
+                at: new Date().toISOString(),
+                command: "daily",
+                status: "skipped",
+                code: "no-eligible-trend",
+                ms: Date.now() - startedAt,
+              });
+              await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+            });
+          }
+          runFinished = true;
+          return skippedResult;
+        }
+      }
+
+      const finalArticle = chosenArticle;
+      const finalPick = chosenPick;
+      const leaseForPublish = acquiredLease;
+
+      const images = await step.do(
+        "generate-images",
+        {
+          retries: { limit: 1, delay: "5 seconds" },
+          timeout: "5 minutes",
+        },
+        async (): Promise<ArticleImages | null> => {
+          if (dryRun) return null;
+          await lock.heartbeat(leaseForPublish, LEASE_TTL_MS);
+          const generated = await generateArticleImages(finalArticle, {
+            env: this.env,
+            settings,
+            signal: AbortSignal.timeout(270_000),
+            updating,
+          });
+          return generated ?? null;
+        },
+      );
+
+      if (dryRun) {
+        runFinished = true;
+        return {
+          status: "dry-run",
+          keyword: finalPick?.keyword ?? null,
+          slug: finalArticle.slug,
+          title: finalArticle.title,
+          category: finalArticle.category,
+          tags: finalArticle.tags,
+          sources: finalArticle.sources.length,
+        };
+      }
+
+      const published = await step.do(
+        "publish-to-d1-and-notify",
+        {
+          retries: { limit: 2, delay: "10 seconds" },
+          timeout: "2 minutes",
+        },
+        async () => {
+          await lock.heartbeat(leaseForPublish, LEASE_TTL_MS);
+          await store.approve(finalArticle);
+          const body = renderPostHtml(finalArticle, images ?? undefined);
+          const { postId } = await store.publishPostToD1(leaseForPublish, finalArticle, body);
+
+          if (finalPick) {
+            await rememberTrend({ store, lease: leaseForPublish }, finalPick, finalArticle.id);
+            record({ status: "pick", keyword: finalPick.keyword });
+          }
+
+          if (claimedJobKey) {
+            await store.finishJob(leaseForPublish, claimedJobKey, {
+              status: "succeeded",
+              result: String(postId),
+            });
+          }
+
+          if (this.env.STAGING_MODE !== "true") {
+            const siteUrl = this.env.SITE_URL.replace(/\/$/, "");
+            const postUrl = `${siteUrl}/${finalArticle.slug}/`;
+            const categoryUrl = `${siteUrl}/category/${finalArticle.category}/`;
+            const hubUrls = await findHubTagUrls(this.env.DB, postId, siteUrl);
+            const purgeUrls = [
+              `${siteUrl}/`,
+              categoryUrl,
+              postUrl,
+              ...hubUrls,
+              `${siteUrl}/wp-sitemap.xml`,
+              `${siteUrl}/feed/`,
+            ];
+            await purgeEdgeCache(purgeUrls);
+            if (!UNINDEXED_CATEGORIES.has(finalArticle.category)) {
+              const notifySignal = AbortSignal.timeout(20_000);
+              await pingIndexNow(
+                this.env,
+                [postUrl, categoryUrl, ...hubUrls],
+                true,
+                `post:${postId}`,
+                notifySignal,
+              );
+              await submitGscSitemap(this.env, "/wp-sitemap.xml", notifySignal);
+            }
+          }
+
+          await saveRunToD1(this.env.DB, {
+            at: new Date().toISOString(),
+            command: "daily",
+            status: "succeeded",
+            post: postId,
+            ms: Date.now() - startedAt,
+            events: runEvents(),
+          });
+          await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+
+          return {
+            status: "succeeded",
+            postId,
+            slug: finalArticle.slug,
+            title: finalArticle.title,
+            category: finalArticle.category,
+          };
+        },
+      );
+
+      runFinished = true;
+      return published;
+    } catch (error) {
+      const code = classifyFailureCode(error);
+      if (!dryRun && acquiredLease && claimedJobKey && !runFinished) {
+        const leaseForFail = acquiredLease;
+        const jobKeyForFail = claimedJobKey;
+        const retryable = isRetryableFailure(error, currentAttempt);
+        await step
+          .do("record-failure", async () => {
+            await store
+              .finishJob(leaseForFail, jobKeyForFail, {
+                status: retryable ? "retryable" : "failed",
+                error: code,
+              })
+              .catch(() => undefined);
+            await saveRunToD1(this.env.DB, {
+              at: new Date().toISOString(),
+              command: "daily",
+              status: "failed",
+              code,
+              ms: Date.now() - startedAt,
+              events: runEvents(),
+            }).catch(() => undefined);
+            await reportOutcome(this.env.DB, "daily", { ok: false, code }, settings).catch(
+              () => undefined,
+            );
+          })
+          .catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      if (acquiredLease) {
+        const leaseToRelease = acquiredLease;
+        await step
+          .do("release-lock", async () => {
+            await lock.release(leaseToRelease);
+          })
+          .catch(() => undefined);
+      }
+    }
+  }
+}
+
+async function findHubTagUrls(
+  db: D1Database,
+  postId: number,
+  siteUrl: string,
+): Promise<readonly string[]> {
+  const excluded = [...UNINDEXED_CATEGORIES];
+  const placeholders = excluded.map(() => "?").join(", ");
+  const result = await db
+    .prepare(
+      `SELECT t.slug
+       FROM post_tags pt
+       JOIN tags t ON t.id = pt.tag_id
+       WHERE pt.post_id = ?
+         AND (
+           SELECT COUNT(*)
+           FROM post_tags pt2
+           JOIN posts p ON p.id = pt2.post_id
+           WHERE pt2.tag_id = t.id
+             AND p.post_type = 'post'
+             AND p.status = 'publish'
+             AND p.is_password_protected = 0
+             AND (p.category_slug IS NULL OR p.category_slug NOT IN (${placeholders}))
+         ) >= ?`,
+    )
+    .bind(postId, ...excluded, HUB_MIN_POSTS)
+    .all<{ slug: string }>();
+  return result.results.map((r) => `${siteUrl}/tag/${encodeURIComponent(r.slug)}/`);
+}
