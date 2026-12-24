@@ -614,6 +614,7 @@ export class CfBlogStore {
     try {
       const result = await this.upsertPostRow({
         recordedId: recorded,
+        ownerArticleId: article.id,
         slug: article.slug,
         title: body.title,
         excerpt: body.excerpt,
@@ -653,6 +654,7 @@ export class CfBlogStore {
     try {
       const result = await this.upsertPostRow({
         recordedId: recorded,
+        ownerArticleId: null,
         slug: `digest-${day}`,
         title: body.title,
         excerpt: body.excerpt,
@@ -680,6 +682,7 @@ export class CfBlogStore {
 
   private async upsertPostRow(input: {
     readonly recordedId: number | null;
+    readonly ownerArticleId: string | null;
     readonly slug: string;
     readonly title: string;
     readonly excerpt: string;
@@ -694,13 +697,13 @@ export class CfBlogStore {
     let updated = false;
 
     if (postId !== null) {
-      await this.db
+      const updateRes = await this.db
         .prepare(
           `UPDATE posts
            SET title = ?, excerpt = ?, content_html = ?, category_slug = ?,
                featured_media_id = COALESCE(?, featured_media_id),
                status = 'publish', modified_at = ?
-           WHERE id = ? AND post_type = 'post'`,
+           WHERE id = ? AND post_type = 'post' AND is_managed = 0`,
         )
         .bind(
           input.title,
@@ -712,27 +715,51 @@ export class CfBlogStore {
           postId,
         )
         .run();
+      if ((updateRes.meta.changes ?? 0) === 0) {
+        throw new StorageError(
+          "conflict",
+          `Recorded post ${postId} is missing, non-post, or managed`,
+        );
+      }
       updated = true;
     } else {
-      // Slug recovery: adopt an existing automated post with the same slug; never overwrite a managed page.
+      // Slug recovery: adopt an existing automated non-trashed post with the same slug;
+      // never overwrite managed pages, retired 410 trash slugs, or another article's post.
       const existing = await this.db
-        .prepare("SELECT id, post_type, is_managed FROM posts WHERE slug = ?")
+        .prepare("SELECT id, post_type, status, is_managed FROM posts WHERE slug = ?")
         .bind(input.slug)
-        .first<{ id: number; post_type: string; is_managed: number }>();
+        .first<{ id: number; post_type: string; status: string; is_managed: number }>();
 
       if (existing) {
-        if (existing.post_type !== "post" || existing.is_managed !== 0) {
-          throw new StorageError("conflict", `Slug conflict with managed content: ${input.slug}`);
+        if (
+          existing.post_type !== "post" ||
+          existing.is_managed !== 0 ||
+          existing.status === "trash"
+        ) {
+          throw new StorageError(
+            "conflict",
+            `Slug conflict with managed or trashed content: ${input.slug}`,
+          );
+        }
+        const ownerRow = await this.db
+          .prepare("SELECT id FROM articles WHERE wp_post_id = ?")
+          .bind(existing.id)
+          .first<{ id: string }>();
+        if (ownerRow && ownerRow.id !== input.ownerArticleId) {
+          throw new StorageError(
+            "conflict",
+            `Slug ${input.slug} is owned by another article: ${ownerRow.id}`,
+          );
         }
         postId = existing.id;
         updated = true;
-        await this.db
+        const recoveryRes = await this.db
           .prepare(
             `UPDATE posts
              SET title = ?, excerpt = ?, content_html = ?, category_slug = ?,
                  featured_media_id = COALESCE(?, featured_media_id),
                  status = 'publish', modified_at = ?
-             WHERE id = ?`,
+             WHERE id = ? AND post_type = 'post' AND is_managed = 0 AND status != 'trash'`,
           )
           .bind(
             input.title,
@@ -744,6 +771,9 @@ export class CfBlogStore {
             postId,
           )
           .run();
+        if ((recoveryRes.meta.changes ?? 0) === 0) {
+          throw new StorageError("conflict", `Slug recovery update failed for ${input.slug}`);
+        }
       } else {
         const inserted = await this.db
           .prepare(

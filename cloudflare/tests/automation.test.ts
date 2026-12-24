@@ -21,9 +21,10 @@ mock.module("cloudflare:workers", () => ({
   },
 }));
 
-const { handleAdminRequest, sanitizeR2Key, verifyAdminAuth } = await import(
+const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } = await import(
   "../src/automation/admin"
 );
+const { DailyArticleWorkflow, LEASE_TTL_MS } = await import("../src/automation/daily-workflow");
 const {
   consumeDeepResearchSse,
   deepResearchStreamUrl,
@@ -65,11 +66,13 @@ const {
 } = await import("../src/automation/schema");
 type Article = import("../src/automation/schema").Article;
 type Source = import("../src/automation/schema").Source;
-const { WriterLockDO } = await import("../src/automation/storage");
+const { CfBlogStore, WriterLockDO } = await import("../src/automation/storage");
 const { checkPublicContent, citationLinks, unlinkedSections } = await import(
   "../src/automation/validate"
 );
-const { runVisitorsReport } = await import("../src/automation/visitors-workflow");
+const { parseCohortState, runVisitorsReport } = await import(
+  "../src/automation/visitors-workflow"
+);
 const { many, parseXml } = await import("../src/automation/xml");
 
 const originalFetch = globalThis.fetch;
@@ -1049,5 +1052,421 @@ describe("WriterLockDO & VisitorsReportWorkflow", () => {
   test("runVisitorsReport returns credentials-missing cleanly when Google credentials are absent", async () => {
     const res = await runVisitorsReport(makeMockEnv(), AbortSignal.timeout(5_000));
     expect(res).toEqual({ status: "credentials-missing" });
+  });
+
+  test("parseCohortState coerces PHP empty arrays [] to {} for checks and urls and guards malformed JSON", () => {
+    const phpCohortJson = JSON.stringify({
+      start: "2026-12-01",
+      next: "2026-12-24",
+      urls: {
+        "https://blog.jclee.me/housing-subscription-schedule/": {
+          day: "2026-12-01",
+          label: "청약 일정",
+          checks: [],
+        },
+      },
+    });
+    const parsed = parseCohortState(phpCohortJson);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.start).toBe("2026-12-01");
+    expect(parsed?.urls["https://blog.jclee.me/housing-subscription-schedule/"]?.checks).toEqual(
+      {},
+    );
+
+    const phpEmptyUrls = JSON.stringify({
+      start: "2026-12-01",
+      next: "2026-12-02",
+      urls: [],
+    });
+    expect(parseCohortState(phpEmptyUrls)?.urls).toEqual({});
+    expect(parseCohortState("{malformed-json")).toBeNull();
+    expect(parseCohortState(null)).toBeNull();
+  });
+});
+
+describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards, and DailyArticleWorkflow", () => {
+  async function createSqliteD1(): Promise<D1Database> {
+    const { Database } = await import("bun:sqlite");
+    const schemaSql = await Bun.file(new URL("../migrations/0001_initial.sql", import.meta.url)).text();
+    const sqlite = new Database(":memory:");
+    sqlite.exec(schemaSql);
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+
+    const wrapStmt = (sql: string, params: unknown[] = []) => ({
+      sql,
+      params,
+      bind(...args: unknown[]) {
+        return wrapStmt(sql, args);
+      },
+      async first<T = unknown>(): Promise<T | null> {
+        const stmt = sqlite.query(sql);
+        const row = stmt.get(...(params as never[])) as T | null | undefined;
+        return row ?? null;
+      },
+      async all<T = unknown>() {
+        const stmt = sqlite.query(sql);
+        const results = stmt.all(...(params as never[])) as T[];
+        return { results, success: true, meta: { changes: 0 } };
+      },
+      async run() {
+        const stmt = sqlite.query(sql);
+        const info = stmt.run(...(params as never[]));
+        return { results: [], success: true, meta: { changes: info.changes } };
+      },
+    });
+
+    return {
+      prepare(sql: string) {
+        return wrapStmt(sql);
+      },
+      async batch(stmts: readonly ReturnType<typeof wrapStmt>[]) {
+        const out = [];
+        for (const s of stmts) {
+          out.push(await s.run());
+        }
+        return out;
+      },
+    } as unknown as D1Database;
+  }
+
+  test("buildMigrateUpsertSql uses ON CONFLICT DO UPDATE / DO NOTHING and preserves post_tags under foreign_keys=ON", async () => {
+    const postsSql = buildMigrateUpsertSql("posts", ["id", "slug", "title"]);
+    expect(postsSql).not.toContain("INSERT OR REPLACE");
+    expect(postsSql).toContain("ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title");
+
+    const postTagsSql = buildMigrateUpsertSql("post_tags", ["post_id", "tag_id"]);
+    expect(postTagsSql).toContain("ON CONFLICT(post_id, tag_id) DO NOTHING");
+
+    const db = await createSqliteD1();
+    const env = makeMockEnv({ DB: db, ADMIN_TOKEN: "tok" });
+    const headers = { Authorization: "Bearer tok", "Content-Type": "application/json" };
+
+    const migrate = (table: string, rows: Record<string, string | number | null>[]) =>
+      handleAdminRequest(
+        new Request("https://blog.jclee.me/admin/migrate/db", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ table, rows }),
+        }),
+        env,
+        {} as ExecutionContext,
+      );
+
+    expect(
+      (
+        await migrate("posts", [
+          {
+            id: 10,
+            slug: "sample-post",
+            post_type: "post",
+            status: "publish",
+            title: "초기 제목",
+            excerpt: "요약",
+            content_html: "<p>본문</p>",
+            category_slug: "economy",
+            featured_media_id: null,
+            comment_status: "closed",
+            is_managed: 0,
+            is_password_protected: 0,
+            published_at: "2026-12-24T00:00:00.000Z",
+            modified_at: "2026-12-24T00:00:00.000Z",
+          },
+        ])
+      ).status,
+    ).toBe(200);
+    expect((await migrate("tags", [{ id: 1, slug: "loan", name: "대출" }])).status).toBe(200);
+    expect((await migrate("post_tags", [{ post_id: 10, tag_id: 1 }])).status).toBe(200);
+
+    // Re-migrate posts & tags: must NOT cascade delete post_tags!
+    expect(
+      (
+        await migrate("posts", [
+          {
+            id: 10,
+            slug: "sample-post",
+            post_type: "post",
+            status: "publish",
+            title: "갱신된 제목",
+            excerpt: "요약",
+            content_html: "<p>본문2</p>",
+            category_slug: "economy",
+            featured_media_id: null,
+            comment_status: "closed",
+            is_managed: 0,
+            is_password_protected: 0,
+            published_at: "2026-12-24T00:00:00.000Z",
+            modified_at: "2026-12-24T01:00:00.000Z",
+          },
+        ])
+      ).status,
+    ).toBe(200);
+    expect((await migrate("tags", [{ id: 1, slug: "loan", name: "대출금리" }])).status).toBe(200);
+
+    const healthRes = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/health", {
+        headers: { Authorization: "Bearer tok" },
+      }),
+      env,
+      {} as ExecutionContext,
+    );
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      ok: boolean;
+      counts: Record<string, number>;
+    };
+    expect(health.ok).toBe(true);
+    expect(health.counts["posts"]).toBe(1);
+    expect(health.counts["tags"]).toBe(1);
+    expect(health.counts["post_tags"]).toBe(1);
+    for (const key of [
+      "posts",
+      "pages",
+      "retired",
+      "tags",
+      "post_tags",
+      "media",
+      "opendata_blocks",
+      "inquiries",
+      "sources",
+      "drafts",
+      "articles",
+      "jobs",
+      "feed_items",
+      "feed_health",
+      "opendata_block_state",
+      "opendata_pending_alert",
+      "runs",
+      "kv_options",
+    ]) {
+      expect(typeof health.counts[key]).toBe("number");
+    }
+  });
+
+  test("CfBlogStore.publishPostToD1 enforces managed, trash, and cross-article ownership guards", async () => {
+    const db = await createSqliteD1();
+    const env = makeMockEnv({ DB: db });
+    const store = new CfBlogStore(db, env.MEDIA);
+    const lease = (await import("../src/automation/schema")).LeaseSchema.parse(crypto.randomUUID());
+
+    const src = await store.saveSource({
+      url: "https://www.hf.go.kr/loan/guard-test",
+      title: "공식 안내",
+      fetchedAt: "2026-12-24T01:00:00.000Z",
+      publishedAt: "2026-12-24T00:00:00.000Z",
+      content: "주택금융공사 디딤돌대출 금리 안내 본문입니다. 테스트용 원문 텍스트.",
+    });
+
+    // 1) Slug collision with trashed 410 post must throw conflict
+    await db
+      .prepare(
+        `INSERT INTO posts (id, slug, post_type, status, title, excerpt, content_html, category_slug, is_managed, is_password_protected, published_at, modified_at)
+         VALUES (100, 'trashed-slug', 'post', 'trash', 'retired', '', '<p>old</p>', 'economy', 0, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+      )
+      .run();
+    const trashedArticle = await makeSampleArticle([src], {
+      id: "daily-2026-12-24-a",
+      slug: "trashed-slug",
+    });
+    await expect(
+      store.publishPostToD1(lease, trashedArticle, renderPostHtml(trashedArticle)),
+    ).rejects.toMatchObject({ code: "conflict" });
+
+    // 2) Slug collision with a post owned by another article must throw conflict
+    await db
+      .prepare(
+        `INSERT INTO posts (id, slug, post_type, status, title, excerpt, content_html, category_slug, is_managed, is_password_protected, published_at, modified_at)
+         VALUES (101, 'owned-by-other', 'post', 'publish', 'other', '', '<p>other</p>', 'economy', 0, 0, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO articles (id, slug, revision, body_hash, wp_post_id, published_at, updated_at, r2_key)
+         VALUES ('daily-2026-12-20', 'owned-by-other', ?, ?, 101, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z', 'data/approved/x.json')`,
+      )
+      .bind("a".repeat(64), "b".repeat(64))
+      .run();
+    const stolenArticle = await makeSampleArticle([src], {
+      id: "daily-2026-12-24-b",
+      slug: "owned-by-other",
+    });
+    await expect(
+      store.publishPostToD1(lease, stolenArticle, renderPostHtml(stolenArticle)),
+    ).rejects.toMatchObject({ code: "conflict" });
+
+    // 3) Recorded ID update on managed/missing post must fail with conflict (changes === 0)
+    await db
+      .prepare(
+        `INSERT INTO posts (id, slug, post_type, status, title, excerpt, content_html, category_slug, is_managed, is_password_protected, published_at, modified_at)
+         VALUES (102, 'managed-page-post', 'post', 'publish', 'managed', '', '<p>m</p>', 'economy', 1, 0, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO jobs (key, kind, status, attempt, lease, started_at, finished_at, error, result)
+         VALUES ('wordpress-post:daily-2026-12-24-c', 'publish', 'succeeded', 1, ?, 1, 2, NULL, '102')`,
+      )
+      .bind(lease)
+      .run();
+    const managedTargetArticle = await makeSampleArticle([src], {
+      id: "daily-2026-12-24-c",
+      slug: "managed-page-post",
+    });
+    await expect(
+      store.publishPostToD1(lease, managedTargetArticle, renderPostHtml(managedTargetArticle)),
+    ).rejects.toMatchObject({ code: "conflict" });
+
+    // 4) Unowned automated post with matching slug IS cleanly recovered
+    await db
+      .prepare(
+        `INSERT INTO posts (id, slug, post_type, status, title, excerpt, content_html, category_slug, is_managed, is_password_protected, published_at, modified_at)
+         VALUES (103, 'recoverable-slug', 'post', 'publish', 'old', '', '<p>old</p>', 'economy', 0, 0, '2026-12-24T00:00:00.000Z', '2026-12-24T00:00:00.000Z')`,
+      )
+      .run();
+    const recoverable = await makeSampleArticle([src], {
+      id: "daily-2026-12-24-d",
+      slug: "recoverable-slug",
+    });
+    const res = await store.publishPostToD1(lease, recoverable, renderPostHtml(recoverable));
+    expect(res).toEqual({ postId: 103, updated: true });
+  });
+
+  test("DailyArticleWorkflow releases DO lock on acquire-lock failure and isolates post-publish notification failures", async () => {
+    expect(LEASE_TTL_MS).toBeGreaterThanOrEqual(1_800_000);
+
+    const db = await createSqliteD1();
+    let activeLock: { token: string; owner: string; expiresAt: number } | null = null;
+    const lockCalls: string[] = [];
+    const fakeLockNs = {
+      idFromName: (name: string) => name as unknown as DurableObjectId,
+      get: () => ({
+        async fetch(url: string, init?: RequestInit) {
+          const path = new URL(url).pathname;
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            owner?: string;
+            token?: string;
+            ttlMs?: number;
+          };
+          lockCalls.push(path);
+          if (path === "/acquire") {
+            if (activeLock && activeLock.expiresAt > Date.now()) {
+              return Response.json(
+                { ok: false, owner: activeLock.owner, expiresAt: activeLock.expiresAt },
+                { status: 409 },
+              );
+            }
+            activeLock = {
+              token: crypto.randomUUID(),
+              owner: body.owner ?? "",
+              expiresAt: Date.now() + (body.ttlMs ?? 60_000),
+            };
+            return Response.json({
+              ok: true,
+              token: activeLock.token,
+              expiresAt: activeLock.expiresAt,
+            });
+          }
+          if (path === "/heartbeat") {
+            if (!activeLock || activeLock.token !== body.token) {
+              return Response.json({ ok: false }, { status: 409 });
+            }
+            activeLock.expiresAt = Date.now() + (body.ttlMs ?? 60_000);
+            return Response.json({ ok: true, expiresAt: activeLock.expiresAt });
+          }
+          if (path === "/release") {
+            if (activeLock && activeLock.token === body.token) activeLock = null;
+            return Response.json({ ok: true });
+          }
+          return Response.json({ error: "not-found" }, { status: 404 });
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    const executedSteps: string[] = [];
+    const fakeStep = {
+      async do(name: string, configOrFn: unknown, maybeFn?: () => Promise<unknown>) {
+        executedSteps.push(name);
+        const fn = typeof configOrFn === "function" ? (configOrFn as () => Promise<unknown>) : maybeFn;
+        if (!fn) throw new Error("missing step callback");
+        return fn();
+      },
+    } as unknown as import("cloudflare:workers").WorkflowStep;
+
+    // Case A: LLM_API_KEY missing -> acquire-lock throws AFTER lock.acquire & claimJob, must release lock & mark job failed
+    const envNoKey = makeMockEnv({
+      DB: db,
+      WRITER_LOCK: fakeLockNs,
+      LLM_API_KEY: "",
+    });
+    const wfA = new DailyArticleWorkflow({} as ExecutionContext, envNoKey);
+    await expect(
+      wfA.run(
+        {
+          payload: { key: "daily-test-no-key" },
+          timestamp: new Date(),
+          instanceId: "inst-a",
+          workflowName: "blog-daily",
+        },
+        fakeStep,
+      ),
+    ).rejects.toMatchObject({ code: "model-not-configured" });
+    expect(activeLock).toBeNull();
+    expect(lockCalls).toContain("/release");
+    const jobA = await db
+      .prepare("SELECT status, error FROM jobs WHERE key = ?")
+      .bind("daily-test-no-key")
+      .first<{ status: string; error: string }>();
+    expect(jobA).toEqual({ status: "failed", error: "model-not-configured" });
+
+    // Case B: Resume-publish where Slack notification throws HTTP 500 -> publish-and-finish stays succeeded and workflow returns succeeded
+    const envPublish = makeMockEnv({
+      DB: db,
+      WRITER_LOCK: fakeLockNs,
+      STAGING_MODE: "true",
+      SLACK_BOT_TOKEN: "slack-test-token",
+      SLACK_CHANNEL_ID: "C123",
+    });
+    const store = new CfBlogStore(db, envPublish.MEDIA);
+    const src = await store.saveSource({
+      url: "https://www.hf.go.kr/loan/wf-test",
+      title: "공식 안내",
+      fetchedAt: "2026-12-24T01:00:00.000Z",
+      publishedAt: "2026-12-24T00:00:00.000Z",
+      content: "한국주택금융공사 디딤돌대출 금리 안내 본문입니다. 워크플로우 재개 테스트 원문.",
+    });
+    const periodDay = (await import("../src/automation/alerts")).kstDay(new Date());
+    const opKey = "daily-resume-ok";
+    const opHash = await sha256Hex(opKey);
+    const resumeId = `daily-${periodDay}-${opHash.slice(0, 12)}`;
+    const preApproved = await makeSampleArticle([src], {
+      id: resumeId,
+      slug: "wf-resume-publish-post",
+    });
+    await store.approve(preApproved);
+
+    // Seed an existing alerts-daily failure so notify-after-publish attempts a Slack call that fails 500
+    await store.setKv("alerts-daily", { code: "prev-err", since: "2026-12-24 00:00:00 KST" });
+    globalThis.fetch = (async () => new Response("slack down", { status: 500 })) as unknown as typeof fetch;
+
+    executedSteps.length = 0;
+    const wfB = new DailyArticleWorkflow({} as ExecutionContext, envPublish);
+    const result = await wfB.run(
+      {
+        payload: { key: opKey },
+        timestamp: new Date(),
+        instanceId: "inst-b",
+        workflowName: "blog-daily",
+      },
+      fakeStep,
+    );
+    expect(result["status"]).toBe("succeeded");
+    expect(executedSteps).toContain("publish-and-finish");
+    expect(executedSteps).toContain("notify-after-publish");
+    expect(executedSteps).not.toContain("record-failure");
+    expect(activeLock).toBeNull();
+    const jobB = await db
+      .prepare("SELECT status FROM jobs WHERE key = ?")
+      .bind(opKey)
+      .first<{ status: string }>();
+    expect(jobB?.status).toBe("succeeded");
   });
 });
