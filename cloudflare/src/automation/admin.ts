@@ -6,6 +6,8 @@ import { purgeEdgeCache } from "./discovery";
 import { parseSettings } from "./env";
 import { collectFeeds } from "./feeds";
 import { hasGoogleCredentials } from "./google-auth";
+import { workerFailure } from "./http";
+import { servedModels } from "./model";
 import { publishOpenData } from "./opendata";
 import { HttpUrlSchema } from "./schema";
 
@@ -393,6 +395,17 @@ async function handleHealth(env: Env): Promise<Response> {
     hasOpenDataKey: Boolean(env.DATA_GO_KR_SERVICE_KEY?.trim()),
     hasSlack: Boolean(env.SLACK_BOT_TOKEN?.trim() && env.SLACK_CHANNEL_ID?.trim()),
     hasGoogleAuth: hasGoogleCredentials(env),
+    llm: {
+      baseUrl: env.LLM_BASE_URL,
+      model: env.LLM_MODEL,
+      fallbackModels: env.LLM_FALLBACK_MODEL.split(",")
+        .map((m) => m.trim())
+        .filter(Boolean),
+      imageModel: env.IMAGE_MODEL,
+      deepResearchModels: env.DEEP_RESEARCH_MODELS.split(",")
+        .map((m) => m.trim())
+        .filter(Boolean),
+    },
   });
 }
 
@@ -444,6 +457,37 @@ async function handleTrigger(job: string, request: Request, env: Env): Promise<R
       const instance = await env.VISITORS_WORKFLOW.create({ params: {} });
       const status = await instance.status();
       return jsonNoStore({ ok: true, job, instanceId: instance.id, status });
+    }
+    case "probe-llm": {
+      const baseUrl = settings.LLM_BASE_URL;
+      const configured = [
+        ...new Set([
+          settings.LLM_MODEL,
+          ...settings.LLM_FALLBACK_MODEL,
+          settings.IMAGE_MODEL,
+          ...settings.DEEP_RESEARCH_MODELS,
+        ]),
+      ];
+      try {
+        const served = await servedModels(settings, AbortSignal.timeout(15_000));
+        const servedSet = new Set(served);
+        const missing = configured.filter((model) => !servedSet.has(model));
+        return jsonNoStore(
+          {
+            ok: missing.length === 0,
+            job,
+            baseUrl,
+            servedCount: served.length,
+            configured,
+            missing,
+          },
+          missing.length === 0 ? 200 : 502,
+        );
+      } catch (error) {
+        const code = workerFailure(error)?.code ?? "probe-llm-failed";
+        const status = code === "model-not-configured" ? 500 : 502;
+        return jsonNoStore({ ok: false, job, baseUrl, error: code }, status);
+      }
     }
     case "probe-deep-research": {
       return probeDeepResearchStream(settings);

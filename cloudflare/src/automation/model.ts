@@ -149,6 +149,7 @@ const ILLUSTRATION_PLACEHOLDERS: readonly IllustrationBrief[] = [
 ];
 
 const stalledModels = new WeakMap<AbortSignal, Set<string>>();
+const AUTH_FAILURE_CODES: ReadonlySet<string> = new Set(["http-401", "http-403"]);
 
 type Reply = { readonly content: string; readonly model: string };
 
@@ -322,7 +323,7 @@ async function chat(
       return await chatWith(model, input, settings, bucket, signal);
     } catch (error) {
       const code = error instanceof WorkerError ? error.code : "";
-      if (!code.startsWith("http-") || signal.aborted) throw error;
+      if (!code.startsWith("http-") || AUTH_FAILURE_CODES.has(code) || signal.aborted) throw error;
       if (code === "http-timeout-or-cancelled") stalled.add(model);
     }
   }
