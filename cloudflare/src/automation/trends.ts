@@ -397,7 +397,9 @@ export async function screenTopicCandidates(
 /** Collect news pages + optional policy release + Deep Research enrichment for one candidate. */
 export async function prepareAndEnrichCandidate(
   topic: TopicCandidate,
-  context: Pick<TrendContext, "store" | "settings" | "bucket" | "signal">,
+  context: Pick<TrendContext, "store" | "settings" | "bucket" | "signal"> & {
+    readonly onDeepResearchStart?: () => void;
+  },
 ): Promise<{
   readonly pick: TrendPick;
   readonly sources: readonly SourceInput[];
@@ -411,6 +413,7 @@ export async function prepareAndEnrichCandidate(
   );
   if (newsSources.length < MIN_SOURCES) return null;
 
+  context.onDeepResearchStart?.();
   const { extraSources, brief } = await enrichWithDeepResearch(
     topic.keyword,
     newsSources,

@@ -26,7 +26,8 @@ await mock.module("cloudflare:workers", () => ({
 
 const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } =
   await import("../src/automation/admin");
-const { DailyArticleWorkflow, LEASE_TTL_MS } = await import("../src/automation/daily-workflow");
+const { classifyFailureCode, DailyArticleWorkflow, isRetryableFailure, LEASE_TTL_MS } =
+  await import("../src/automation/daily-workflow");
 const {
   consumeDeepResearchSse,
   deepResearchStreamUrl,
@@ -168,9 +169,9 @@ function makeMockEnv(overrides: Partial<Env> = {}): Env {
     PUBLISH_PERIOD: "day",
     MIN_ARTICLE_CHARS: "1800",
     IMAGE_MODEL: "gemini-nano-banana-2.1",
-    LLM_BASE_URL: "https://cliproxy.jclee.me/v1",
+    LLM_BASE_URL: "https://gateway.jclee.me/v1",
     LLM_MODEL: "gemini-4-neon",
-    LLM_FALLBACK_MODEL: "gemini-4-hydrogen,gemini-argon",
+    LLM_FALLBACK_MODEL: "gemini-4-hydrogen,gemini-helium,ais-4-neon",
     DEEP_RESEARCH_MODELS: "deep-research-preview-04-2026",
     LLM_TIMEOUT_MS: "240000",
     LLM_STRICT_JSON: "true",
@@ -455,6 +456,30 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
     expect(decisions.get("청약 일정")).toEqual({ category: "economy", lasting: true });
   });
 
+  test("classify fails fast on HTTP 401 and 403 without trying fallback models", async () => {
+    await seedPromptForTest("trend-safety.md", "Classify topics.");
+    const env = makeMockEnv();
+    const settings = parseSettings(env);
+
+    for (const status of [401, 403] as const) {
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        calls++;
+        return new Response("auth rejected", { status });
+      }) as unknown as typeof fetch;
+
+      await expect(
+        classify(
+          [{ keyword: "청약 일정", headlines: ["이번 주 청약 일정 공개"] }],
+          settings,
+          env.MEDIA,
+          AbortSignal.timeout(10_000),
+        ),
+      ).rejects.toMatchObject({ code: `http-${status}` });
+      expect(calls).toBe(1);
+    }
+  });
+
   test("repairModelArticleOutput restores canonical sources and filters non-verbatim quotes & placeholders", async () => {
     const src = await makeSampleSource(
       "https://www.hf.go.kr/loan/2026",
@@ -567,9 +592,9 @@ describe("deep-research.ts SSE parsing and URL ranking", () => {
       "https://www.hf.go.kr/info",
     ]);
     expect(
-      deepResearchStreamUrl("https://cliproxy.jclee.me/v1", "deep-research-preview-04-2026"),
+      deepResearchStreamUrl("https://gateway.jclee.me/v1", "deep-research-preview-04-2026"),
     ).toBe(
-      "https://cliproxy.jclee.me/v1beta/models/deep-research-preview-04-2026:streamGenerateContent?alt=sse",
+      "https://gateway.jclee.me/v1beta/models/deep-research-preview-04-2026:streamGenerateContent?alt=sse",
     );
   });
 
@@ -676,9 +701,111 @@ describe("admin.ts auth, key sanitization, and migration", () => {
     expect(await verifyAdminAuth(okReq, env)).toBe(true);
     const res200 = await handleAdminRequest(okReq, env, {} as ExecutionContext);
     expect(res200.status).toBe(200);
-    const health = (await res200.json()) as { ok: boolean; hasLlmKey: boolean };
+    const health = (await res200.json()) as {
+      ok: boolean;
+      hasLlmKey: boolean;
+      llm: {
+        baseUrl: string;
+        model: string;
+        fallbackModels: string[];
+        imageModel: string;
+        deepResearchModels: string[];
+      };
+    };
     expect(health.ok).toBe(true);
     expect(health.hasLlmKey).toBe(true);
+    expect(health.llm).toEqual({
+      baseUrl: "https://gateway.jclee.me/v1",
+      model: "gemini-4-neon",
+      fallbackModels: ["gemini-4-hydrogen", "gemini-helium", "ais-4-neon"],
+      imageModel: "gemini-nano-banana-2.1",
+      deepResearchModels: ["deep-research-preview-04-2026"],
+    });
+  });
+
+  test("POST /admin/trigger/probe-llm reports served parity, missing models, and auth failures", async () => {
+    const env = makeMockEnv({ ADMIN_TOKEN: "tok" });
+    const req = () =>
+      new Request("https://blog.jclee.me/admin/trigger/probe-llm", {
+        method: "POST",
+        headers: { Authorization: "Bearer tok" },
+      });
+
+    // All configured models served
+    let seenUrl = "";
+    let seenAuth = "";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      seenAuth = new Headers(init?.headers).get("Authorization") ?? "";
+      return Response.json({
+        data: [
+          { id: "gemini-4-neon" },
+          { id: "gemini-4-hydrogen" },
+          { id: "gemini-helium" },
+          { id: "ais-4-neon" },
+          { id: "gemini-nano-banana-2.1" },
+          { id: "deep-research-preview-04-2026" },
+        ],
+      });
+    }) as unknown as typeof fetch;
+
+    const okRes = await handleAdminRequest(req(), env, {} as ExecutionContext);
+    expect(okRes.status).toBe(200);
+    expect(seenUrl).toBe("https://gateway.jclee.me/v1/models");
+    expect(seenAuth).toBe(`Bearer ${env.LLM_API_KEY}`);
+    expect(await okRes.json()).toEqual({
+      ok: true,
+      job: "probe-llm",
+      baseUrl: "https://gateway.jclee.me/v1",
+      servedCount: 6,
+      configured: [
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-helium",
+        "ais-4-neon",
+        "gemini-nano-banana-2.1",
+        "deep-research-preview-04-2026",
+      ],
+      missing: [],
+    });
+
+    // Missing model
+    globalThis.fetch = (async () =>
+      Response.json({ data: [{ id: "gemini-4-neon" }] })) as unknown as typeof fetch;
+    const missingRes = await handleAdminRequest(req(), env, {} as ExecutionContext);
+    expect(missingRes.status).toBe(502);
+    const missingBody = (await missingRes.json()) as { ok: boolean; missing: string[] };
+    expect(missingBody.ok).toBe(false);
+    expect(missingBody.missing).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-helium",
+      "ais-4-neon",
+      "gemini-nano-banana-2.1",
+      "deep-research-preview-04-2026",
+    ]);
+
+    // Auth rejection
+    globalThis.fetch = (async () =>
+      new Response("unauthorized", { status: 401 })) as unknown as typeof fetch;
+    const authRes = await handleAdminRequest(req(), env, {} as ExecutionContext);
+    expect(authRes.status).toBe(502);
+    expect(await authRes.json()).toEqual({
+      ok: false,
+      job: "probe-llm",
+      baseUrl: "https://gateway.jclee.me/v1",
+      error: "http-401",
+    });
+
+    // Missing LLM_API_KEY fails locally with 500
+    const noKeyEnv = makeMockEnv({ ADMIN_TOKEN: "tok", LLM_API_KEY: "" });
+    const noKeyRes = await handleAdminRequest(req(), noKeyEnv, {} as ExecutionContext);
+    expect(noKeyRes.status).toBe(500);
+    expect(await noKeyRes.json()).toEqual({
+      ok: false,
+      job: "probe-llm",
+      baseUrl: "https://gateway.jclee.me/v1",
+      error: "model-not-configured",
+    });
   });
 
   test("sanitizeR2Key blocks path traversal and control characters", () => {
@@ -1482,5 +1609,129 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
       .bind(opKey)
       .first<{ status: string }>();
     expect(jobB?.status).toBe("succeeded");
+  });
+
+  test("classifyFailureCode and isRetryableFailure preserve Workflows-serialized error codes", () => {
+    const authErr = new Error("WorkerError: http-401");
+    expect(classifyFailureCode(authErr)).toBe("http-401");
+    expect(isRetryableFailure(authErr, 1)).toBe(false);
+
+    const transientCandidates = new Error("WorkerError: all-candidates-transient");
+    expect(classifyFailureCode(transientCandidates)).toBe("all-candidates-transient");
+    expect(isRetryableFailure(transientCandidates, 1)).toBe(true);
+
+    const badGateway = new Error("WorkerError: http-502 (upstream)");
+    expect(classifyFailureCode(badGateway)).toBe("http-502");
+    expect(isRetryableFailure(badGateway, 1)).toBe(true);
+
+    const busyLock = new Error("StorageError: busy: Writer lock held");
+    expect(classifyFailureCode(busyLock)).toBe("storage-busy");
+    expect(isRetryableFailure(busyLock, 1)).toBe(true);
+
+    const conflictLock = new Error("StorageError: conflict: duplicate");
+    expect(classifyFailureCode(conflictLock)).toBe("storage-conflict");
+    expect(isRetryableFailure(conflictLock, 1)).toBe(false);
+
+    const namedWorkerErr = Object.assign(new Error("http-403"), { name: "WorkerError" });
+    expect(classifyFailureCode(namedWorkerErr)).toBe("http-403");
+    expect(isRetryableFailure(namedWorkerErr, 1)).toBe(false);
+
+    const wfTimeoutErr = Object.assign(new Error("Execution timed out after 120000ms"), {
+      name: "WorkflowTimeoutError",
+    });
+    expect(classifyFailureCode(wfTimeoutErr)).toBe("http-timeout-or-cancelled");
+    expect(isRetryableFailure(wfTimeoutErr, 1)).toBe(true);
+
+    const prefixedTimeoutErr = new Error("TimeoutError: The operation was aborted due to timeout");
+    expect(classifyFailureCode(prefixedTimeoutErr)).toBe("http-timeout-or-cancelled");
+    expect(isRetryableFailure(prefixedTimeoutErr, 1)).toBe(true);
+
+    const outputErr = new Error("WorkerError: article-too-short");
+    expect(classifyFailureCode(outputErr)).toBe("article-too-short");
+    expect(isRetryableFailure(outputErr, 1)).toBe(true);
+    expect(isRetryableFailure(outputErr, 3)).toBe(false);
+  });
+
+  test("DailyArticleWorkflow preserves serialized WorkerError: http-401 in D1 jobs and runs", async () => {
+    const db = await createSqliteD1();
+    let activeLock: { token: string; owner: string; expiresAt: number } | null = null;
+    const fakeLockNs = {
+      idFromName: (name: string) => name as unknown as DurableObjectId,
+      get: () => ({
+        async fetch(url: string, init?: RequestInit) {
+          const path = new URL(url).pathname;
+          const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+            owner?: string;
+            token?: string;
+            ttlMs?: number;
+          };
+          if (path === "/acquire") {
+            if (activeLock && activeLock.expiresAt > Date.now()) {
+              return Response.json(
+                { ok: false, owner: activeLock.owner, expiresAt: activeLock.expiresAt },
+                { status: 409 },
+              );
+            }
+            activeLock = {
+              token: crypto.randomUUID(),
+              owner: body.owner ?? "",
+              expiresAt: Date.now() + (body.ttlMs ?? 60_000),
+            };
+            return Response.json({
+              ok: true,
+              token: activeLock.token,
+              expiresAt: activeLock.expiresAt,
+            });
+          }
+          if (path === "/heartbeat") {
+            return Response.json({ ok: true, expiresAt: Date.now() + 60_000 });
+          }
+          if (path === "/release") {
+            if (activeLock && activeLock.token === body.token) activeLock = null;
+            return Response.json({ ok: true });
+          }
+          return Response.json({ error: "not-found" }, { status: 404 });
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    const fakeStep = {
+      async do(name: string, configOrFn: unknown, maybeFn?: () => Promise<unknown>) {
+        if (name === "screen-topics") {
+          throw new Error("WorkerError: http-401");
+        }
+        const fn =
+          typeof configOrFn === "function" ? (configOrFn as () => Promise<unknown>) : maybeFn;
+        if (!fn) throw new Error("missing step callback");
+        return fn();
+      },
+    } as unknown as WorkflowStep;
+
+    const caseName = "daily-401-case";
+    const env = makeMockEnv({ DB: db, WRITER_LOCK: fakeLockNs });
+    const wf = new DailyArticleWorkflow({} as ExecutionContext, env);
+    await expect(
+      wf.run(
+        {
+          payload: { key: caseName },
+          timestamp: new Date(),
+          instanceId: "inst-401",
+          workflowName: "blog-daily",
+        },
+        fakeStep,
+      ),
+    ).rejects.toThrow("WorkerError: http-401");
+
+    const job = await db
+      .prepare("SELECT status, error FROM jobs WHERE key = ?")
+      .bind(caseName)
+      .first<{ status: string; error: string }>();
+    expect(job).toEqual({ status: "failed", error: "http-401" });
+
+    const run = await db
+      .prepare("SELECT status, code FROM runs ORDER BY id DESC LIMIT 1")
+      .first<{ status: string; code: string }>();
+    expect(run).toEqual({ status: "failed", code: "http-401" });
+    expect(activeLock).toBeNull();
   });
 });

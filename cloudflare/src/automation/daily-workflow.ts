@@ -74,7 +74,11 @@ async function computeDailyId(period: string, operatorKey?: string): Promise<Art
   return ArticleIdSchema.parse(`daily-${timestamp}-${hash.slice(0, 12)}`);
 }
 
-function classifyFailureCode(error: unknown): string {
+const WORKER_ERROR_CODE_RE = /^(?:WorkerError:\s*)?([a-z0-9][a-z0-9-]{1,63})(?:\s+\([\s\S]*\))?$/;
+const STORAGE_ERROR_CODE_RE =
+  /^(?:StorageError:\s*)?(busy|lease-lost|conflict|missing|invalid-transition|provenance|unsafe-content):/;
+
+export function classifyFailureCode(error: unknown): string {
   const failure = workerFailure(error);
   if (failure) return failure.code;
   if (error instanceof StorageError) return `storage-${error.code}`;
@@ -84,14 +88,40 @@ function classifyFailureCode(error: unknown): string {
   ) {
     return "http-timeout-or-cancelled";
   }
+  if (error instanceof Error) {
+    const message = error.message.trim();
+    if (
+      error.name === "TimeoutError" ||
+      error.name === "AbortError" ||
+      error.name === "WorkflowTimeoutError" ||
+      message.startsWith("TimeoutError:") ||
+      message.startsWith("AbortError:") ||
+      message.startsWith("WorkflowTimeoutError:")
+    ) {
+      return "http-timeout-or-cancelled";
+    }
+    if (error.name === "WorkerError" || message.startsWith("WorkerError:")) {
+      const match = WORKER_ERROR_CODE_RE.exec(message);
+      if (match?.[1]) return match[1];
+    }
+    if (error.name === "StorageError" || message.startsWith("StorageError:")) {
+      const match = STORAGE_ERROR_CODE_RE.exec(message);
+      if (match?.[1]) return `storage-${match[1]}`;
+    }
+  }
   return "worker-operational-failure";
 }
 
-function isRetryableFailure(error: unknown, attempt: number): boolean {
+export function isRetryableFailure(error: unknown, attempt: number): boolean {
   if (error instanceof WorkerError && error.transient) return true;
   const code = classifyFailureCode(error);
   return (
     code === "http-timeout-or-cancelled" ||
+    code === "http-network-or-redirect" ||
+    code === "http-429" ||
+    /^http-5\d\d$/.test(code) ||
+    code === "all-candidates-transient" ||
+    code === "remaining-candidates-transient" ||
     code === "storage-busy" ||
     code === "storage-lease-lost" ||
     (OUTPUT_FAILURES.has(code) && attempt < MAX_OUTPUT_ATTEMPTS)
@@ -308,12 +338,16 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
               beginRun();
               await lock.heartbeat(leaseForSteps, LEASE_TTL_MS);
               const signal = AbortSignal.timeout(840_000);
+              let researching = false;
               try {
                 const enriched = await prepareAndEnrichCandidate(candidate, {
                   store,
                   settings,
                   bucket: this.env.MEDIA,
                   signal,
+                  onDeepResearchStart: () => {
+                    researching = true;
+                  },
                 });
                 if (!enriched) {
                   return {
@@ -364,7 +398,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                   events: [...runEvents()],
                 };
               } catch (error) {
-                const failure = localFailure(error, signal, sharedFailureCodes(false));
+                const failure = localFailure(error, signal, sharedFailureCodes(researching));
                 record({
                   status: "warning",
                   code: "candidate-rejected",

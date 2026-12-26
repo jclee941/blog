@@ -19,7 +19,8 @@
   heartbeat fencing so concurrent runs cannot duplicate or corrupt posts.
 - **Workflows**:
   - `DailyArticleWorkflow` (`blog-daily`): multi-step durable topic selection, Deep Research SSE
-    enrichment (via `cliproxy.jclee.me` with SSE keep-alive), source snapshotting, grounded article
+    enrichment (via `gateway.jclee.me` LiteLLM gateway + `gateway-front` SSE keep-alive), source
+    snapshotting, grounded article
     generation/repair/validation, image generation, D1 publish, and IndexNow/Slack notification.
   - `VisitorsReportWorkflow` (`blog-visitors`): GA4/GSC inspection and nightly Slack report via
     WebCrypto RS256 Service Account auth (returns `credentials-missing` until Google credentials are
@@ -32,7 +33,7 @@
 
 - Non-secret configuration lives in `cloudflare/wrangler.jsonc` (`vars`).
 - Secrets live strictly in Cloudflare Worker Secrets (never committed to Git):
-  - `LLM_API_KEY`: OpenAI-compatible gateway (`cliproxy.jclee.me`) credential.
+  - `LLM_API_KEY`: OpenAI-compatible LiteLLM gateway (`gateway.jclee.me`) virtual key.
   - `DATA_GO_KR_SERVICE_KEY`: Public data portal (`apis.data.go.kr`, `api.odcloud.kr`) key.
   - `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID` (optional `SLACK_THREAD_TS`): alerts, digest, contact
     notifications, and visitor reports.
@@ -48,10 +49,11 @@
   `test` (randomized Bun unit/integration tests against SQLite-backed D1/R2/DO fakes), `build`
   (bundle to `cloudflare/dist/worker.js`), and `deploy:dry-run` (`wrangler deploy --dry-run`).
 - **Admin endpoints** (require `Authorization: Bearer $ADMIN_TOKEN`):
-  - `GET /admin/health`: D1 row counts and credential presence booleans (no secret values).
+  - `GET /admin/health`: D1 row counts, credential presence booleans (no secret values), and
+    non-secret `llm` endpoint/model summary.
   - `GET /admin/inquiries`: list recent `/contact/` inquiries.
-  - `POST /admin/trigger/{feeds,opendata,daily,digest,visitors,probe-deep-research}`: manual run or
-    live Deep Research SSE keep-alive probe.
+  - `POST /admin/trigger/{feeds,opendata,daily,digest,visitors,probe-llm,probe-deep-research}`:
+    manual run or live LLM catalog / Deep Research SSE keep-alive probe.
   - `POST /admin/cache/purge`: purge edge cache entries.
 - **Public parity check**: `cloudflare/scripts/verify-parity.ts` checks homepage, stylesheet,
   `ads.txt`, IndexNow key, `robots.txt`, `wp-sitemap.xml`, RSS feed, `410` gone endpoints, `403`
