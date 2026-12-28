@@ -33,6 +33,7 @@ export interface Env {
   LLM_FALLBACK_MODEL: string;
   DEEP_RESEARCH_MODELS: string;
   LLM_TIMEOUT_MS: string;
+  HTTP_TIMEOUT_MS?: string;
   LLM_STRICT_JSON: string;
   DATA_GO_KR_BASE_URL: string;
   ODCLOUD_BASE_URL: string;

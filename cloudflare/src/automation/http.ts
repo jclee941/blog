@@ -78,9 +78,13 @@ export async function requestBytes(
   policy: RequestPolicy,
   init: RequestInit = {},
 ): Promise<Uint8Array> {
+  if (policy.signal.aborted) {
+    throw new WorkerError("http-timeout-or-cancelled", true);
+  }
   let host = "";
+  let signal: AbortSignal | undefined;
   try {
-    const signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
+    signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
     const original = new URL(url);
     let current = original;
     let response: Response;
@@ -125,8 +129,9 @@ export async function requestBytes(
     return concatBytes(chunks, size);
   } catch (error) {
     if (
-      error instanceof DOMException &&
-      (error.name === "TimeoutError" || error.name === "AbortError")
+      ((error instanceof DOMException || error instanceof Error) &&
+        (error.name === "TimeoutError" || error.name === "AbortError")) ||
+      (!(error instanceof WorkerError) && (policy.signal.aborted || signal?.aborted === true))
     ) {
       throw new WorkerError("http-timeout-or-cancelled", true);
     }
