@@ -19,7 +19,14 @@ const PAGE_SIZE = 500;
 const MAX_PAGES = 10;
 const PROVIDER_OUTAGE = "04";
 const DOCUMENT_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 500;
 const MAX_BYTES = 3_000_000;
+const BLOCK_ORDER: readonly OpenDataBlockName[] = [
+  "housing-schedule",
+  "housing-scores",
+  "loan-didimdol",
+  "loan-jeonse",
+];
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"] as const;
 const LOAN_TERMS = [10, 15, 20, 30] as const;
 const LOAN_INCOMES = [2000, 4000, 6000] as const;
@@ -494,6 +501,55 @@ function parsedRows<T extends z.ZodType>(
   });
 }
 
+function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function withOpenDataRetry<T>(
+  operation: string,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const started = performance.now();
+    try {
+      return await work();
+    } catch (error) {
+      if (
+        signal.aborted ||
+        !(error instanceof WorkerError) ||
+        !error.transient ||
+        attempt === DOCUMENT_ATTEMPTS
+      ) {
+        throw error;
+      }
+      record({
+        status: "warning",
+        code: "opendata-retry",
+        operation,
+        attempt,
+        cause: error.code,
+        ms: Math.round(performance.now() - started),
+      });
+      if (!(await pause(RETRY_DELAY_MS * attempt, signal))) {
+        throw error;
+      }
+    }
+  }
+}
+
 async function fetchRows<T extends z.ZodType>(
   operation: string,
   conditions: Readonly<Record<string, string>>,
@@ -503,16 +559,19 @@ async function fetchRows<T extends z.ZodType>(
   const rows: NonNullable<z.output<T>>[] = [];
   let seen = 0;
   let expected: number | undefined;
+  const opName = operation.split("/").at(-1) ?? operation;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const query = new URLSearchParams({
       page: String(page),
       perPage: String(PAGE_SIZE),
       ...conditions,
     });
-    const body = await request(
-      `${settings.ODCLOUD_BASE_URL.replace(/\/$/, "")}${operation}?${query.toString()}`,
-      { timeout: settings.HTTP_TIMEOUT_MS, maxBytes: MAX_BYTES, signal },
-      { headers: { Authorization: `Infuser ${key}` } },
+    const body = await withOpenDataRetry(opName, signal, () =>
+      request(
+        `${settings.ODCLOUD_BASE_URL.replace(/\/$/, "")}${operation}?${query.toString()}`,
+        { timeout: settings.HTTP_TIMEOUT_MS, maxBytes: MAX_BYTES, signal },
+        { headers: { Authorization: `Infuser ${key}` } },
+      ),
     );
     const answer = PageSchema.parse(JSON.parse(body));
     expected ??= answer.matchCount;
@@ -547,7 +606,8 @@ async function fetchRows<T extends z.ZodType>(
 }
 
 /**
- * Fetch one apis.data.go.kr XML document. Retries up to 3 attempts on `returnReasonCode === "04"`.
+ * Fetch one apis.data.go.kr XML document. Retries up to 3 attempts on transient HTTP/network/timeout
+ * failures and gateway `returnReasonCode === "04"` provider outages.
  */
 export async function fetchOpenDataDocument(
   path: string,
@@ -558,7 +618,8 @@ export async function fetchOpenDataDocument(
   url.searchParams.set("pageNo", "1");
   url.searchParams.set("numOfRows", "100");
   url.searchParams.set("dataType", "XML");
-  for (let attempt = 1; ; attempt++) {
+  const operation = path.split("/").at(-1) ?? path;
+  return withOpenDataRetry(operation, signal, async () => {
     const body = await request(url.href, {
       timeout: settings.HTTP_TIMEOUT_MS,
       maxBytes: MAX_BYTES,
@@ -568,11 +629,11 @@ export async function fetchOpenDataDocument(
     const refusal = RefusalSchema.safeParse(document);
     if (!refusal.success) return document;
     const { returnReasonCode } = refusal.data.OpenAPI_ServiceResponse.cmmMsgHeader;
-    const outage = returnReasonCode === PROVIDER_OUTAGE;
-    if (!outage || attempt === DOCUMENT_ATTEMPTS) {
-      throw new WorkerError(`data-go-kr-refused-${returnReasonCode}`, outage);
-    }
-  }
+    throw new WorkerError(
+      `data-go-kr-refused-${returnReasonCode}`,
+      returnReasonCode === PROVIDER_OUTAGE,
+    );
+  });
 }
 
 const byNotice = (complex: Complex) => ({
@@ -1112,7 +1173,7 @@ async function reportOpenDataOutcomesD1(
             `마지막 성공  ${last === null ? "기록 없음" : koreanTime(last)}`,
             `원인  ${code}`,
             "",
-            `확인  blog-opendata 작업 로그 · ${block}`,
+            `확인  Cloudflare Worker(blog) opendata 로그 · ${block}`,
           ].join("\n"),
         )
         .run();
@@ -1202,12 +1263,42 @@ export async function publishOpenData(
   const today = kstDay(new Date());
   let announced: Promise<Complex[]> | undefined;
   const complexes = () => (announced ??= announcements(today, context));
-  const blocks: readonly [OpenDataBlockName, () => Promise<string>][] = [
+  const housingBlocks: readonly (readonly [OpenDataBlockName, () => Promise<string>])[] = [
     ["housing-schedule", async () => scheduleBlock(await complexes(), today, context)],
     ["housing-scores", async () => scoresBlock(await complexes(), today, context)],
+  ];
+  const loanBlocks: readonly (readonly [OpenDataBlockName, () => Promise<string>])[] = [
     ["loan-didimdol", () => didimdolBlock(today, context)],
     ["loan-jeonse", () => jeonseBlock(today, context)],
   ];
+
+  type BlockOutcome =
+    | { readonly ok: true; readonly changed: boolean; readonly at: number }
+    | { readonly ok: false; readonly code: string; readonly at: number };
+  const outcomes = new Map<OpenDataBlockName, BlockOutcome>();
+
+  const runLane = async (
+    lane: readonly (readonly [OpenDataBlockName, () => Promise<string>])[],
+  ): Promise<void> => {
+    for (const [block, build] of lane) {
+      const started = performance.now();
+      try {
+        const blockHtml = await build();
+        const { changed } = await upsertOpenDataBlock(env.DB, block, blockHtml);
+        outcomes.set(block, { ok: true, changed, at: Date.now() });
+      } catch (error) {
+        const failure = localFailure(error, signal);
+        record({
+          status: "warning",
+          code: "opendata-block-failed",
+          block,
+          cause: failure.code,
+          ms: Math.round(performance.now() - started),
+        });
+        outcomes.set(block, { ok: false, code: failure.code, at: Date.now() });
+      }
+    }
+  };
 
   const published: OpenDataBlockName[] = [];
   const changedBlocks: OpenDataBlockName[] = [];
@@ -1215,18 +1306,22 @@ export async function publishOpenData(
   const observedAt = new Map<string, number>();
 
   try {
-    for (const [block, build] of blocks) {
-      try {
-        const blockHtml = await build();
-        const { changed } = await upsertOpenDataBlock(env.DB, block, blockHtml);
-        published.push(block);
-        if (changed) changedBlocks.push(block);
-      } catch (error) {
-        failed.push({ block, code: localFailure(error, signal).code });
-      }
-      observedAt.set(block, Date.now());
+    const settled = await Promise.allSettled([runLane(housingBlocks), runLane(loanBlocks)]);
+    for (const result of settled) {
+      if (result.status === "rejected") throw result.reason;
     }
   } finally {
+    for (const block of BLOCK_ORDER) {
+      const outcome = outcomes.get(block);
+      if (!outcome) continue;
+      observedAt.set(block, outcome.at);
+      if (outcome.ok) {
+        published.push(block);
+        if (outcome.changed) changedBlocks.push(block);
+      } else {
+        failed.push({ block, code: outcome.code });
+      }
+    }
     try {
       await reportOpenDataOutcomesD1(env.DB, { published, failed }, settings, observedAt);
     } catch (error) {

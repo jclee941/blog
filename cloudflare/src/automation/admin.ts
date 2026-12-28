@@ -423,7 +423,7 @@ async function handleTrigger(job: string, request: Request, env: Env): Promise<R
       return jsonNoStore({ ok: true, job, result });
     }
     case "opendata": {
-      const result = await publishOpenData(env, AbortSignal.timeout(120_000));
+      const result = await publishOpenData(env, AbortSignal.timeout(180_000));
       return jsonNoStore({ ok: true, job, result });
     }
     case "daily": {

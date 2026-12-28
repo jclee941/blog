@@ -46,8 +46,9 @@ const { bodySectionIndices, cutExcerpt, extractMarkdownLinks, renderMarkdownSafe
   await import("../src/automation/markdown");
 const { classify, consumeChatCompletionSse, repairModelArticleOutput } =
   await import("../src/automation/model");
-const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument } =
+const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument, publishOpenData } =
   await import("../src/automation/opendata");
+const { beginRun, runEvents } = await import("../src/automation/runlog");
 const { clearPromptCache, seedPromptForTest } = await import("../src/automation/prompts");
 const { ArticleIdSchema, ArticleSchema, HashSchema, sha256Hex, SourceIdSchema, SourceSchema } =
   await import("../src/automation/schema");
@@ -1080,6 +1081,280 @@ describe("opendata.ts", () => {
       }),
     ).rejects.toMatchObject({ code: "data-go-kr-refused-30", transient: false });
     expect(calls).toBe(1);
+  });
+
+  test("retries transient HTTP timeout, network error, and 503 up to 3 attempts and fails fast on 403 or outer abort", async () => {
+    const settings = makeSettings();
+    const validXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <response><body><item><applyDy>20261229</applyDy></item></body></response>`;
+
+    // 1) Timeout on attempt 1 -> 503 on attempt 2 -> success on attempt 3
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      if (calls === 1) throw new DOMException("The operation timed out.", "TimeoutError");
+      if (calls === 2) return new Response("service unavailable", { status: 503 });
+      return new Response(validXml, { status: 200 });
+    }) as unknown as typeof fetch;
+
+    beginRun();
+    const doc = await fetchOpenDataDocument("/B551408/didimdol-loan-rate/didimdol-info", {
+      settings,
+      signal: AbortSignal.timeout(5_000),
+      key: "test-key",
+    });
+    expect(calls).toBe(3);
+    expect(doc).toHaveProperty("response");
+    expect(runEvents().filter((e) => e.code === "opendata-retry")).toHaveLength(2);
+
+    // 2) 3 consecutive timeouts fail with http-timeout-or-cancelled
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchOpenDataDocument("/B551408/didimdol-loan-rate/didimdol-info", {
+        settings,
+        signal: AbortSignal.timeout(5_000),
+        key: "test-key",
+      }),
+    ).rejects.toMatchObject({ code: "http-timeout-or-cancelled", transient: true });
+    expect(calls).toBe(3);
+
+    // 3) Non-transient HTTP 403 fails immediately without retry
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response("forbidden", { status: 403 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchOpenDataDocument("/B551408/didimdol-loan-rate/didimdol-info", {
+        settings,
+        signal: AbortSignal.timeout(5_000),
+        key: "test-key",
+      }),
+    ).rejects.toMatchObject({ code: "http-403", transient: false });
+    expect(calls).toBe(1);
+
+    // 4) Outer signal already aborted must fail fast without calling fetch or retrying
+    calls = 0;
+    const outer = new AbortController();
+    outer.abort(new DOMException("deadline exceeded", "TimeoutError"));
+    globalThis.fetch = (async () => {
+      calls++;
+      throw new DOMException("aborted", "AbortError");
+    }) as unknown as typeof fetch;
+
+    await expect(
+      fetchOpenDataDocument("/B551408/didimdol-loan-rate/didimdol-info", {
+        settings,
+        signal: outer.signal,
+        key: "test-key",
+      }),
+    ).rejects.toMatchObject({ code: "http-timeout-or-cancelled", transient: true });
+    expect(calls).toBe(0);
+
+    // 5) Outer signal aborted during backoff cancels before attempt 2
+    calls = 0;
+    const midAbort = new AbortController();
+    globalThis.fetch = (async () => {
+      calls++;
+      setTimeout(() => midAbort.abort(new DOMException("cancelled", "AbortError")), 20);
+      throw new TypeError("network socket hang up");
+    }) as unknown as typeof fetch;
+
+    const abortStart = performance.now();
+    await expect(
+      fetchOpenDataDocument("/B551408/didimdol-loan-rate/didimdol-info", {
+        settings,
+        signal: midAbort.signal,
+        key: "test-key",
+      }),
+    ).rejects.toMatchObject({ code: "http-network-or-redirect", transient: true });
+    expect(calls).toBe(1);
+    expect(performance.now() - abortStart).toBeLessThan(400);
+  });
+
+  test("publishOpenData recovers transient didimdol timeout & odcloud 503, preserves block order, and logs failures cleanly", async () => {
+    const { Database } = await import("bun:sqlite");
+    const schemaSql = await Bun.file(
+      new URL("../migrations/0001_initial.sql", import.meta.url),
+    ).text();
+    const sqlite = new Database(":memory:");
+    sqlite.exec(schemaSql);
+    const wrapStmt = (sql: string, params: unknown[] = []) => ({
+      bind(...args: unknown[]) {
+        return wrapStmt(sql, args);
+      },
+      async first<T = unknown>(): Promise<T | null> {
+        return (sqlite.query(sql).get(...(params as never[])) as T | null | undefined) ?? null;
+      },
+      async all<T = unknown>() {
+        return {
+          results: sqlite.query(sql).all(...(params as never[])) as T[],
+          success: true,
+          meta: { changes: 0 },
+        };
+      },
+      async run() {
+        const info = sqlite.query(sql).run(...(params as never[]));
+        return { results: [], success: true, meta: { changes: info.changes } };
+      },
+    });
+    const db = {
+      prepare: (sql: string) => wrapStmt(sql),
+      batch: async (stmts: readonly ReturnType<typeof wrapStmt>[]) =>
+        Promise.all(stmts.map((s) => s.run())),
+    } as unknown as D1Database;
+
+    const didimdolXml = `<response><body><item>
+      <applyDy>20261201</applyDy>
+      <interest_10y_2000>2.85</interest_10y_2000><interest_15y_2000>2.95</interest_15y_2000>
+      <interest_20y_2000>3.05</interest_20y_2000><interest_30y_2000>3.10</interest_30y_2000>
+      <interest_10y_4000>3.20</interest_10y_4000><interest_15y_4000>3.30</interest_15y_4000>
+      <interest_20y_4000>3.40</interest_20y_4000><interest_30y_4000>3.45</interest_30y_4000>
+      <interest_10y_6000>3.55</interest_10y_6000><interest_15y_6000>3.65</interest_15y_6000>
+      <interest_20y_6000>3.75</interest_20y_6000><interest_30y_6000>3.80</interest_30y_6000>
+    </item></body></response>`;
+    const jeonseXml = `<response><body><items><item>
+      <organId>국민은행</organId><bssYmdStart>20261123</bssYmdStart><bssYmdEnd>20261129</bssYmdEnd><interest4_1>3.85</interest4_1>
+    </item></items></body></response>`;
+    const announcementRow = {
+      HOUSE_MANAGE_NO: "2026000001",
+      PBLANC_NO: "2026000001",
+      HOUSE_NM: "테스트 아파트",
+      HOUSE_DTL_SECD_NM: "민영",
+      SUBSCRPT_AREA_CODE_NM: "서울",
+      HSSPLY_ADRES: "서울특별시 강남구 테스트로 1",
+      TOT_SUPLY_HSHLDCO: 100,
+      RCEPT_BGNDE: "2026-12-28",
+      RCEPT_ENDDE: "2026-12-30",
+      PRZWNER_PRESNATN_DE: "2027-01-06",
+    };
+
+    const counts: Record<string, number> = {};
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      counts[url.pathname] = (counts[url.pathname] ?? 0) + 1;
+      const n = counts[url.pathname] ?? 1;
+      if (url.pathname.endsWith("/getAPTLttotPblancDetail")) {
+        if (n === 1) return new Response("bad gateway", { status: 503 });
+        return Response.json({ data: [announcementRow], matchCount: 1, page: 1, currentCount: 1 });
+      }
+      if (url.pathname.endsWith("/getAPTLttotPblancMdl")) {
+        return Response.json({
+          data: [{ HOUSE_TY: "084.94A", LTTOT_TOP_AMOUNT: 85000 }],
+          matchCount: 1,
+          page: 1,
+          currentCount: 1,
+        });
+      }
+      if (url.pathname.endsWith("/getAPTApsPrzwnerStat")) {
+        return Response.json({
+          data: [
+            {
+              STAT_DE: "202611",
+              SUBSCRPT_AREA_CODE_NM: "서울",
+              RESIDE_SECD_NM: "해당지역",
+              LWET_SCORE: 60,
+              MED_SCORE: 65,
+              AVRG_SCORE: 66.5,
+              TOP_SCORE: 74,
+            },
+          ],
+          matchCount: 1,
+          page: 1,
+          currentCount: 1,
+        });
+      }
+      if (url.pathname.endsWith("/didimdol-info")) {
+        if (n === 1) throw new DOMException("timed out", "TimeoutError");
+        return new Response(didimdolXml, { status: 200 });
+      }
+      if (url.pathname.endsWith("/rate-list")) {
+        return new Response(jeonseXml, { status: 200 });
+      }
+      return Response.json({ data: [], matchCount: 0, page: 1, currentCount: 0 });
+    }) as unknown as typeof fetch;
+
+    const env = makeMockEnv({ DB: db, STAGING_MODE: "true" });
+    beginRun();
+    const res = await publishOpenData(env, AbortSignal.timeout(10_000));
+    expect(res.published).toEqual([
+      "housing-schedule",
+      "housing-scores",
+      "loan-didimdol",
+      "loan-jeonse",
+    ]);
+    expect(res.failed).toEqual([]);
+    expect(counts["/B551408/didimdol-loan-rate/didimdol-info"]).toBe(2);
+    expect(counts["/api/ApplyhomeInfoDetailSvc/v1/getAPTLttotPblancDetail"]).toBe(2);
+
+    // Persistent didimdol timeout records failure event and queues Cloudflare Worker alert (not k3s blog-opendata)
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname.endsWith("/didimdol-info")) {
+        throw new DOMException("timed out", "TimeoutError");
+      }
+      if (url.pathname.endsWith("/rate-list")) {
+        return new Response(jeonseXml, { status: 200 });
+      }
+      if (url.pathname.endsWith("/getAPTLttotPblancDetail")) {
+        return Response.json({ data: [announcementRow], matchCount: 1, page: 1, currentCount: 1 });
+      }
+      if (url.pathname.endsWith("/getAPTLttotPblancMdl")) {
+        return Response.json({
+          data: [{ HOUSE_TY: "084.94A", LTTOT_TOP_AMOUNT: 85000 }],
+          matchCount: 1,
+          page: 1,
+          currentCount: 1,
+        });
+      }
+      if (url.pathname.endsWith("/getAPTApsPrzwnerStat")) {
+        return Response.json({
+          data: [
+            {
+              STAT_DE: "202611",
+              SUBSCRPT_AREA_CODE_NM: "서울",
+              RESIDE_SECD_NM: "해당지역",
+              LWET_SCORE: 60,
+              MED_SCORE: 65,
+              AVRG_SCORE: 66.5,
+              TOP_SCORE: 74,
+            },
+          ],
+          matchCount: 1,
+          page: 1,
+          currentCount: 1,
+        });
+      }
+      return Response.json({ data: [], matchCount: 0, page: 1, currentCount: 0 });
+    }) as unknown as typeof fetch;
+
+    beginRun();
+    const failRes = await publishOpenData(env, AbortSignal.timeout(10_000));
+    expect(failRes.published).toEqual(["housing-schedule", "housing-scores", "loan-jeonse"]);
+    expect(failRes.failed).toEqual([{ block: "loan-didimdol", code: "http-timeout-or-cancelled" }]);
+    expect(runEvents().some((e) => e.code === "opendata-block-failed")).toBe(true);
+    const pending = await db
+      .prepare("SELECT block, message FROM opendata_pending_alert WHERE block = ?")
+      .bind("loan-didimdol")
+      .first<{ block: string; message: string }>();
+    expect(pending?.block).toBe("loan-didimdol");
+    expect(pending?.message).toContain("Cloudflare Worker(blog)");
+    expect(pending?.message).not.toContain("blog-opendata");
+  });
+
+  test("parseSettings forwards optional HTTP_TIMEOUT_MS and defaults to 15000", () => {
+    expect(makeSettings().HTTP_TIMEOUT_MS).toBe(15_000);
+    expect(makeSettings({ HTTP_TIMEOUT_MS: "25000" }).HTTP_TIMEOUT_MS).toBe(25_000);
   });
 
   test("extractComplexIndex, competition, and cutoffs work accurately", async () => {

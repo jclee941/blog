@@ -32,7 +32,7 @@ export default {
           await collectFeeds(env.DB, settings, AbortSignal.timeout(120_000));
           break;
         case "40 21,11 * * *":
-          await publishOpenData(env, AbortSignal.timeout(120_000));
+          await publishOpenData(env, AbortSignal.timeout(180_000));
           break;
         case "10 22 * * *":
           await env.DAILY_WORKFLOW.create({ params: {} });
