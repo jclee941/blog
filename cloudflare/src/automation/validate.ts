@@ -1,5 +1,6 @@
+import { WEB_SOURCE_HEADERS } from "./collect";
 import type { SourceConfig, WorkerSettings } from "./env";
-import { request, WorkerError } from "./http";
+import { requestBytes, WorkerError } from "./http";
 import { extractMarkdownLinks } from "./markdown";
 import type { Article } from "./schema";
 import type { CfBlogStore } from "./storage";
@@ -7,6 +8,9 @@ import type { CfBlogStore } from "./storage";
 // Reader-facing text must look like a normal post: no storage identities, hashes or pipeline terms.
 const INTERNAL_TERMS =
   /\b[a-f0-9]{32,}\b|문서 식별자|프롬프트|provenance|sha-?256|content ?hash|source ?id|evidence/i;
+const FUTURE_TOLERANCE_MS = 10 * 60_000;
+const REACHABILITY_ATTEMPTS = 2;
+const REACHABILITY_RETRY_DELAY_MS = 500;
 
 /** Section headings missing a kept source URL, including the introductory prose chunk. */
 export function unlinkedSections(article: Article): readonly string[] {
@@ -71,6 +75,51 @@ export function citationLinks(article: Article): ReadonlySet<string> {
   return links;
 }
 
+function pauseReachability(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function probeCitationUrl(
+  url: string,
+  format: SourceConfig["sources"][number]["format"] | undefined,
+  settings: WorkerSettings,
+  signal: AbortSignal,
+): Promise<void> {
+  const webSource = format === "news" || format === "reference";
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await requestBytes(
+        url,
+        {
+          timeout: settings.HTTP_TIMEOUT_MS,
+          maxBytes: webSource ? settings.NEWS_MAX_BYTES : settings.SOURCE_MAX_BYTES,
+          signal,
+          redirects: "same-domain",
+        },
+        webSource ? { headers: WEB_SOURCE_HEADERS } : {},
+      );
+      return;
+    } catch (error) {
+      const transient = error instanceof WorkerError && error.transient;
+      if (signal.aborted || !transient || attempt >= REACHABILITY_ATTEMPTS) throw error;
+      if (!(await pauseReachability(REACHABILITY_RETRY_DELAY_MS * attempt, signal))) {
+        throw error;
+      }
+    }
+  }
+}
+
 export async function validateArticle(
   article: Article,
   context: {
@@ -84,10 +133,10 @@ export async function validateArticle(
   const formats = new Map(context.config.sources.map((s) => [s.url, s.format]));
   for (const citation of article.sources) {
     if (!formats.has(citation.url)) throw new WorkerError("unsupported-source");
-    const source = await context.store.getSource(citation.sourceId);
+    const source = await context.store.getSource(citation.sourceId, signal);
     if (!source) throw new WorkerError("missing-source");
     const age = Date.now() - Date.parse(source.publishedAt ?? source.fetchedAt);
-    if (age < 0 || age > context.settings.SOURCE_MAX_AGE_HOURS * 3_600_000) {
+    if (age < -FUTURE_TOLERANCE_MS || age > context.settings.SOURCE_MAX_AGE_HOURS * 3_600_000) {
       throw new WorkerError("stale-source");
     }
     if (
@@ -97,16 +146,7 @@ export async function validateArticle(
     }
   }
   for (const url of citationLinks(article)) {
-    const format = formats.get(url);
-    await request(url, {
-      timeout: context.settings.HTTP_TIMEOUT_MS,
-      maxBytes:
-        format === "news" || format === "reference"
-          ? context.settings.NEWS_MAX_BYTES
-          : context.settings.SOURCE_MAX_BYTES,
-      signal,
-      redirects: "same-domain",
-    });
+    await probeCitationUrl(url, formats.get(url), context.settings, signal);
   }
   if (unlinkedSections(article).length) throw new WorkerError("section-without-evidence-link");
   return article;

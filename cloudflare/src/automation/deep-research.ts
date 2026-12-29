@@ -569,7 +569,11 @@ async function runDeepResearchReport(
     if (!model) continue;
     const label = i === 0 ? "deep-research" : `deep-research@${model}`;
     try {
-      return await timed(label, () => streamDeepResearchOnce(model, promptText, settings, signal));
+      return await timed(
+        label,
+        () => streamDeepResearchOnce(model, promptText, settings, signal),
+        signal,
+      );
     } catch (error) {
       signal.throwIfAborted();
       if (i < lastIndex && error instanceof DeepResearchRouteError && error.routeRetryable) {
@@ -770,12 +774,15 @@ export async function enrichWithDeepResearch(
     }
     const failure = workerFailure(error);
     if (!failure) throw error;
-    record({
-      status: "warning",
-      code: "deep-research-skipped",
-      keyword,
-      cause: failure.code,
-    });
+    record(
+      {
+        status: "warning",
+        code: "deep-research-skipped",
+        keyword,
+        cause: failure.code,
+      },
+      signal,
+    );
     return { extraSources: [], brief: null };
   }
 }

@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test --timeout 30000 ./tests",
-    "build": "bun build src/index.ts --target=browser --format=esm --minify --external=cloudflare:workers --outfile=dist/worker.js"
+    "build": "bun build src/index.ts --target=browser --format=esm --minify --external=cloudflare:workers --external=cloudflare:workflows --outfile=dist/worker.js"
   },
   "dependencies": {
     "fast-xml-parser": "5.12.1",

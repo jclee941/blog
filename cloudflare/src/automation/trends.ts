@@ -14,7 +14,7 @@ import { matchingPolicyRelease } from "./policy-release";
 import { record as recordRunEvent } from "./runlog";
 import { HttpUrlSchema } from "./schema";
 import type { Article, ArticleId, Lease, SourceInput } from "./schema";
-import type { CfBlogStore } from "./storage";
+import type { ApprovedArticleSummary, CfBlogStore } from "./storage";
 import { many, parseXml } from "./xml";
 
 const MIN_SOURCES = 2;
@@ -228,15 +228,12 @@ async function recordJobFlag(
   key: string,
   result: string,
 ): Promise<void> {
-  const job = await context.store.claimJob(context.lease, { key, kind: "publish" });
-  if (job.status !== "succeeded") {
-    await context.store.finishJob(context.lease, key, { status: "succeeded", result });
-  }
+  await context.store.recordFlag(context.lease, key, result);
 }
 
 async function covered(
   store: CfBlogStore,
-  approved: readonly Article[],
+  approved: readonly Pick<ApprovedArticleSummary, "title" | "tags">[],
   trend: { readonly keyword: string },
 ): Promise<boolean> {
   const keyword = normalize(trend.keyword);
@@ -284,8 +281,11 @@ export async function screenTopicCandidates(
   id: ArticleId,
 ): Promise<ScreenedTopicsResult> {
   const { store, settings, bucket, signal } = context;
-  const approved = await store.listApproved();
-  const recent = approved.filter((a) => Date.now() - Date.parse(a.publishedAt) <= STORY_WINDOW_MS);
+  const recentCutoff = new Date(Date.now() - STORY_WINDOW_MS).toISOString();
+  const [approved, recent] = await Promise.all([
+    store.listApprovedSummaries(signal),
+    store.listApproved({ since: recentCutoff, signal }),
+  ]);
   const seen = new Set<string>();
   const excluded = new Set<string | null>(settings.TOPIC_EXCLUDE);
   let phaseFailed = false;
@@ -367,13 +367,16 @@ export async function screenTopicCandidates(
     } catch (error) {
       const { code } = localFailure(error, signal, sharedFailureCodes(classifying));
       phaseFailed = true;
-      recordRunEvent({
-        status: "warning",
-        code: "phase-rejected",
-        articleId: id,
-        phase,
-        cause: code,
-      });
+      recordRunEvent(
+        {
+          status: "warning",
+          code: "phase-rejected",
+          articleId: id,
+          phase,
+          cause: code,
+        },
+        signal,
+      );
       return [];
     }
   }
@@ -457,7 +460,7 @@ async function fetchCandidateNews(
       }
     } catch {
       signal.throwIfAborted();
-      recordRunEvent({ status: "warning", code: "official-feed-unavailable" });
+      recordRunEvent({ status: "warning", code: "official-feed-unavailable" }, signal);
     }
   }
 

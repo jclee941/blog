@@ -8,8 +8,11 @@ import { readPrompt } from "./prompts";
 import { record } from "./runlog";
 import { HttpUrlSchema, sha256Hex } from "./schema";
 import type { Article } from "./schema";
+import { withR2Retry } from "./storage";
 
 const TRANSIENT_IMAGE_ATTEMPTS = 2;
+const TRANSIENT_IMAGE_BACKOFF_MS = 2_000;
+const PER_IMAGE_TIMEOUT_CAP_MS = 90_000;
 const MAX_SECTION_EXCERPT_CHARS = 180;
 const BODY_ROLES = ["body", "body-2"] as const;
 type Role = "featured" | (typeof BODY_ROLES)[number];
@@ -218,12 +221,16 @@ async function generateOrReuseImage(
     stage = "upload";
     const filenameBase = article.slug || mediaSlug;
     const r2Key = `wp-content/uploads/cf/${filenameBase}-${role}.webp`;
-    await context.env.MEDIA.put(r2Key, webpBytes, {
-      httpMetadata: {
-        contentType: "image/webp",
-        cacheControl: "public, max-age=31536000, immutable",
-      },
-    });
+    await withR2Retry(
+      () =>
+        context.env.MEDIA.put(r2Key, webpBytes, {
+          httpMetadata: {
+            contentType: "image/webp",
+            cacheControl: "public, max-age=31536000, immutable",
+          },
+        }),
+      context.signal,
+    );
 
     const siteUrl = context.settings.SITE_URL.replace(/\/$/, "");
     const sourceUrl = `${siteUrl}/${r2Key}`;
@@ -253,15 +260,33 @@ async function generateOrReuseImage(
     };
   } catch (error) {
     if (context.signal.aborted || (context.updating && stage === "lookup")) throw error;
-    record({
-      status: "warning",
-      code: `article-image-${stage}-failed`,
-      articleId: article.id,
-      role,
-      cause: workerFailure(error, "invalid-image-response")?.code ?? "image-processing-failed",
-    });
+    record(
+      {
+        status: "warning",
+        code: `article-image-${stage}-failed`,
+        articleId: article.id,
+        role,
+        cause: workerFailure(error, "invalid-image-response")?.code ?? "image-processing-failed",
+      },
+      context.signal,
+    );
     return undefined;
   }
+}
+
+function pauseImage(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 async function requestImageBytes(
@@ -277,6 +302,7 @@ async function requestImageBytes(
     } catch (error) {
       const transient = error instanceof WorkerError && error.transient;
       if (signal.aborted || !transient || attempt >= TRANSIENT_IMAGE_ATTEMPTS) throw error;
+      if (!(await pauseImage(TRANSIENT_IMAGE_BACKOFF_MS * attempt, signal))) throw error;
     }
   }
 }
@@ -305,19 +331,26 @@ async function generateImageBytesOnce(
       }
     : { model, n: 1, size: "1536x1024", prompt };
 
-  const response = await timed(call, () =>
-    request(
-      url.href,
-      { timeout: settings.LLM_TIMEOUT_MS, maxBytes: 32_000_000, signal },
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${settings.LLM_API_KEY}`,
-          "Content-Type": "application/json",
+  const response = await timed(
+    call,
+    () =>
+      request(
+        url.href,
+        {
+          timeout: Math.min(settings.LLM_TIMEOUT_MS, PER_IMAGE_TIMEOUT_CAP_MS),
+          maxBytes: 32_000_000,
+          signal,
         },
-        body: JSON.stringify(body),
-      },
-    ),
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${settings.LLM_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      ),
+    signal,
   );
 
   const payload: unknown = JSON.parse(response);

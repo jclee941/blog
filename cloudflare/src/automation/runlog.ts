@@ -25,15 +25,25 @@ export type RunEvent = z.infer<typeof RunEventSchema>;
 export type RunRecord = z.infer<typeof RunSchema>;
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_COLLECTOR_EVENTS = 500;
 
 export class RunCollector {
   private readonly items: RunEvent[] = [];
 
   record(event: RunEvent & Readonly<Record<string, unknown>>): void {
     const line = JSON.stringify(event);
-    if (event.status === "warning") console.warn(line);
-    else console.error(line);
+    if (
+      event.status === "warning" ||
+      (event.status === "timing" && event.outcome !== undefined && event.outcome !== "ok")
+    ) {
+      console.warn(line);
+    } else {
+      console.log(line);
+    }
     this.items.push(RunEventSchema.parse(event));
+    if (this.items.length > MAX_COLLECTOR_EVENTS) {
+      this.items.splice(0, this.items.length - MAX_COLLECTOR_EVENTS);
+    }
   }
 
   events(): readonly RunEvent[] {
@@ -46,6 +56,7 @@ export class RunCollector {
 }
 
 let activeCollector = new RunCollector();
+const signalCollectors = new WeakMap<AbortSignal, RunCollector>();
 
 export function beginRun(collector?: RunCollector): RunCollector {
   activeCollector = collector ?? new RunCollector();
@@ -53,19 +64,40 @@ export function beginRun(collector?: RunCollector): RunCollector {
   return activeCollector;
 }
 
-export function currentCollector(): RunCollector {
-  return activeCollector;
+/** Bind an isolated RunCollector to an AbortSignal so concurrent requests never share run events. */
+export function bindRunCollector(
+  signal: AbortSignal,
+  collector = new RunCollector(),
+): RunCollector {
+  signalCollectors.set(signal, collector);
+  return collector;
+}
+
+export function currentCollector(signal?: AbortSignal): RunCollector {
+  return (signal ? signalCollectors.get(signal) : undefined) ?? activeCollector;
 }
 
 export function record(
   event: RunEvent & Readonly<Record<string, unknown>>,
-  collector?: RunCollector,
+  target?: RunCollector | AbortSignal,
 ): void {
-  (collector ?? activeCollector).record(event);
+  const collector =
+    target instanceof RunCollector
+      ? target
+      : target !== undefined
+        ? currentCollector(target)
+        : activeCollector;
+  collector.record(event);
 }
 
-export function runEvents(collector?: RunCollector): readonly RunEvent[] {
-  return (collector ?? activeCollector).events();
+export function runEvents(target?: RunCollector | AbortSignal): readonly RunEvent[] {
+  const collector =
+    target instanceof RunCollector
+      ? target
+      : target !== undefined
+        ? currentCollector(target)
+        : activeCollector;
+  return collector.events();
 }
 
 export async function saveRunToD1(

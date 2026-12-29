@@ -7,6 +7,8 @@ const PRODUCTION_HOST = "blog.jclee.me";
 const GSC_SITEMAP_STATE_KEY = "blog_gsc_sitemap_state";
 const GSC_SITEMAP_COOLDOWN_SEC = 600;
 const INDEXNOW_OPTION_KEY = "indexnow_key";
+const INDEXNOW_SHARED_ENDPOINT = "https://api.indexnow.org/indexnow";
+const INDEXNOW_BING_FALLBACK = "https://www.bing.com/indexnow";
 
 async function resolveIndexNowKey(env: Env): Promise<string | null> {
   const fromEnv = env.INDEXNOW_KEY?.trim();
@@ -17,7 +19,17 @@ async function resolveIndexNowKey(env: Env): Promise<string | null> {
   if (!row) return null;
   try {
     const parsed: unknown = JSON.parse(row.value_json);
-    return typeof parsed === "string" && parsed.trim() ? parsed.trim() : null;
+    if (typeof parsed === "string" && parsed.trim()) return parsed.trim();
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "key" in parsed &&
+      typeof parsed.key === "string" &&
+      parsed.key.trim()
+    ) {
+      return parsed.key.trim();
+    }
+    return null;
   } catch {
     return null;
   }
@@ -92,29 +104,52 @@ export async function pingIndexNow(
   const keyLocation = `${siteUrl}/${key}.txt`;
   const targets = buildIndexNowTargets(siteUrl, urls, includeHome);
 
+  const postIndexNow = async (
+    endpoint: string,
+    urlList: readonly string[],
+  ): Promise<{ readonly ok: boolean; readonly status: number }> => {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ host, key, keyLocation, urlList }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+    });
+    await response.body?.cancel();
+    return { ok: response.status === 200 || response.status === 202, status: response.status };
+  };
+
   for (const [endpoint, urlList] of Object.entries(targets)) {
     try {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ host, key, keyLocation, urlList }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-      });
-      await response.body?.cancel();
-      if (response.status !== 200 && response.status !== 202) {
-        record({
-          status: "warning",
-          code: "indexnow-ping-failed",
-          cause: `${new URL(endpoint).hostname}:${context}:http-${response.status}`,
-        });
+      let result = await postIndexNow(endpoint, urlList);
+      let reportedEndpoint = endpoint;
+      if (
+        !result.ok &&
+        endpoint === INDEXNOW_SHARED_ENDPOINT &&
+        (result.status === 429 || result.status >= 500)
+      ) {
+        result = await postIndexNow(INDEXNOW_BING_FALLBACK, urlList);
+        reportedEndpoint = INDEXNOW_BING_FALLBACK;
+      }
+      if (!result.ok) {
+        record(
+          {
+            status: "warning",
+            code: "indexnow-ping-failed",
+            cause: `${new URL(reportedEndpoint).hostname}:${context}:http-${result.status}`,
+          },
+          signal,
+        );
       }
     } catch (error) {
       if (signal.aborted) throw error;
-      record({
-        status: "warning",
-        code: "indexnow-ping-failed",
-        cause: `${new URL(endpoint).hostname}:${context}`,
-      });
+      record(
+        {
+          status: "warning",
+          code: "indexnow-ping-failed",
+          cause: `${new URL(endpoint).hostname}:${context}`,
+        },
+        signal,
+      );
     }
   }
 }
@@ -248,7 +283,10 @@ export async function submitGscSitemap(
       retries: (entry?.retries ?? 0) + 1,
     },
   });
-  record({ status: "warning", code: "gsc-sitemap-submit-failed", cause: `${path}:${errTag}` });
+  record(
+    { status: "warning", code: "gsc-sitemap-submit-failed", cause: `${path}:${errTag}` },
+    signal,
+  );
   return { status: "failed", code: statusCode };
 }
 

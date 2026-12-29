@@ -1,17 +1,22 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import { NonRetryableError } from "cloudflare:workflows";
 import { z } from "zod";
 import type { Env } from "../types";
-import { kstDay, sendSlack, slackChannel } from "./alerts";
+import { kstDay, reportOutcome, sendSlack, slackChannel } from "./alerts";
+import { classifyFailureCode } from "./daily-workflow";
 import { getGscSitemapsStatus, getGscSitemapSubmitState } from "./discovery";
 import { parseSettings } from "./env";
 import { getGoogleAccessToken, hasGoogleCredentials } from "./google-auth";
+import { WorkerError } from "./http";
+import { saveRunToD1 } from "./runlog";
 import { UNINDEXED_CATEGORIES } from "./schema";
 
 const INSPECTION_BUDGET = 10;
 const BLOG_TOOL_CLICK_START = "2026-12-01";
 const COHORT_OPTION_KEY = "blog_visibility_cohort_v1";
 const FIRST_28_OPTION_KEY = "blog_visibility_first_28_days";
+const VISITORS_SENT_DAY_KEY = "blog_visitors_report_sent_day";
 
 const Ga4ResponseSchema = z.object({
   rows: z
@@ -206,6 +211,13 @@ async function runGa4Report(
   });
   if (!response.ok) {
     await response.body?.cancel();
+    console.warn(
+      JSON.stringify({
+        status: "warning",
+        code: "ga4-report-failed",
+        cause: `http-${response.status}`,
+      }),
+    );
     return null;
   }
   const parsed = Ga4ResponseSchema.safeParse(await response.json());
@@ -379,6 +391,13 @@ async function querySearchAnalytics(
   });
   if (!response.ok) {
     await response.body?.cancel();
+    console.warn(
+      JSON.stringify({
+        status: "warning",
+        code: "gsc-query-failed",
+        cause: `http-${response.status}`,
+      }),
+    );
     return null;
   }
   const parsed = GscSearchResponseSchema.safeParse(await response.json());
@@ -518,6 +537,14 @@ async function inspectUrls(
       );
       if (!response.ok) {
         await response.body?.cancel();
+        console.warn(
+          JSON.stringify({
+            status: "warning",
+            code: "gsc-inspect-failed",
+            url,
+            cause: `http-${response.status}`,
+          }),
+        );
         continue;
       }
       const parsed = UrlInspectionResponseSchema.safeParse(await response.json());
@@ -529,8 +556,16 @@ async function inspectUrls(
           lastCrawlTime: status.lastCrawlTime ?? null,
         };
       }
-    } catch {
-      if (signal.aborted) throw new Error("aborted");
+    } catch (error) {
+      if (signal.aborted) throw new Error("aborted", { cause: error });
+      console.warn(
+        JSON.stringify({
+          status: "warning",
+          code: "gsc-inspect-failed",
+          url,
+          cause: error instanceof Error ? error.name : "inspect-error",
+        }),
+      );
     }
   }
   return results;
@@ -1011,12 +1046,6 @@ export async function runVisitorsReport(
     }
   }
 
-  const reportText = lines.join("\n").slice(0, 3900);
-  const target = slackChannel(settings);
-  if (!gaError && !dryRun && target) {
-    await sendSlack(target, reportText, settings);
-  }
-
   if (!gaError && !dryRun && fixedWindow?.received) {
     await env.DB.prepare(
       `INSERT INTO kv_options (key, value_json, updated_at)
@@ -1025,6 +1054,41 @@ export async function runVisitorsReport(
     )
       .bind(FIRST_28_OPTION_KEY, JSON.stringify(fixedWindow), Math.floor(Date.now() / 1000))
       .run();
+  }
+
+  const reportText = lines.join("\n").slice(0, 3900);
+  const target = slackChannel(settings);
+  if (!gaError && !dryRun && target) {
+    const sentRow = await env.DB.prepare("SELECT value_json FROM kv_options WHERE key = ?")
+      .bind(VISITORS_SENT_DAY_KEY)
+      .first<{ value_json: string }>();
+    let alreadySentToday = false;
+    if (sentRow) {
+      try {
+        alreadySentToday = JSON.parse(sentRow.value_json) === today;
+      } catch {
+        alreadySentToday = false;
+      }
+    }
+    if (!alreadySentToday) {
+      await sendSlack(target, reportText, settings);
+      await env.DB.prepare(
+        `INSERT INTO kv_options (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+        .bind(VISITORS_SENT_DAY_KEY, JSON.stringify(today), Math.floor(Date.now() / 1000))
+        .run()
+        .catch((err) => {
+          console.warn(
+            JSON.stringify({
+              status: "warning",
+              code: "visitors-sent-marker-failed",
+              cause: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        });
+    }
   }
 
   return {
@@ -1045,14 +1109,78 @@ export class VisitorsReportWorkflow extends WorkflowEntrypoint<Env, VisitorsWork
     event: Readonly<WorkflowEvent<VisitorsWorkflowParams>>,
     step: WorkflowStep,
   ): Promise<VisitorsReportResult> {
+    const startedAt =
+      event.timestamp instanceof Date && Number.isFinite(event.timestamp.getTime())
+        ? event.timestamp.getTime()
+        : Date.now();
     const dryRun = Boolean(event.payload?.dryRun);
-    return step.do(
-      "run-visitors-report",
-      {
-        retries: { limit: 2, delay: "30 seconds", backoff: "exponential" },
-        timeout: "5 minutes",
-      },
-      async () => runVisitorsReport(this.env, AbortSignal.timeout(270_000), dryRun),
-    );
+    const settings = parseSettings(this.env);
+    try {
+      const result = await step.do(
+        "run-visitors-report",
+        {
+          retries: { limit: 2, delay: "30 seconds", backoff: "exponential" },
+          timeout: "5 minutes",
+        },
+        async () => {
+          try {
+            return await runVisitorsReport(this.env, AbortSignal.timeout(270_000), dryRun);
+          } catch (error) {
+            if (error instanceof WorkerError && !error.transient) {
+              throw Object.assign(new NonRetryableError(`WorkerError: ${error.code}`), {
+                code: error.code,
+              });
+            }
+            throw error;
+          }
+        },
+      );
+      if (!dryRun) {
+        await step
+          .do("record-visitors-outcome", async () => {
+            await saveRunToD1(this.env.DB, {
+              at: new Date().toISOString(),
+              command: "visitors",
+              status: result.status === "credentials-missing" ? "skipped" : "succeeded",
+              ...(result.status !== "succeeded" ? { code: result.status } : {}),
+              ms: Math.max(0, Date.now() - startedAt),
+              events: [],
+            });
+            if (result.status === "succeeded") {
+              await reportOutcome(this.env.DB, "visitors", { ok: true }, settings);
+            } else if (result.status === "partial") {
+              await reportOutcome(
+                this.env.DB,
+                "visitors",
+                { ok: false, code: "ga4-report-failed" },
+                settings,
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+      return result;
+    } catch (error) {
+      if (!dryRun) {
+        const classified = classifyFailureCode(error);
+        const code = classified === "worker-operational-failure" ? "visitors-failed" : classified;
+        await step
+          .do("record-visitors-failure", async () => {
+            await saveRunToD1(this.env.DB, {
+              at: new Date().toISOString(),
+              command: "visitors",
+              status: "failed",
+              code,
+              ms: Math.max(0, Date.now() - startedAt),
+              events: [],
+            }).catch(() => undefined);
+            await reportOutcome(this.env.DB, "visitors", { ok: false, code }, settings).catch(
+              () => undefined,
+            );
+          })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
   }
 }

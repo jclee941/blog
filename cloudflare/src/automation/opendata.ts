@@ -478,16 +478,24 @@ export function cutoffs(rows: readonly ScoreRow[]): Cutoffs | null {
   };
 }
 
-function warnRejected(operation: string, received: number, used: number): void {
+function warnRejected(
+  operation: string,
+  received: number,
+  used: number,
+  signal?: AbortSignal,
+): void {
   if (used < received) {
-    record({
-      status: "warning",
-      code: "opendata-invalid-rows",
-      operation: operation.split("/").at(-1),
-      received,
-      used,
-      rejected: received - used,
-    });
+    record(
+      {
+        status: "warning",
+        code: "opendata-invalid-rows",
+        operation: operation.split("/").at(-1),
+        received,
+        used,
+        rejected: received - used,
+      },
+      signal,
+    );
   }
 }
 
@@ -535,14 +543,17 @@ async function withOpenDataRetry<T>(
       ) {
         throw error;
       }
-      record({
-        status: "warning",
-        code: "opendata-retry",
-        operation,
-        attempt,
-        cause: error.code,
-        ms: Math.round(performance.now() - started),
-      });
+      record(
+        {
+          status: "warning",
+          code: "opendata-retry",
+          operation,
+          attempt,
+          cause: error.code,
+          ms: Math.round(performance.now() - started),
+        },
+        signal,
+      );
       if (!(await pause(RETRY_DELAY_MS * attempt, signal))) {
         throw error;
       }
@@ -588,7 +599,7 @@ async function fetchRows<T extends z.ZodType>(
       break;
     }
     if (seen === expected) {
-      warnRejected(operation, seen, rows.length);
+      warnRejected(operation, seen, rows.length, signal);
       if (
         rows.length < seen &&
         (operation === APPLYHOME.announcements ||
@@ -601,7 +612,7 @@ async function fetchRows<T extends z.ZodType>(
     }
     if (answer.data.length !== PAGE_SIZE) break;
   }
-  warnRejected(operation, seen, rows.length);
+  warnRejected(operation, seen, rows.length, signal);
   throw new WorkerError("opendata-incomplete", true);
 }
 
@@ -1013,7 +1024,7 @@ async function didimdolBlock(today: Day, context: OpenDataContext): Promise<stri
     await fetchOpenDataDocument(HOUSING_FINANCE.didimdol, context),
   ).response.body;
   const valid = parsedRows(item, DidimdolRowSchema);
-  warnRejected(HOUSING_FINANCE.didimdol, item.length, valid.length);
+  warnRejected(HOUSING_FINANCE.didimdol, item.length, valid.length, context.signal);
   const [newest] = valid
     .filter((row) => row.applyDy <= today)
     .sort((a, b) => b.applyDy.localeCompare(a.applyDy));
@@ -1042,7 +1053,7 @@ async function jeonseBlock(today: Day, context: OpenDataContext): Promise<string
   const { item } = JeonseSchema.parse(await fetchOpenDataDocument(HOUSING_FINANCE.jeonse, context))
     .response.body.items;
   const valid = parsedRows(item, JeonseRowSchema);
-  warnRejected(HOUSING_FINANCE.jeonse, item.length, valid.length);
+  warnRejected(HOUSING_FINANCE.jeonse, item.length, valid.length, context.signal);
   const eligible = valid.flatMap((row) => {
     const rate = row.interest4_1;
     return row.bssYmdEnd <= today && rate !== null && rate > 0 && rate <= 30
@@ -1288,13 +1299,16 @@ export async function publishOpenData(
         outcomes.set(block, { ok: true, changed, at: Date.now() });
       } catch (error) {
         const failure = localFailure(error, signal);
-        record({
-          status: "warning",
-          code: "opendata-block-failed",
-          block,
-          cause: failure.code,
-          ms: Math.round(performance.now() - started),
-        });
+        record(
+          {
+            status: "warning",
+            code: "opendata-block-failed",
+            block,
+            cause: failure.code,
+            ms: Math.round(performance.now() - started),
+          },
+          signal,
+        );
         outcomes.set(block, { ok: false, code: failure.code, at: Date.now() });
       }
     }

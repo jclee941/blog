@@ -5,9 +5,9 @@ import { purgeEdgeCache } from "./discovery";
 import { parseSettings } from "./env";
 import { WorkerError } from "./http";
 import type { PostBody } from "./markdown";
-import { beginRun, pruneRunsInD1, saveRunToD1 } from "./runlog";
+import { bindRunCollector, pruneRunsInD1, saveRunToD1 } from "./runlog";
 import { CATEGORY_NAMES, escapeHtml, StorageError } from "./schema";
-import type { Article } from "./schema";
+import type { Article, Lease } from "./schema";
 import { CfBlogStore, WriterLockClient } from "./storage";
 import { trendPick } from "./trends";
 
@@ -73,7 +73,7 @@ export function renderDigestHtml(day: string, entries: readonly DigestEntry[]): 
 export async function publishDigest(
   env: Env,
   day = kstDay(new Date()),
-  _signal?: AbortSignal,
+  signal: AbortSignal = AbortSignal.timeout(120_000),
 ): Promise<{
   readonly status: "succeeded" | "skipped";
   readonly postId?: number;
@@ -81,37 +81,43 @@ export async function publishDigest(
   readonly articles?: number;
 }> {
   const started = Date.now();
-  beginRun();
+  const collector = bindRunCollector(signal);
   const settings = parseSettings(env);
   const store = new CfBlogStore(env.DB, env.MEDIA);
   const lock = new WriterLockClient(env.WRITER_LOCK);
   const key = `digest:${day}`;
-  const lease = await lock.acquire(key, 120_000);
+  let lease: Lease | null = null;
   let claimed = false;
 
   try {
+    lease = await lock.acquire(key, 120_000);
+
     const existingJob = await store.getJob(key);
     if (existingJob?.status === "succeeded") {
-      const parsed = parseExistingDigestResult(existingJob.result ?? "");
-      await finalizeDigestEvening(env, day, settings);
-      return parsed;
+      return parseExistingDigestResult(existingJob.result ?? "");
     }
 
     const job = await store.claimJob(lease, { key, kind: "publish" });
     if (job.status === "succeeded") {
-      const parsed = parseExistingDigestResult(job.result ?? "");
-      await finalizeDigestEvening(env, day, settings);
-      return parsed;
+      return parseExistingDigestResult(job.result ?? "");
     }
     claimed = true;
 
-    const approved = await store.listApproved();
+    const dayStartMs = Date.parse(`${day}T00:00:00+09:00`);
+    const dayStartUtc = new Date(dayStartMs).toISOString();
+    const nextDayStartUtc = new Date(dayStartMs + 86_400_000).toISOString();
+    const approved = await store.listApproved({
+      since: dayStartUtc,
+      untilExclusive: nextDayStartUtc,
+      signal,
+    });
     const todayArticles = approved
       .filter((a) => kstDay(a.publishedAt) === day)
       .sort((a, b) => a.publishedAt.localeCompare(b.publishedAt));
 
     const entries: DigestEntry[] = [];
     for (const article of todayArticles) {
+      signal.throwIfAborted();
       const postId = await store.getArticlePostId(article.id);
       if (postId === null) continue;
       const postRow = await env.DB.prepare(
@@ -142,8 +148,9 @@ export async function publishDigest(
         status: "skipped",
         code: "too-few-articles",
         ms: Date.now() - started,
+        events: collector.events(),
       });
-      await finalizeDigestEvening(env, day, settings);
+      await finalizeDigestEvening(env, day, settings, signal);
       await reportOutcome(env.DB, "digest", { ok: true }, settings);
       return skipped;
     }
@@ -167,8 +174,9 @@ export async function publishDigest(
       status: "succeeded",
       post: postId,
       ms: Date.now() - started,
+      events: collector.events(),
     });
-    await finalizeDigestEvening(env, day, settings);
+    await finalizeDigestEvening(env, day, settings, signal);
     await reportOutcome(env.DB, "digest", { ok: true }, settings);
     return { status: "succeeded", postId, articles: entries.length };
   } catch (error) {
@@ -178,7 +186,7 @@ export async function publishDigest(
         : error instanceof StorageError
           ? `storage-${error.code}`
           : "digest-failed";
-    if (claimed) {
+    if (claimed && lease) {
       await store
         .finishJob(lease, key, { status: "retryable", error: code })
         .catch(() => undefined);
@@ -189,11 +197,14 @@ export async function publishDigest(
       status: "failed",
       code,
       ms: Date.now() - started,
+      events: collector.events(),
     }).catch(() => undefined);
     await reportOutcome(env.DB, "digest", { ok: false, code }, settings).catch(() => undefined);
     throw error;
   } finally {
-    await lock.release(lease).catch(() => undefined);
+    if (lease) {
+      await lock.release(lease).catch(() => undefined);
+    }
   }
 }
 
@@ -201,9 +212,10 @@ async function finalizeDigestEvening(
   env: Env,
   day: string,
   settings: ReturnType<typeof parseSettings>,
+  signal?: AbortSignal,
 ): Promise<void> {
   await pruneRunsInD1(env.DB).catch(() => undefined);
-  await reportRuns(env.DB, day, settings).catch((error) => {
+  await reportRuns(env.DB, day, settings, signal).catch((error) => {
     console.error(
       "Evening run summary failed:",
       error instanceof Error ? error.message : String(error),

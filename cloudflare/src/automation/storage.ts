@@ -1,21 +1,102 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import type { Env } from "../types";
+import { WorkerError } from "./http";
 import {
+  ArticleIdSchema,
   ArticleSchema,
   HashSchema,
   LeaseSchema,
+  SlugSchema,
   SourceIdSchema,
   SourceInputSchema,
   SourceSchema,
   StorageError,
+  TimestampSchema,
   sha256Hex,
 } from "./schema";
-import type { Article, ArticleId, Lease, Source, SourceId } from "./schema";
+import type { Article, ArticleId, Hash, Lease, Source, SourceId } from "./schema";
 import type { PostBody } from "./markdown";
 
 const DEFAULT_LEASE_TTL_MS = 180_000;
 const LOCK_DO_NAME = "writer-lock-singleton";
+const R2_MAX_ATTEMPTS = 3;
+const R2_RETRY_BASE_MS = 200;
+const R2_CONCURRENCY = 12;
+const CLOCK_SKEW_TOLERANCE_MS = 60_000;
+const APPROVED_INDEX_KEY_PREFIX = "approved_article_index_v1:";
+
+const TRANSIENT_STORAGE_RE =
+  /internal error|please try again|\(10001\)|temporarily unavailable|timeout|timed out|overloaded|SQLITE_BUSY|database is locked|network|econnreset|fetch failed|connection (?:lost|reset)|reset because its code was updated|\b50[0234]\b/i;
+
+export function isTransientStorageError(error: unknown): boolean {
+  if (error instanceof StorageError) {
+    return error.code === "busy" || error.code === "lease-lost";
+  }
+  if (error instanceof WorkerError) return error.transient;
+  if (error instanceof z.ZodError || error instanceof SyntaxError) return false;
+  if (error instanceof Error) {
+    return TRANSIENT_STORAGE_RE.test(error.message);
+  }
+  return false;
+}
+
+function pauseStorage(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Retry transient R2 errors (e.g. error 10001) with short exponential backoff while respecting AbortSignal. */
+export async function withR2Retry<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await work();
+    } catch (error) {
+      if (signal?.aborted || !isTransientStorageError(error) || attempt >= R2_MAX_ATTEMPTS) {
+        throw error;
+      }
+      if (!(await pauseStorage(R2_RETRY_BASE_MS * attempt * attempt, signal))) {
+        throw error;
+      }
+    }
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+  signal?: AbortSignal,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const run = async (): Promise<void> => {
+    for (;;) {
+      signal?.throwIfAborted();
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      const item = items[index];
+      if (item === undefined) return;
+      results[index] = await worker(item);
+    }
+  };
+  const limit = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: limit }, () => run()));
+  return results;
+}
 
 export type LockAcquireResult =
   | { readonly ok: true; readonly token: Lease; readonly expiresAt: number }
@@ -184,7 +265,17 @@ export class WriterLockClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ owner, ttlMs }),
     });
-    const data = LockAcquireResultSchema.parse(await res.json());
+    if (!res.ok && res.status !== 409) {
+      await res.body?.cancel();
+      throw new StorageError("busy", `Writer lock acquire HTTP ${res.status}`);
+    }
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      throw new StorageError("busy", "Writer lock acquire returned non-JSON response");
+    }
+    const data = LockAcquireResultSchema.parse(raw);
     if (!data.ok) {
       throw new StorageError("busy", `Writer lock held by ${data.owner}`);
     }
@@ -197,18 +288,29 @@ export class WriterLockClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token, ttlMs }),
     });
-    const data = LockHeartbeatResultSchema.parse(await res.json());
+    if (!res.ok && res.status !== 409) {
+      await res.body?.cancel();
+      throw new StorageError("busy", `Writer lock heartbeat HTTP ${res.status}`);
+    }
+    let raw: unknown;
+    try {
+      raw = await res.json();
+    } catch {
+      throw new StorageError("busy", "Writer lock heartbeat returned non-JSON response");
+    }
+    const data = LockHeartbeatResultSchema.parse(raw);
     if (!data.ok) {
       throw new StorageError("lease-lost", "Writer lease expired or lost");
     }
   }
 
   async release(token: Lease): Promise<void> {
-    await this.stub().fetch("https://writer-lock.internal/release", {
+    const res = await this.stub().fetch("https://writer-lock.internal/release", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token }),
     });
+    await res.body?.cancel();
   }
 }
 
@@ -245,6 +347,45 @@ const OutcomeSchema = z
 export type JobOutcome = z.infer<typeof OutcomeSchema>;
 
 const RevisionRowSchema = z.object({ revision: HashSchema, r2_key: z.string() });
+const ArticleIndexRowSchema = z.object({
+  id: ArticleIdSchema,
+  slug: SlugSchema,
+  revision: HashSchema,
+  r2_key: z.string(),
+  published_at: TimestampSchema,
+});
+
+const ApprovedSummarySchema = z
+  .strictObject({
+    id: ArticleIdSchema,
+    slug: SlugSchema,
+    revision: HashSchema,
+    publishedAt: TimestampSchema,
+    title: z.string(),
+    tags: z.array(z.string()).readonly(),
+    sourceIds: z.array(SourceIdSchema).readonly(),
+  })
+  .readonly();
+export type ApprovedArticleSummary = z.infer<typeof ApprovedSummarySchema>;
+
+const ApprovedSummaryShardSchema = z.record(z.string(), ApprovedSummarySchema);
+
+function summaryShardKey(publishedAt: string): string {
+  const year = /^\d{4}/.exec(publishedAt)?.[0] ?? "other";
+  return `${APPROVED_INDEX_KEY_PREFIX}${year}`;
+}
+
+function summarizeArticle(article: Article, revision: Hash): ApprovedArticleSummary {
+  return {
+    id: article.id,
+    slug: article.slug,
+    revision,
+    publishedAt: article.publishedAt,
+    title: article.title,
+    tags: [...article.tags],
+    sourceIds: article.sources.map((s) => s.sourceId),
+  };
+}
 
 function assertNever(value: never): never {
   throw new StorageError("invalid-transition", `Unknown variant: ${String(value)}`);
@@ -285,17 +426,21 @@ export class CfBlogStore {
 
   // --- Sources ---
 
-  async saveSource(input: unknown): Promise<Source> {
+  async saveSource(input: unknown, signal?: AbortSignal): Promise<Source> {
     const source = SourceInputSchema.parse(input);
     const contentHash = await sha256Hex(source.content);
     const id = SourceIdSchema.parse(await sha256Hex(`${source.url}\n${contentHash}`));
-    const existing = await this.getSource(id);
+    const existing = await this.getSource(id, signal);
     if (existing) return existing;
     const snapshot = SourceSchema.parse({ ...source, id, contentHash });
     const r2Key = `data/sources/${id}.json`;
-    await this.media.put(r2Key, JSON.stringify(snapshot), {
-      httpMetadata: { contentType: "application/json; charset=utf-8" },
-    });
+    await withR2Retry(
+      () =>
+        this.media.put(r2Key, JSON.stringify(snapshot), {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+        }),
+      signal,
+    );
     await this.db
       .prepare(
         `INSERT OR IGNORE INTO sources (id, url, content_hash, title, fetched_at, published_at, r2_key)
@@ -306,15 +451,17 @@ export class CfBlogStore {
     return snapshot;
   }
 
-  async getSource(id: SourceId): Promise<Source | null> {
+  async getSource(id: SourceId, signal?: AbortSignal): Promise<Source | null> {
     const row = await this.db
       .prepare("SELECT id, r2_key FROM sources WHERE id = ?")
       .bind(id)
       .first<{ id: string; r2_key: string }>();
     if (!row) return null;
-    const obj = await this.media.get(row.r2_key);
-    if (!obj) throw new StorageError("missing", `Source snapshot missing in R2: ${row.r2_key}`);
-    const raw = await obj.text();
+    const raw = await withR2Retry(async () => {
+      const obj = await this.media.get(row.r2_key);
+      if (!obj) throw new StorageError("missing", `Source snapshot missing in R2: ${row.r2_key}`);
+      return obj.text();
+    }, signal);
     const source = SourceSchema.parse(JSON.parse(raw));
     const computedContentHash = await sha256Hex(source.content);
     const computedId = SourceIdSchema.parse(
@@ -326,30 +473,37 @@ export class CfBlogStore {
     return source;
   }
 
-  async listSources(): Promise<readonly Source[]> {
+  async listSources(signal?: AbortSignal): Promise<readonly Source[]> {
     const result = await this.db
       .prepare("SELECT id FROM sources ORDER BY fetched_at DESC, id")
       .all<{ id: string }>();
-    const sources: Source[] = [];
-    for (const row of result.results) {
-      const id = SourceIdSchema.parse(row.id);
-      const source = await this.getSource(id);
-      if (!source) throw new StorageError("missing", "Source disappeared");
-      sources.push(source);
-    }
-    return sources;
+    return mapWithConcurrency(
+      result.results,
+      R2_CONCURRENCY,
+      async (row) => {
+        const id = SourceIdSchema.parse(row.id);
+        const source = await this.getSource(id, signal);
+        if (!source) throw new StorageError("missing", "Source disappeared");
+        return source;
+      },
+      signal,
+    );
   }
 
   // --- Drafts & Approved Articles ---
 
-  async saveDraft(input: unknown): Promise<Article> {
+  async saveDraft(input: unknown, signal?: AbortSignal): Promise<Article> {
     const article = ArticleSchema.parse(input);
     const document = JSON.stringify(article);
     const revision = await sha256Hex(document);
     const r2Key = `data/drafts/${revision}.json`;
-    await this.media.put(r2Key, document, {
-      httpMetadata: { contentType: "application/json; charset=utf-8" },
-    });
+    await withR2Retry(
+      () =>
+        this.media.put(r2Key, document, {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+        }),
+      signal,
+    );
     await this.db
       .prepare(
         `INSERT INTO drafts (article_id, revision, r2_key, updated_at)
@@ -361,20 +515,20 @@ export class CfBlogStore {
     return article;
   }
 
-  async getDraft(id: ArticleId): Promise<Article | null> {
+  async getDraft(id: ArticleId, signal?: AbortSignal): Promise<Article | null> {
     const row = await this.db
       .prepare("SELECT revision, r2_key FROM drafts WHERE article_id = ?")
       .bind(id)
       .first();
     if (!row) return null;
     const { revision, r2_key } = RevisionRowSchema.parse(row);
-    return this.readArticleFromR2(r2_key, revision);
+    return this.readArticleFromR2(r2_key, revision, signal);
   }
 
-  async approve(input: unknown): Promise<Article> {
+  async approve(input: unknown, signal?: AbortSignal): Promise<Article> {
     const article = ArticleSchema.parse(input);
-    await this.checkProvenance(article);
-    const previous = await this.getArticle(article.id);
+    await this.checkProvenance(article, signal);
+    const previous = await this.getArticle(article.id, signal);
     if (
       previous &&
       (previous.slug !== article.slug ||
@@ -397,9 +551,13 @@ export class CfBlogStore {
     const document = JSON.stringify(article);
     const revision = await sha256Hex(document);
     const r2Key = `data/approved/${revision}.json`;
-    await this.media.put(r2Key, document, {
-      httpMetadata: { contentType: "application/json; charset=utf-8" },
-    });
+    await withR2Retry(
+      () =>
+        this.media.put(r2Key, document, {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+        }),
+      signal,
+    );
     await this.db
       .prepare(
         `INSERT INTO articles (id, slug, revision, body_hash, wp_post_id, published_at, updated_at, r2_key)
@@ -420,11 +578,31 @@ export class CfBlogStore {
         r2Key,
       )
       .run();
+    await this.upsertApprovedSummary(article, revision).catch(() => undefined);
     return article;
   }
 
-  private async checkProvenance(article: Article): Promise<void> {
-    if (Date.parse(article.updatedAt) > this.now()) {
+  private async upsertApprovedSummary(article: Article, revision: Hash): Promise<void> {
+    const key = summaryShardKey(article.publishedAt);
+    const existingRow = await this.db
+      .prepare("SELECT value_json FROM kv_options WHERE key = ?")
+      .bind(key)
+      .first<{ value_json: string }>();
+    const shard: Record<string, ApprovedArticleSummary> = {};
+    if (existingRow) {
+      try {
+        const parsed = ApprovedSummaryShardSchema.safeParse(JSON.parse(existingRow.value_json));
+        if (parsed.success) Object.assign(shard, parsed.data);
+      } catch {
+        // Rebuilt lazily on next listApprovedSummaries call.
+      }
+    }
+    shard[article.id] = summarizeArticle(article, revision);
+    await this.setKv(key, shard);
+  }
+
+  private async checkProvenance(article: Article, signal?: AbortSignal): Promise<void> {
+    if (Date.parse(article.updatedAt) > this.now() + CLOCK_SKEW_TOLERANCE_MS) {
       throw new StorageError("provenance", "Article dates cannot be in the future");
     }
     if (/<\/?[a-z][^>]*>|<!--|!\[|(?:javascript|data|vbscript)\s*:/i.test(article.markdown)) {
@@ -435,7 +613,7 @@ export class CfBlogStore {
     }
     const citations = new Map<SourceId, Source>();
     for (const citation of article.sources) {
-      const source = await this.getSource(citation.sourceId);
+      const source = await this.getSource(citation.sourceId, signal);
       if (
         !source ||
         source.url !== citation.url ||
@@ -461,36 +639,183 @@ export class CfBlogStore {
     }
   }
 
-  private async readArticleFromR2(r2Key: string, revision: string): Promise<Article> {
-    const obj = await this.media.get(r2Key);
-    if (!obj) throw new StorageError("missing", `Article revision is absent: ${r2Key}`);
-    const raw = await obj.text();
+  private async readArticleFromR2(
+    r2Key: string,
+    revision: string,
+    signal?: AbortSignal,
+  ): Promise<Article> {
+    const raw = await withR2Retry(async () => {
+      const obj = await this.media.get(r2Key);
+      if (!obj) throw new StorageError("missing", `Article revision is absent: ${r2Key}`);
+      return obj.text();
+    }, signal);
     if ((await sha256Hex(raw)) !== revision) {
       throw new StorageError("provenance", "Article revision integrity failed");
     }
     return ArticleSchema.parse(JSON.parse(raw));
   }
 
-  async getArticle(id: ArticleId): Promise<Article | null> {
+  async getArticle(id: ArticleId, signal?: AbortSignal): Promise<Article | null> {
     const row = await this.db
       .prepare("SELECT revision, r2_key FROM articles WHERE id = ?")
       .bind(id)
       .first();
     if (!row) return null;
     const { revision, r2_key } = RevisionRowSchema.parse(row);
-    return this.readArticleFromR2(r2_key, revision);
+    return this.readArticleFromR2(r2_key, revision, signal);
   }
 
-  async listApproved(): Promise<readonly Article[]> {
-    const result = await this.db
-      .prepare("SELECT revision, r2_key FROM articles ORDER BY published_at DESC, id")
-      .all();
-    const articles: Article[] = [];
-    for (const row of result.results) {
-      const { revision, r2_key } = RevisionRowSchema.parse(row);
-      articles.push(await this.readArticleFromR2(r2_key, revision));
+  async countApprovedInRange(fromIso: string, toIso: string): Promise<number> {
+    const row = await this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM articles WHERE published_at >= ? AND published_at < ?",
+      )
+      .bind(fromIso, toIso)
+      .first<{ count: number }>();
+    return row?.count ?? 0;
+  }
+
+  async listApproved(
+    options: {
+      readonly since?: string;
+      readonly until?: string;
+      readonly untilExclusive?: string;
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<readonly Article[]> {
+    const conditions: string[] = [];
+    const binds: string[] = [];
+    if (options.since !== undefined) {
+      conditions.push("published_at >= ?");
+      binds.push(options.since);
     }
-    return articles;
+    if (options.until !== undefined) {
+      conditions.push("published_at <= ?");
+      binds.push(options.until);
+    }
+    if (options.untilExclusive !== undefined) {
+      conditions.push("published_at < ?");
+      binds.push(options.untilExclusive);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")} ` : "";
+    const stmt = this.db.prepare(
+      `SELECT revision, r2_key FROM articles ${where}ORDER BY published_at DESC, id`,
+    );
+    const result = binds.length > 0 ? await stmt.bind(...binds).all() : await stmt.all();
+    return mapWithConcurrency(
+      result.results,
+      R2_CONCURRENCY,
+      async (row) => {
+        const { revision, r2_key } = RevisionRowSchema.parse(row);
+        return this.readArticleFromR2(r2_key, revision, options.signal);
+      },
+      options.signal,
+    );
+  }
+
+  /**
+   * Year-sharded incremental metadata index over approved articles stored in D1 `kv_options`.
+   * Reads R2 only for unindexed or changed revisions, keeping steady-state R2 calls at 0.
+   */
+  async listApprovedSummaries(signal?: AbortSignal): Promise<readonly ApprovedArticleSummary[]> {
+    const [articleRowsRes, shardRowsRes] = await Promise.all([
+      this.db
+        .prepare(
+          "SELECT id, slug, revision, r2_key, published_at FROM articles ORDER BY published_at DESC, id",
+        )
+        .all(),
+      this.db
+        .prepare("SELECT key, value_json FROM kv_options WHERE key LIKE ?")
+        .bind(`${APPROVED_INDEX_KEY_PREFIX}%`)
+        .all<{ key: string; value_json: string }>(),
+    ]);
+
+    const rows = articleRowsRes.results.map((r) => ArticleIndexRowSchema.parse(r));
+    const shards = new Map<string, Record<string, ApprovedArticleSummary>>();
+    for (const shardRow of shardRowsRes.results) {
+      if (!shardRow.key.startsWith(APPROVED_INDEX_KEY_PREFIX)) continue;
+      try {
+        const parsed = ApprovedSummaryShardSchema.safeParse(JSON.parse(shardRow.value_json));
+        if (parsed.success) {
+          shards.set(shardRow.key, { ...parsed.data });
+        }
+      } catch {
+        // Corrupted shard will be rebuilt from R2 below.
+      }
+    }
+
+    const expectedByShard = new Map<string, Set<string>>();
+    const missing: z.infer<typeof ArticleIndexRowSchema>[] = [];
+    for (const row of rows) {
+      const shardKey = summaryShardKey(row.published_at);
+      let expected = expectedByShard.get(shardKey);
+      if (!expected) {
+        expected = new Set<string>();
+        expectedByShard.set(shardKey, expected);
+      }
+      expected.add(row.id);
+
+      const cached = shards.get(shardKey)?.[row.id];
+      if (!cached || cached.revision !== row.revision) {
+        missing.push(row);
+      }
+    }
+
+    const dirtyShards = new Set<string>();
+    if (missing.length > 0) {
+      const fetched = await mapWithConcurrency(
+        missing,
+        R2_CONCURRENCY,
+        async (row) => {
+          const article = await this.readArticleFromR2(row.r2_key, row.revision, signal);
+          return {
+            shardKey: summaryShardKey(row.published_at),
+            summary: summarizeArticle(article, row.revision),
+          };
+        },
+        signal,
+      );
+      for (const { shardKey, summary } of fetched) {
+        let shard = shards.get(shardKey);
+        if (!shard) {
+          shard = {};
+          shards.set(shardKey, shard);
+        }
+        shard[summary.id] = summary;
+        dirtyShards.add(shardKey);
+      }
+    }
+
+    const emptyShardsToDelete: string[] = [];
+    for (const [shardKey, shard] of shards) {
+      const expected = expectedByShard.get(shardKey);
+      for (const cachedId of Object.keys(shard)) {
+        if (!expected?.has(cachedId)) {
+          delete shard[cachedId];
+          dirtyShards.add(shardKey);
+        }
+      }
+      if (Object.keys(shard).length === 0) {
+        dirtyShards.delete(shardKey);
+        emptyShardsToDelete.push(shardKey);
+      }
+    }
+
+    for (const shardKey of dirtyShards) {
+      const shard = shards.get(shardKey);
+      if (shard) await this.setKv(shardKey, shard);
+    }
+    for (const shardKey of emptyShardsToDelete) {
+      await this.db.prepare("DELETE FROM kv_options WHERE key = ?").bind(shardKey).run();
+    }
+
+    return rows.map((row) => {
+      const summary = shards.get(summaryShardKey(row.published_at))?.[row.id];
+      if (!summary) {
+        throw new StorageError("missing", `Approved article summary missing: ${row.id}`);
+      }
+      return summary;
+    });
   }
 
   async recordArticlePostId(id: ArticleId, postId: number): Promise<void> {
@@ -529,6 +854,7 @@ export class CfBlogStore {
         case "succeeded":
           return previous;
         case "running":
+          if (previous.lease === lease) break;
           throw new StorageError("busy", "Job is already running");
         case "failed":
           throw new StorageError(
@@ -597,6 +923,35 @@ export class CfBlogStore {
     const finished = await this.getJob(key);
     if (!finished) throw new StorageError("missing", "Finished job disappeared");
     return finished;
+  }
+
+  /** Atomically record an idempotent publish flag (`trend:*`, `trend-pick:*`, `trend-rejected:*`). */
+  async recordFlag(lease: Lease, key: string, result: string): Promise<void> {
+    const parsedKey = JobInputSchema.parse({ key, kind: "publish" }).key;
+    const parsedResult = z.string().max(10_000).parse(result);
+    const previous = await this.getJob(parsedKey);
+    if (previous) {
+      if (previous.kind !== "publish") {
+        throw new StorageError("conflict", "Job key belongs to another kind");
+      }
+      if (previous.status === "succeeded") return;
+    }
+    const now = this.now();
+    await this.db
+      .prepare(
+        `INSERT INTO jobs (key, kind, status, attempt, lease, started_at, finished_at, error, result)
+         VALUES (?, 'publish', 'succeeded', 1, ?, ?, ?, NULL, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           status = 'succeeded',
+           attempt = jobs.attempt + 1,
+           lease = excluded.lease,
+           finished_at = excluded.finished_at,
+           error = NULL,
+           result = excluded.result
+         WHERE jobs.status != 'succeeded'`,
+      )
+      .bind(parsedKey, lease, now, now, parsedResult)
+      .run();
   }
 
   async recoverJobs(lease: Lease): Promise<void> {
@@ -828,9 +1183,13 @@ export class CfBlogStore {
         .first<{ id: number }>();
       let tagId = existing?.id;
       if (tagId === undefined) {
-        const created = await this.db
-          .prepare("INSERT INTO tags (slug, name) VALUES (?, ?) RETURNING id")
+        await this.db
+          .prepare("INSERT OR IGNORE INTO tags (slug, name) VALUES (?, ?)")
           .bind(slug, name)
+          .run();
+        const created = await this.db
+          .prepare("SELECT id FROM tags WHERE lower(name) = lower(?) OR slug = ?")
+          .bind(name, slug)
           .first<{ id: number }>();
         tagId = created?.id;
       }
