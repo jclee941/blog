@@ -30,6 +30,7 @@ type OpenFailure = z.infer<typeof OpenFailureSchema>;
 const jobLabels: Readonly<Record<string, string>> = {
   daily: "정기 발행",
   digest: "하루 정리",
+  visitors: "방문 보고서",
   "daily-model": "주 모델 요청",
 };
 
@@ -121,7 +122,9 @@ export async function reportOutcome(
       "",
       command === "daily-model"
         ? "확인  주 모델 설정과 제공 중인 모델 목록"
-        : `확인  blog-${command} 작업 로그`,
+        : command === "digest"
+          ? "확인  Cloudflare Worker(blog) digest 로그"
+          : `확인  blog-${command} 작업 로그`,
     ].join("\n");
     next = { code: outcome.code, since };
   }
@@ -227,10 +230,12 @@ export async function reportRuns(
   db: D1Database,
   day: string,
   settings: WorkerSettings,
+  signal?: AbortSignal,
 ): Promise<void> {
   const target = slackChannel(settings);
   if (!target) return;
-  const runs = await readRunsFromD1(db);
+  const sinceIso = new Date(Date.parse(`${day}T00:00:00+09:00`)).toISOString();
+  const runs = await readRunsFromD1(db, sinceIso);
   const summary = summarizeRuns(runs, day);
   if (!summary.runs) return;
 
@@ -249,7 +254,7 @@ export async function reportRuns(
   try {
     issues = await sustainedFeedIssues(db);
   } catch {
-    record({ status: "warning", code: "feed-health-unavailable" });
+    record({ status: "warning", code: "feed-health-unavailable" }, signal);
   }
 
   const categoryLabels: Readonly<Record<string, string>> = CATEGORY_NAMES;

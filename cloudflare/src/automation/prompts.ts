@@ -1,6 +1,7 @@
 import { ASSET_KEYS } from "../types";
 import { WorkerError } from "./http";
 import { sha256Hex } from "./schema";
+import { withR2Retry } from "./storage";
 
 export const PROMPTS = [
   "article.md",
@@ -29,11 +30,13 @@ export async function readPrompt(name: PromptName, bucket: R2Bucket): Promise<Lo
   const key = `${ASSET_KEYS.promptPrefix}${name}`;
   const cached = promptCache.get(key);
   if (cached) return cached;
-  const obj = await bucket.get(key);
-  if (!obj) {
-    throw new WorkerError("prompt-not-found", false, key);
-  }
-  const buffer = await obj.arrayBuffer();
+  const buffer = await withR2Retry(async () => {
+    const obj = await bucket.get(key);
+    if (!obj) {
+      throw new WorkerError("prompt-not-found", false, key);
+    }
+    return obj.arrayBuffer();
+  });
   const bytes = new Uint8Array(buffer);
   const loaded: LoadedPrompt = {
     text: new TextDecoder("utf-8").decode(bytes),

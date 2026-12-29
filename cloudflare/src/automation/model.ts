@@ -289,6 +289,9 @@ export async function consumeChatCompletionSse(
   if (finishReason !== null && finishReason !== "stop") {
     throw new WorkerError("model-output-truncated", false, finishReason);
   }
+  if (finishReason === null && !doneSeen) {
+    throw new WorkerError("http-network-or-redirect", true, "incomplete-sse-stream");
+  }
   const content = parts.join("");
   if (!content.trim()) {
     throw new WorkerError("model-empty-response");
@@ -512,18 +515,39 @@ async function chatOnce(
           ) {
             throw new WorkerError("http-timeout-or-cancelled", true);
           }
+          if (error instanceof TypeError) {
+            throw new WorkerError("http-network-or-redirect", true, error.message);
+          }
           throw error;
         }
       }
 
       // Fallback for gateways that return a non-streamed JSON completion despite stream: true
-      const text = await response.text();
+      let text: string;
+      try {
+        text = await response.text();
+      } catch (error) {
+        if (
+          error instanceof DOMException &&
+          (error.name === "TimeoutError" || error.name === "AbortError")
+        ) {
+          throw new WorkerError("http-timeout-or-cancelled", true);
+        }
+        if (error instanceof TypeError) {
+          throw new WorkerError("http-network-or-redirect", true, error.message);
+        }
+        throw error;
+      }
+      if (text.length > MAX_STREAM_BYTES) {
+        throw new WorkerError("http-body-too-large");
+      }
       const completion = modelOutput(() => NonStreamingCompletionSchema.parse(JSON.parse(text)))
         .choices[0];
       if (!completion) throw new WorkerError("model-empty-response");
       if (completion.finish_reason === "length") throw new WorkerError("model-output-truncated");
       return completion.message.content;
     },
+    signal,
   );
 
   return normalizeJsonReply(rawContent);
@@ -641,12 +665,15 @@ async function broadenSources(
     if (error instanceof WorkerError) cause = error.code;
     else throw error;
   }
-  record({
-    status: "warning",
-    code: "source-broadening-kept-draft",
-    articleId: article.id,
-    cause,
-  });
+  record(
+    {
+      status: "warning",
+      code: "source-broadening-kept-draft",
+      articleId: article.id,
+      cause,
+    },
+    signal,
+  );
   return article;
 }
 
@@ -682,7 +709,10 @@ export function filterIllustrations(value: unknown): readonly IllustrationBrief[
 const EXISTING_TAGS_MAX = 40;
 const EXISTING_TAGS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function recentTags(approved: readonly Article[], now: number): readonly string[] {
+export function recentTags(
+  approved: readonly Pick<Article, "publishedAt" | "tags">[],
+  now: number,
+): readonly string[] {
   const used = new Map<string, { count: number; latest: number }>();
   for (const article of approved) {
     const published = Date.parse(article.publishedAt);

@@ -9,7 +9,7 @@ import { hasGoogleCredentials } from "./google-auth";
 import { workerFailure } from "./http";
 import { servedModels } from "./model";
 import { publishOpenData } from "./opendata";
-import { HttpUrlSchema } from "./schema";
+import { HttpUrlSchema, StorageError } from "./schema";
 
 interface MigrateTableSpec {
   readonly columns: readonly string[];
@@ -415,16 +415,37 @@ async function readOptionalJson(request: Request): Promise<unknown> {
   return JSON.parse(text);
 }
 
+function triggerErrorResponse(job: string, error: unknown): Response {
+  if (error instanceof StorageError) {
+    const status = error.code === "busy" ? 409 : 500;
+    return jsonNoStore({ ok: false, job, error: `storage-${error.code}` }, status);
+  }
+  const failure = workerFailure(error);
+  if (failure) {
+    const status = failure.transient ? 502 : 500;
+    return jsonNoStore({ ok: false, job, error: failure.code }, status);
+  }
+  return jsonNoStore({ ok: false, job, error: `${job}-failed` }, 500);
+}
+
 async function handleTrigger(job: string, request: Request, env: Env): Promise<Response> {
   const settings = parseSettings(env);
   switch (job) {
     case "feeds": {
-      const result = await collectFeeds(env.DB, settings, AbortSignal.timeout(120_000));
-      return jsonNoStore({ ok: true, job, result });
+      try {
+        const result = await collectFeeds(env.DB, settings, AbortSignal.timeout(120_000));
+        return jsonNoStore({ ok: true, job, result });
+      } catch (error) {
+        return triggerErrorResponse(job, error);
+      }
     }
     case "opendata": {
-      const result = await publishOpenData(env, AbortSignal.timeout(180_000));
-      return jsonNoStore({ ok: true, job, result });
+      try {
+        const result = await publishOpenData(env, AbortSignal.timeout(180_000));
+        return jsonNoStore({ ok: true, job, result });
+      } catch (error) {
+        return triggerErrorResponse(job, error);
+      }
     }
     case "daily": {
       let rawBody: unknown;
@@ -450,8 +471,12 @@ async function handleTrigger(job: string, request: Request, env: Env): Promise<R
       }
       const parsed = TriggerDigestBodySchema.safeParse(rawBody);
       if (!parsed.success) return jsonNoStore({ error: "invalid-request" }, 400);
-      const result = await publishDigest(env, parsed.data?.day, AbortSignal.timeout(60_000));
-      return jsonNoStore({ ok: true, job, result });
+      try {
+        const result = await publishDigest(env, parsed.data?.day, AbortSignal.timeout(60_000));
+        return jsonNoStore({ ok: true, job, result });
+      } catch (error) {
+        return triggerErrorResponse(job, error);
+      }
     }
     case "visitors": {
       const instance = await env.VISITORS_WORKFLOW.create({ params: {} });

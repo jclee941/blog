@@ -16,6 +16,11 @@
       "persist": true,
       "invocation_logs": true,
     },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2,
+      "persist": true,
+    },
   },
   "routes": [
     { "pattern": "blog.jclee.me", "custom_domain": true },

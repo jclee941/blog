@@ -24,8 +24,20 @@ await mock.module("cloudflare:workers", () => ({
   },
 }));
 
+await mock.module("cloudflare:workflows", () => ({
+  NonRetryableError: class NonRetryableError extends Error {
+    constructor(message: string, name = "NonRetryableError") {
+      super(message);
+      this.name = name;
+    }
+  },
+}));
+
+const { default: workerEntrypoint } = await import("../src/index");
 const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } =
   await import("../src/automation/admin");
+const { extractArcFusionBody, extractNewsArticleText, extractNextRscArticleBody, fetchSource } =
+  await import("../src/automation/collect");
 const { classifyFailureCode, DailyArticleWorkflow, isRetryableFailure, LEASE_TTL_MS } =
   await import("../src/automation/daily-workflow");
 const {
@@ -35,25 +47,35 @@ const {
   researchAuthorityTier,
   sanitizeResearchBrief,
 } = await import("../src/automation/deep-research");
-const { buildIndexNowTargets } = await import("../src/automation/discovery");
+const { publishDigest } = await import("../src/automation/digest");
+const { buildIndexNowTargets, pingIndexNow } = await import("../src/automation/discovery");
 const { parseSettings } = await import("../src/automation/env");
-const { clusterFeedRows, DEFAULT_FEEDS, parseFeedItems, storyTokens } =
+const { clusterFeedRows, DEFAULT_FEEDS, FeedConfigItemSchema, parseFeedItems, storyTokens } =
   await import("../src/automation/feeds");
 const { createServiceAccountJwt, getGoogleAccessToken } =
   await import("../src/automation/google-auth");
-const { isIpLiteral, redirectTarget, WorkerError } = await import("../src/automation/http");
+const { isIpLiteral, redirectTarget, request, WorkerError } =
+  await import("../src/automation/http");
 const { bodySectionIndices, cutExcerpt, extractMarkdownLinks, renderMarkdownSafe, renderPostHtml } =
   await import("../src/automation/markdown");
 const { classify, consumeChatCompletionSse, repairModelArticleOutput } =
   await import("../src/automation/model");
 const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument, publishOpenData } =
   await import("../src/automation/opendata");
-const { beginRun, runEvents } = await import("../src/automation/runlog");
+const { beginRun, bindRunCollector, record, runEvents } = await import("../src/automation/runlog");
 const { clearPromptCache, seedPromptForTest } = await import("../src/automation/prompts");
-const { ArticleIdSchema, ArticleSchema, HashSchema, sha256Hex, SourceIdSchema, SourceSchema } =
-  await import("../src/automation/schema");
-const { CfBlogStore, WriterLockDO } = await import("../src/automation/storage");
-const { checkPublicContent, citationLinks, unlinkedSections } =
+const {
+  ArticleIdSchema,
+  ArticleSchema,
+  HashSchema,
+  LeaseSchema,
+  sha256Hex,
+  SourceIdSchema,
+  SourceSchema,
+} = await import("../src/automation/schema");
+const { CfBlogStore, withR2Retry, WriterLockClient, WriterLockDO } =
+  await import("../src/automation/storage");
+const { checkPublicContent, citationLinks, unlinkedSections, validateArticle } =
   await import("../src/automation/validate");
 const { parseCohortState, runVisitorsReport } = await import("../src/automation/visitors-workflow");
 const { many, parseXml } = await import("../src/automation/xml");
@@ -2008,5 +2030,544 @@ describe("Verifier P1 fixes: non-destructive upsert, health counts, slug guards,
       .first<{ status: string; code: string }>();
     expect(run).toEqual({ status: "failed", code: "http-401" });
     expect(activeLock).toBeNull();
+  });
+});
+
+describe("Automation stability hardening (#213)", () => {
+  async function createSqliteD1(): Promise<D1Database> {
+    const { Database } = await import("bun:sqlite");
+    const schemaSql = await Bun.file(
+      new URL("../migrations/0001_initial.sql", import.meta.url),
+    ).text();
+    const sqlite = new Database(":memory:");
+    sqlite.exec(schemaSql);
+    sqlite.exec("PRAGMA foreign_keys = ON;");
+
+    const wrapStmt = (sql: string, params: unknown[] = []) => ({
+      sql,
+      params,
+      bind(...args: unknown[]) {
+        return wrapStmt(sql, args);
+      },
+      async first<T = unknown>(): Promise<T | null> {
+        const row = sqlite.query(sql).get(...(params as never[])) as T | null | undefined;
+        return row ?? null;
+      },
+      async all<T = unknown>() {
+        const results = sqlite.query(sql).all(...(params as never[])) as T[];
+        return { results, success: true, meta: { changes: 0 } };
+      },
+      async run() {
+        const info = sqlite.query(sql).run(...(params as never[]));
+        return { results: [], success: true, meta: { changes: info.changes } };
+      },
+    });
+
+    return {
+      prepare: (sql: string) => wrapStmt(sql),
+      batch: async (stmts: readonly ReturnType<typeof wrapStmt>[]) =>
+        Promise.all(stmts.map((s) => s.run())),
+    } as unknown as D1Database;
+  }
+
+  test("DEFAULT_FEEDS stays in exact sync with config/feeds.json and normalizes double-encoded RSS link entities", async () => {
+    const raw = (await Bun.file(new URL("../../config/feeds.json", import.meta.url)).json()) as {
+      feeds: readonly unknown[];
+    };
+    const parsedFeeds = z.array(FeedConfigItemSchema).parse(raw.feeds);
+    expect(DEFAULT_FEEDS).toHaveLength(26);
+    expect(DEFAULT_FEEDS).toEqual(parsedFeeds);
+    expect(DEFAULT_FEEDS.some((f) => f.url.includes("sedaily.com"))).toBe(false);
+    expect(DEFAULT_FEEDS.some((f) => f.url.includes("heraldcorp.com"))).toBe(false);
+
+    const pressianRss = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel><item>
+        <title>테스트 기사 제목</title>
+        <link>https://www.pressian.com/pages/articles/2026123012345&amp;amp;ref=rss</link>
+        <dc:date>2026-12-30 07:30:00</dc:date>
+      </item></channel></rss>`;
+    const items = await parseFeedItems(
+      pressianRss,
+      makeSettings(),
+      Date.parse("2026-12-30T00:00:00Z"),
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]?.url).toBe("https://www.pressian.com/pages/articles/2026123012345&ref=rss");
+  });
+
+  test("withR2Retry recovers transient R2 10001 errors and listApprovedSummaries serves steady-state with 0 R2 reads", async () => {
+    let transientCalls = 0;
+    const recovered = await withR2Retry(async () => {
+      transientCalls++;
+      if (transientCalls < 3) {
+        throw new Error("get: We encountered an internal error. Please try again. (10001)");
+      }
+      return "ok";
+    });
+    expect(recovered).toBe("ok");
+    expect(transientCalls).toBe(3);
+
+    expect(
+      classifyFailureCode(
+        new Error("get: We encountered an internal error. Please try again. (10001)"),
+      ),
+    ).toBe("storage-transient");
+    expect(
+      isRetryableFailure(
+        new Error("get: We encountered an internal error. Please try again. (10001)"),
+        1,
+      ),
+    ).toBe(true);
+    expect(classifyFailureCode(new Error("D1_ERROR: SQLITE_BUSY"))).toBe("storage-transient");
+    expect(isRetryableFailure(new Error("D1_ERROR: SQLITE_BUSY"), 1)).toBe(true);
+    // Permanent D1 SQL constraint errors & JS programming TypeErrors must NOT be misclassified as retryable
+    expect(
+      classifyFailureCode(new Error("D1_ERROR: UNIQUE constraint failed: articles.slug")),
+    ).toBe("worker-operational-failure");
+    expect(
+      isRetryableFailure(new Error("D1_ERROR: UNIQUE constraint failed: articles.slug"), 1),
+    ).toBe(false);
+    expect(classifyFailureCode(new TypeError("Cannot read properties of undefined"))).toBe(
+      "worker-operational-failure",
+    );
+    expect(isRetryableFailure(new TypeError("Cannot read properties of undefined"), 1)).toBe(false);
+
+    const db = await createSqliteD1();
+    const env = makeMockEnv({ DB: db });
+    let r2Gets = 0;
+    const countingR2: R2Bucket = {
+      ...env.MEDIA,
+      get: (key: string) => {
+        r2Gets++;
+        return env.MEDIA.get(key);
+      },
+      put: env.MEDIA.put.bind(env.MEDIA),
+      head: env.MEDIA.head.bind(env.MEDIA),
+    };
+
+    const store = new CfBlogStore(db, countingR2);
+    const src = await store.saveSource({
+      url: "https://www.hf.go.kr/loan/index-test",
+      title: "주택금융공사",
+      fetchedAt: "2026-12-24T01:00:00.000Z",
+      publishedAt: "2026-12-24T00:00:00.000Z",
+      content: "한국주택금융공사 디딤돌대출 금리 안내 원문 텍스트입니다. 충분히 긴 내용입니다.",
+    });
+    const article = await makeSampleArticle([src], {
+      id: "daily-2026-12-24",
+      slug: "index-cache-test",
+      publishedAt: "2026-12-24T01:05:00.000Z",
+      updatedAt: "2026-12-24T01:05:00.000Z",
+    });
+    await store.approve(article);
+
+    // Wipe kv_options cache to simulate cold backfill after deploy
+    await db.prepare("DELETE FROM kv_options WHERE key LIKE 'approved_article_index_v1:%'").run();
+    r2Gets = 0;
+    const firstSummaries = await store.listApprovedSummaries();
+    expect(firstSummaries).toHaveLength(1);
+    expect(firstSummaries[0]?.title).toBe(article.title);
+    expect(firstSummaries[0]?.sourceIds).toEqual([src.id]);
+    expect(r2Gets).toBe(1);
+
+    // Second call must hit year-sharded kv_options cache with 0 R2 reads!
+    r2Gets = 0;
+    const cachedSummaries = await store.listApprovedSummaries();
+    expect(cachedSummaries).toEqual(firstSummaries);
+    expect(r2Gets).toBe(0);
+
+    // countApprovedInRange performs 0 R2 reads
+    r2Gets = 0;
+    expect(
+      await store.countApprovedInRange("2026-12-24T00:00:00.000Z", "2026-12-25T00:00:00.000Z"),
+    ).toBe(1);
+    expect(
+      await store.countApprovedInRange("2026-12-25T00:00:00.000Z", "2026-12-26T00:00:00.000Z"),
+    ).toBe(0);
+    expect(r2Gets).toBe(0);
+
+    // Same-lease claimJob is idempotent across step retries; different lease still throws busy
+    const leaseA = LeaseSchema.parse(crypto.randomUUID());
+    const leaseB = LeaseSchema.parse(crypto.randomUUID());
+    await store.claimJob(leaseA, { key: "step-retry-job", kind: "publish" });
+    await expect(
+      store.claimJob(leaseB, { key: "step-retry-job", kind: "publish" }),
+    ).rejects.toMatchObject({ code: "busy" });
+    const reclaimed = await store.claimJob(leaseA, { key: "step-retry-job", kind: "publish" });
+    expect(reclaimed.status).toBe("running");
+
+    // recordFlag is atomic and idempotent
+    await store.recordFlag(leaseA, "trend:test-flag", "daily-2026-12-24");
+    await store.recordFlag(leaseA, "trend:test-flag", "daily-2026-12-24");
+    const flagJob = await store.getJob("trend:test-flag");
+    expect(flagJob?.status).toBe("succeeded");
+    expect(flagJob?.result).toBe("daily-2026-12-24");
+  });
+
+  test("WriterLockClient treats non-JSON 500 responses as transient busy and drains release body", async () => {
+    let releaseBodyCanceled = false;
+    const fakeNs = {
+      idFromName: (name: string) => name as unknown as DurableObjectId,
+      get: () => ({
+        async fetch(url: string) {
+          const path = new URL(url).pathname;
+          if (path === "/acquire") {
+            return new Response("internal server error", { status: 500 });
+          }
+          const stream = new ReadableStream({
+            cancel() {
+              releaseBodyCanceled = true;
+            },
+          });
+          return new Response(stream, { status: 200 });
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    const client = new WriterLockClient(fakeNs);
+    await expect(client.acquire("daily:2026-12-30")).rejects.toMatchObject({ code: "busy" });
+    await client.release(LeaseSchema.parse(crypto.randomUUID()));
+    expect(releaseBodyCanceled).toBe(true);
+  });
+
+  test("collect.ts extracts Korean news from itemprop=articleBody, Arc Fusion, and Next.js RSC and sends User-Agent", async () => {
+    const prose =
+      "한국부동산원 청약홈 기준 수도권 민영주택 가점제 당첨 기준과 5세대 실손보험 전환 할인 제도의 주요 세부 조건을 자세히 안내합니다. ".repeat(
+        3,
+      );
+
+    // 1) itemprop="articleBody" with <br> (SBS/Ohmynews style) beats short footer <p>
+    const itempropHtml = `<html><body><div itemprop="articleBody">${prose.replace(/\. /g, ".<br>")}</div><footer><p>짧은 푸터</p></footer></body></html>`;
+    const extractedItemprop = await extractNewsArticleText(itempropHtml, itempropHtml);
+    expect(extractedItemprop.length).toBeGreaterThanOrEqual(200);
+    expect(extractedItemprop).toContain("청약홈");
+
+    // 2) Arc XP Fusion.globalContent (Chosun style) ignores earlier Fusion.contentCache related articles
+    const fusionHtml = `<html><head><script>Fusion.contentCache={"related":{"content_elements":[{"type":"text","content":"관련 없는 사이드바 기사 본문입니다."}]}};Fusion.globalContent={"content_elements":[{"type":"image","url":"x"},{"type":"text","content":"${prose.slice(0, 150)} &lsquo;반값&rsquo; &constructor;"},{"type":"text","content":"${prose.slice(150)}"}]};</script></head><body><div id="fusion-app"></div></body></html>`;
+    const extractedFusion = extractArcFusionBody(fusionHtml);
+    expect(extractedFusion.length).toBeGreaterThanOrEqual(200);
+    expect(extractedFusion).toContain("‘반값’");
+    expect(extractedFusion).toContain("&constructor;");
+    expect(extractedFusion).not.toContain("관련 없는 사이드바");
+
+    // 3) Next.js RSC flight payload (JTBC style) respects chunk ID boundary (13:T must not match $3)
+    const decoyText = "관련 없는 13번 청크 텍스트입니다.";
+    const decoyByteLen = new TextEncoder().encode(decoyText).byteLength.toString(16);
+    const rscByteLen = new TextEncoder().encode(prose).byteLength.toString(16);
+    const rscPayload = JSON.stringify(
+      `13:T${decoyByteLen},${decoyText}\n3:T${rscByteLen},${prose}\n84:{"articleInnerTextContent":"$3"}`,
+    );
+    const rscHtml = `<html><body><script>self.__next_f.push([1,${rscPayload}])</script></body></html>`;
+    const extractedRsc = extractNextRscArticleBody(rscHtml);
+    expect(extractedRsc.length).toBeGreaterThanOrEqual(200);
+    expect(extractedRsc).toContain("실손보험");
+    expect(extractedRsc).not.toContain("13번 청크");
+
+    // 3b) Multi-chunk streamed JSON-LD script (>10KB) assembles full JSON before parsing articleBody
+    const longLdProse = `${prose} ${"추가 본문 문장입니다. ".repeat(300)}`;
+    const ldHtml = `<html><head><script type="application/ld+json">${JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "NewsArticle",
+      datePublished: "2026-12-30T07:00:00+09:00",
+      articleBody: longLdProse,
+    })}</script></head><body><div id="empty"></div></body></html>`;
+    globalThis.fetch = (async () =>
+      new Response(ldHtml, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch;
+    const ldFetched = await fetchSource(
+      { url: "https://news.example.co.kr/ld/1", title: "LD", format: "news" },
+      makeSettings(),
+      AbortSignal.timeout(5_000),
+    );
+    expect(ldFetched.content).toContain("추가 본문 문장입니다.");
+    expect(ldFetched.content.length).toBeGreaterThan(2000);
+
+    // 4) fetchSource sends browser-compatible User-Agent & Accept headers
+    let seenUa = "";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenUa = new Headers(init?.headers).get("User-Agent") ?? "";
+      return new Response(fusionHtml, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }) as unknown as typeof fetch;
+
+    const fetched = await fetchSource(
+      { url: "https://www.chosun.com/economy/2026/12/30/ABC/", title: "조선", format: "news" },
+      makeSettings(),
+      AbortSignal.timeout(5_000),
+    );
+    expect(seenUa).toContain("BlogFeedCollector");
+    expect(fetched.content.length).toBeGreaterThanOrEqual(200);
+  });
+
+  test("model.ts treats premature SSE EOF and stream TypeError as transient and falls back to next model", async () => {
+    const truncatedSse = streamFromChunks([
+      'data: {"choices":[{"delta":{"content":"{\\"decisions\\":["}}]}\n\n',
+    ]);
+    await expect(consumeChatCompletionSse(truncatedSse)).rejects.toMatchObject({
+      code: "http-network-or-redirect",
+      transient: true,
+    });
+
+    await seedPromptForTest("trend-safety.md", "Classify topics.");
+    const env = makeMockEnv();
+    const settings = { ...parseSettings(env), LLM_NETWORK_RETRY_MS: 1 };
+    const tried: string[] = [];
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model: string;
+      };
+      tried.push(body.model);
+      if (body.model === "gemini-4-neon") {
+        // Premature SSE EOF without finish_reason or [DONE]
+        return new Response(
+          streamFromChunks(['data: {"choices":[{"delta":{"content":"{\\"part"}}]}\n\n']),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
+      return new Response(
+        streamFromChunks([
+          'data: {"choices":[{"delta":{"content":"{\\"decisions\\":[{\\"keyword\\":\\"청약\\",\\"allow\\":true,\\"category\\":\\"economy\\",\\"lasting\\":true}]}"},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const result = await classify(
+      [{ keyword: "청약", headlines: ["청약 공고"] }],
+      settings,
+      env.MEDIA,
+      AbortSignal.timeout(5_000),
+    );
+    expect(result.get("청약")).toEqual({ category: "economy", lasting: true });
+    expect(tried).toContain("gemini-4-hydrogen");
+  });
+
+  test("validateArticle tolerates slight future publishedAt skew and retries transient 503 reachability blip", async () => {
+    const db = await createSqliteD1();
+    const env = makeMockEnv({ DB: db });
+    const store = new CfBlogStore(db, env.MEDIA);
+    const settings = parseSettings(env);
+    const futurePub = new Date(Date.now() + 3 * 60_000).toISOString();
+    const src = await store.saveSource({
+      url: "https://www.hf.go.kr/loan/skew-test",
+      title: "주택금융공사",
+      fetchedAt: new Date().toISOString(),
+      publishedAt: futurePub,
+      content: "한국주택금융공사 디딤돌대출 금리 안내 원문 텍스트입니다. 충분히 긴 내용입니다.",
+    });
+    const article = await makeSampleArticle([src], {
+      updatedAt: new Date().toISOString(),
+    });
+
+    let probes = 0;
+    let seenUa = "";
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      probes++;
+      seenUa = new Headers(init?.headers).get("User-Agent") ?? "";
+      if (probes === 1) return new Response("unavailable", { status: 503 });
+      return new Response("<html>ok</html>", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await expect(
+      validateArticle(
+        article,
+        {
+          store,
+          config: { sources: [{ url: src.url, title: src.title, format: "news" }] },
+          settings,
+        },
+        AbortSignal.timeout(5_000),
+      ),
+    ).resolves.toBeDefined();
+    expect(probes).toBe(2);
+    expect(seenUa).toContain("BlogFeedCollector");
+  });
+
+  test("pingIndexNow falls back to www.bing.com/indexnow when api.indexnow.org returns HTTP 429", async () => {
+    const db = await createSqliteD1();
+    await db
+      .prepare("INSERT INTO kv_options (key, value_json, updated_at) VALUES (?, ?, ?)")
+      .bind("indexnow_key", JSON.stringify({ key: "test-key-obj" }), 1)
+      .run();
+    const env = makeMockEnv({ DB: db, STAGING_MODE: "false" });
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push(url);
+      if (url === "https://api.indexnow.org/indexnow") {
+        return new Response("rate limited", { status: 429 });
+      }
+      return new Response("", { status: 202 });
+    }) as unknown as typeof fetch;
+
+    const signal = AbortSignal.timeout(5_000);
+    const collector = bindRunCollector(signal);
+    await pingIndexNow(env, ["https://blog.jclee.me/post-1/"], true, "post:1", signal);
+    expect(calls).toEqual([
+      "https://api.indexnow.org/indexnow",
+      "https://www.bing.com/indexnow",
+      "https://searchadvisor.naver.com/indexnow",
+    ]);
+    expect(collector.events()).toEqual([]);
+  });
+
+  test("bindRunCollector isolates concurrent runs and logs ok timing via console.log rather than console.error", () => {
+    const sigA = AbortSignal.timeout(5_000);
+    const sigB = AbortSignal.timeout(5_000);
+    const colA = bindRunCollector(sigA);
+    const colB = bindRunCollector(sigB);
+
+    const origLog = console.log;
+    const origError = console.error;
+    const logged: string[] = [];
+    const errored: string[] = [];
+    console.log = (msg: string) => logged.push(msg);
+    console.error = (msg: string) => errored.push(msg);
+    try {
+      record({ status: "timing", call: "a.md", outcome: "ok", ms: 10 }, sigA);
+      record({ status: "timing", call: "b.md", outcome: "ok", ms: 20 }, sigB);
+    } finally {
+      console.log = origLog;
+      console.error = origError;
+    }
+
+    expect(colA.events()).toHaveLength(1);
+    expect(colA.events()[0]?.call).toBe("a.md");
+    expect(colB.events()).toHaveLength(1);
+    expect(colB.events()[0]?.call).toBe("b.md");
+    expect(logged).toHaveLength(2);
+    expect(errored).toHaveLength(0);
+  });
+
+  test("publishDigest skips duplicate Slack summary on replay and admin trigger returns structured JSON errors", async () => {
+    const db = await createSqliteD1();
+    let lockHeld = false;
+    const fakeLockNs = {
+      idFromName: (name: string) => name as unknown as DurableObjectId,
+      get: () => ({
+        async fetch(url: string) {
+          const path = new URL(url).pathname;
+          if (path === "/acquire") {
+            if (lockHeld) {
+              return Response.json(
+                { ok: false, owner: "other", expiresAt: Date.now() + 60_000 },
+                { status: 409 },
+              );
+            }
+            lockHeld = true;
+            return Response.json({
+              ok: true,
+              token: crypto.randomUUID(),
+              expiresAt: Date.now() + 60_000,
+            });
+          }
+          if (path === "/release") {
+            lockHeld = false;
+            return Response.json({ ok: true });
+          }
+          return Response.json({ ok: true, expiresAt: Date.now() + 60_000 });
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    let slackCalls = 0;
+    globalThis.fetch = (async () => {
+      slackCalls++;
+      return Response.json({ ok: true });
+    }) as unknown as typeof fetch;
+
+    const env = makeMockEnv({
+      DB: db,
+      WRITER_LOCK: fakeLockNs,
+      SLACK_BOT_TOKEN: "xoxb-test",
+      SLACK_CHANNEL_ID: "C123",
+      ADMIN_TOKEN: "tok",
+    });
+
+    // Seed one daily run so reportRuns sends a Slack message on first digest execution
+    await db
+      .prepare(
+        "INSERT INTO runs (at, command, status, code, post_id, ms, events_json) VALUES (?, 'daily', 'skipped', 'no-eligible-trend', NULL, 1000, '[]')",
+      )
+      .bind("2026-12-30T01:00:00.000Z")
+      .run();
+
+    const first = await publishDigest(env, "2026-12-30");
+    expect(first.status).toBe("skipped");
+    expect(slackCalls).toBe(1);
+
+    // Replay must NOT send a duplicate evening summary!
+    const replay = await publishDigest(env, "2026-12-30");
+    expect(replay.status).toBe("skipped");
+    expect(slackCalls).toBe(1);
+
+    // Busy lock on /admin/trigger/digest returns structured 409 JSON instead of uncaught 500
+    lockHeld = true;
+    const busyRes = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/trigger/digest", {
+        method: "POST",
+        headers: { Authorization: "Bearer tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ day: "2026-12-31" }),
+      }),
+      env,
+      {} as ExecutionContext,
+    );
+    expect(busyRes.status).toBe(409);
+    expect(await busyRes.json()).toEqual({ ok: false, job: "digest", error: "storage-busy" });
+  });
+
+  test("scheduled() deduplicates at-least-once workflow cron triggers and http.ts decodes euc-kr responses", async () => {
+    const createdIds: string[] = [];
+    const seen = new Set<string>();
+    const fakeWorkflow = {
+      async create(opts: { id?: string }) {
+        if (opts.id && seen.has(opts.id)) {
+          throw new Error("workflows.api.error.instance.already_exists (10405)");
+        }
+        if (opts.id) {
+          seen.add(opts.id);
+          createdIds.push(opts.id);
+        }
+        return { id: opts.id ?? "gen" };
+      },
+    } as unknown as Workflow;
+
+    const env = makeMockEnv({ DAILY_WORKFLOW: fakeWorkflow, STAGING_MODE: "false" });
+    const promises: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(p: Promise<unknown>) {
+        promises.push(p);
+      },
+    } as unknown as ExecutionContext;
+    const controller = {
+      cron: "10 22 * * *",
+      scheduledTime: 1798582200000,
+    } as ScheduledController;
+
+    await workerEntrypoint.scheduled(controller, env, ctx);
+    await workerEntrypoint.scheduled(controller, env, ctx);
+    await Promise.all(promises);
+    expect(createdIds).toEqual(["daily-2026-12-30-1798582200000"]);
+
+    // http.ts decodes charset=euc-kr response ("한국" in EUC-KR = C7 D1 B1 B9)
+    const eucKrBytes = new Uint8Array([0xc7, 0xd1, 0xb1, 0xb9]);
+    globalThis.fetch = (async () =>
+      new Response(eucKrBytes, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=euc-kr" },
+      })) as unknown as typeof fetch;
+
+    const decoded = await request("https://example.go.kr/notice", {
+      timeout: 5_000,
+      maxBytes: 1024,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(decoded).toBe("한국");
   });
 });

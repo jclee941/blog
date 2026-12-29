@@ -14,6 +14,7 @@ const MIN_COMMON_TOKEN_COUNT = 5;
 const MIN_OUTLETS = 2;
 const STALE_AFTER_HOURS = 24;
 const SUSTAINED_POLLS = 3;
+const FEED_FETCH_CONCURRENCY = 6;
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
 const FEED_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8";
 
@@ -86,12 +87,12 @@ export const DEFAULT_FEEDS: readonly ConfiguredFeed[] = [
     outlet: "파이낸셜뉴스",
     category: "economy",
   },
-  { url: "https://www.sedaily.com/rss/newsall", outlet: "서울경제", category: "economy" },
   {
-    url: "https://biz.heraldcorp.com/rss/google/newsAll",
-    outlet: "헤럴드경제",
+    url: "https://www.fnnews.com/rss/r20/fn_realnews_realestate.xml",
+    outlet: "파이낸셜뉴스",
     category: "economy",
   },
+  { url: "https://www.hankyung.com/feed/realestate", outlet: "한국경제", category: "economy" },
   { url: "https://view.asiae.co.kr/rss/all.htm", outlet: "아시아경제", category: "economy" },
   { url: "https://rss.ohmynews.com/rss/ohmynews.xml", outlet: "오마이뉴스", category: "society" },
   {
@@ -140,7 +141,7 @@ const RssItemSchema = z
   })
   .transform((item) => ({
     title: item.title,
-    url: item.link.trim(),
+    url: item.link.trim().replaceAll("&amp;", "&"),
     date: item.pubDate ?? item["dc:date"] ?? "",
     summary: item.description ?? "",
   }));
@@ -359,7 +360,8 @@ export async function collectFeeds(
     return isStale;
   };
 
-  for (const { feed, key } of keyedFeeds) {
+  let nextFeedIndex = 0;
+  const pollFeed = async (feed: ConfiguredFeed, key: string): Promise<void> => {
     const started = Date.now();
     try {
       const body = await request(
@@ -424,7 +426,20 @@ export async function collectFeeds(
       await observeHealth(feed, key, started, code, null);
       failed.push({ outlet: feed.outlet, code });
     }
-  }
+  };
+
+  const workerCount = Math.min(FEED_FETCH_CONCURRENCY, Math.max(1, keyedFeeds.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        signal.throwIfAborted();
+        const index = nextFeedIndex++;
+        const entry = keyedFeeds[index];
+        if (!entry) return;
+        await pollFeed(entry.feed, entry.key);
+      }
+    }),
+  );
 
   if (ok === 0) throw new WorkerError("feeds-unavailable", true);
   const pruneRes = await db
@@ -578,11 +593,15 @@ async function plainText(html: string): Promise<string> {
       if (name.startsWith("#")) {
         const code =
           name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-        return Number.isInteger(code) && code > 0 && code <= 0x10ffff
+        return Number.isInteger(code) &&
+          code > 0 &&
+          code <= 0x10ffff &&
+          (code < 0xd800 || code > 0xdfff)
           ? String.fromCodePoint(code)
           : match;
       }
-      return ENTITIES[name.toLowerCase()] ?? match;
+      const key = name.toLowerCase();
+      return Object.hasOwn(ENTITIES, key) ? (ENTITIES[key] ?? match) : match;
     })
     .replace(/\s+/g, " ")
     .trim();

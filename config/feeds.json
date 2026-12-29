@@ -91,17 +91,17 @@
       "category": "economy"
     },
     {
-      "url": "https://www.sedaily.com/rss/newsall",
-      "outlet": "서울경제",
+      "url": "https://www.fnnews.com/rss/r20/fn_realnews_realestate.xml",
+      "outlet": "파이낸셜뉴스",
       "category": "economy"
     },
     {
-      "url": "https://biz.heraldcorp.com/rss/google/newsAll",
-      "outlet": "헤럴드경제",
+      "url": "https://www.hankyung.com/feed/realestate",
+      "outlet": "한국경제",
       "category": "economy"
     },
     {
-      "url": "https://www.asiae.co.kr/rss/all.htm",
+      "url": "https://view.asiae.co.kr/rss/all.htm",
       "outlet": "아시아경제",
       "category": "economy"
     },

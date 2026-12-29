@@ -13,7 +13,11 @@ export class WorkerError extends Error {
   }
 }
 
-export async function timed<T>(call: string, work: () => Promise<T>): Promise<T> {
+export async function timed<T>(
+  call: string,
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   const start = performance.now();
   let outcome = "ok";
   try {
@@ -24,7 +28,7 @@ export async function timed<T>(call: string, work: () => Promise<T>): Promise<T>
     throw error;
   } finally {
     const ms = Math.round(performance.now() - start);
-    record({ status: "timing", call, outcome, ms });
+    record({ status: "timing", call, outcome, ms }, signal);
   }
 }
 
@@ -59,16 +63,29 @@ export type RequestPolicy = {
   readonly redirects?: "same-domain";
 };
 
+function detectCharset(contentType: string | null): string {
+  if (!contentType) return "utf-8";
+  const match = /charset\s*=\s*["']?([a-z0-9._-]+)["']?/i.exec(contentType);
+  const raw = match?.[1]?.toLowerCase() ?? "utf-8";
+  if (raw === "euc-kr" || raw === "ks_c_5601-1987" || raw === "ksc5601" || raw === "cp949") {
+    return "euc-kr";
+  }
+  return "utf-8";
+}
+
 export async function request(
   url: string,
   policy: RequestPolicy,
   init: RequestInit = {},
 ): Promise<string> {
-  const bytes = await requestBytes(url, policy, init);
+  const { bytes, contentType } = await requestBytesWithMeta(url, policy, init);
+  const charset = detectCharset(contentType);
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder(charset, { fatal: charset === "utf-8" }).decode(bytes);
   } catch (error) {
-    if (error instanceof TypeError) throw new WorkerError("invalid-external-data");
+    if (error instanceof TypeError || error instanceof RangeError) {
+      throw new WorkerError("invalid-external-data");
+    }
     throw error;
   }
 }
@@ -78,6 +95,15 @@ export async function requestBytes(
   policy: RequestPolicy,
   init: RequestInit = {},
 ): Promise<Uint8Array> {
+  const { bytes } = await requestBytesWithMeta(url, policy, init);
+  return bytes;
+}
+
+async function requestBytesWithMeta(
+  url: string,
+  policy: RequestPolicy,
+  init: RequestInit = {},
+): Promise<{ readonly bytes: Uint8Array; readonly contentType: string | null }> {
   if (policy.signal.aborted) {
     throw new WorkerError("http-timeout-or-cancelled", true);
   }
@@ -110,6 +136,7 @@ export async function requestBytes(
       }
       break;
     }
+    const contentType = response.headers.get("content-type");
     const reader = response.body?.getReader();
     if (!reader) throw new WorkerError("empty-http-body");
     const chunks: Uint8Array[] = [];
@@ -126,7 +153,7 @@ export async function requestBytes(
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
-    return concatBytes(chunks, size);
+    return { bytes: concatBytes(chunks, size), contentType };
   } catch (error) {
     if (
       ((error instanceof DOMException || error instanceof Error) &&
