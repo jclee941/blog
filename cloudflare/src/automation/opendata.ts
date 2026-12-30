@@ -7,6 +7,8 @@ import type { WorkerSettings } from "./env";
 import { localFailure, request, WorkerError } from "./http";
 import { record } from "./runlog";
 import { escapeHtml, HttpUrlSchema } from "./schema";
+import { clearDefectCooldown, emitDefectWebhook } from "./t3-defect-webhook";
+import type { T3DefectFinding } from "./t3-defect-webhook";
 import { many, parseXml } from "./xml";
 
 const DAY_MS = 86_400_000;
@@ -1160,6 +1162,14 @@ async function reportOpenDataOutcomesD1(
   observedAt: ReadonlyMap<string, number>,
 ): Promise<void> {
   const now = Date.now();
+  const newlyFailed: {
+    readonly block: string;
+    readonly label: string;
+    readonly code: string;
+    readonly last: number | null;
+  }[] = [];
+  const recoveredBlocks: string[] = [];
+
   const observe = async (block: string, code: string | null) => {
     const at = observedAt.get(block) ?? now;
     const old = await db
@@ -1174,6 +1184,7 @@ async function reportOpenDataOutcomesD1(
     const label = BLOCK_LABELS[block] ?? block;
 
     if (code !== null && open === null) {
+      newlyFailed.push({ block, label, code, last });
       await db
         .prepare("INSERT INTO opendata_pending_alert (block, message) VALUES (?, ?)")
         .bind(
@@ -1189,6 +1200,7 @@ async function reportOpenDataOutcomesD1(
         )
         .run();
     } else if (code === null && open !== null) {
+      recoveredBlocks.push(block);
       await db
         .prepare("INSERT INTO opendata_pending_alert (block, message) VALUES (?, ?)")
         .bind(
@@ -1212,6 +1224,44 @@ async function reportOpenDataOutcomesD1(
 
   for (const block of results.published) await observe(block, null);
   for (const { block, code } of results.failed) await observe(block, code);
+
+  for (const block of recoveredBlocks) {
+    await clearDefectCooldown(db, `opendata:${block}:`).catch(() => undefined);
+  }
+  if (results.published.length > 0 && results.failed.length === 0) {
+    await clearDefectCooldown(db, "opendata:all:").catch(() => undefined);
+    await clearDefectCooldown(db, "opendata:multi:").catch(() => undefined);
+  }
+  if (newlyFailed.length > 0) {
+    const allFailed = results.published.length === 0;
+    const first = newlyFailed[0];
+    if (first) {
+      const defectKey = allFailed
+        ? "opendata:all:unavailable"
+        : newlyFailed.length === 1
+          ? `opendata:${first.block}:${first.code}`
+          : `opendata:multi:${first.code}`;
+      const findings: T3DefectFinding[] = newlyFailed.map((item) => ({
+        scope: "opendata",
+        stage: item.block,
+        code: item.code,
+        detail: `${item.label} (${item.block}) 갱신 실패 · 마지막 성공 ${item.last === null ? "기록 없음" : koreanTime(item.last)}`,
+      }));
+      await emitDefectWebhook(db, settings, {
+        source: "opendata",
+        severity: allFailed ? "critical" : "warning",
+        command: "opendata",
+        code: allFailed ? "opendata-unavailable" : first.code,
+        defectKey,
+        summary: allFailed
+          ? `공공데이터 전체 블록 갱신 실패 (${newlyFailed.length}건, 대표 원인: ${first.code})`
+          : newlyFailed.length === 1
+            ? `${first.label} 공공데이터 갱신 실패 (${first.code})`
+            : `공공데이터 ${newlyFailed.length}개 블록 갱신 실패 (대표 원인: ${first.code})`,
+        findings,
+      }).catch(() => undefined);
+    }
+  }
 
   const target = slackChannel(settings);
   if (!target) return;

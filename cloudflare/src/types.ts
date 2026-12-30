@@ -40,6 +40,9 @@ export interface Env {
   TRENDS_RSS_URL: string;
   GOOGLE_NEWS_BASE_URL: string;
   SLACK_API_URL: string;
+  T3_DEFECT_WEBHOOK_ENABLED?: string;
+  T3_DEFECT_WEBHOOK_COOLDOWN_SEC?: string;
+  T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC?: string;
 
   // Secrets (never printed)
   LLM_API_KEY?: string;
@@ -47,6 +50,8 @@ export interface Env {
   SLACK_BOT_TOKEN?: string;
   SLACK_CHANNEL_ID?: string;
   SLACK_THREAD_TS?: string;
+  T3_DEFECT_WEBHOOK_URL?: string;
+  T3_DEFECT_WEBHOOK_HMAC_SECRET?: string;
   ADMIN_TOKEN?: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;

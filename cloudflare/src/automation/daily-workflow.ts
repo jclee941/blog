@@ -25,6 +25,8 @@ import {
 } from "./schema";
 import type { Article, ArticleId, Lease, Source } from "./schema";
 import { CfBlogStore, isTransientStorageError, WriterLockClient } from "./storage";
+import { emitDefectWebhook } from "./t3-defect-webhook";
+import type { T3DefectFinding } from "./t3-defect-webhook";
 import {
   prepareAndEnrichCandidate,
   rejectTrend,
@@ -614,7 +616,34 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
             runFinished = true;
             await step
               .do("notify-skipped", async () => {
-                await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+                try {
+                  await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+                } finally {
+                  if (rejected.length > 0) {
+                    const counts = new Map<string, number>();
+                    for (const item of rejected) {
+                      counts.set(item.code, (counts.get(item.code) ?? 0) + 1);
+                    }
+                    const ranked = [...counts.entries()].sort(([, a], [, b]) => b - a);
+                    const topCode = ranked[0]?.[0] ?? "no-eligible-trend";
+                    const findings: T3DefectFinding[] = ranked.map(([cause, count]) => ({
+                      scope: "daily",
+                      stage: "candidate-selection",
+                      code: cause,
+                      detail: `후보 탈락 원인 ${cause} (${count}건)`,
+                      count,
+                    }));
+                    await emitDefectWebhook(this.env.DB, settings, {
+                      source: "content_qa",
+                      severity: "warning",
+                      command: "daily",
+                      code: topCode,
+                      defectKey: `daily:candidate-rejected:${topCode}`,
+                      summary: `정기 발행 후보 전체 탈락 ${rejected.length}건 (대표 원인: ${topCode})`,
+                      findings,
+                    });
+                  }
+                }
               })
               .catch((err) => {
                 console.error(
@@ -758,7 +787,36 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                 await submitGscSitemap(this.env, "/wp-sitemap.xml", notifySignal);
               }
             }
-            await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+            try {
+              await reportOutcome(this.env.DB, "daily", { ok: true }, settings);
+            } finally {
+              const imageFailureEvents = aggregatedEvents.filter(
+                (ev) =>
+                  ev.status === "warning" &&
+                  (ev.code === "article-image-lookup-failed" ||
+                    ev.code === "article-image-generation-failed" ||
+                    ev.code === "article-image-upload-failed"),
+              );
+              if (imageFailureEvents.length > 0) {
+                const first = imageFailureEvents[0];
+                const topCode = first?.cause ?? first?.code ?? "article-image-failed";
+                const findings: T3DefectFinding[] = imageFailureEvents.map((ev) => ({
+                  scope: ev.role ?? "unknown",
+                  stage: ev.code ?? "image",
+                  code: ev.cause ?? ev.code ?? "unknown",
+                  detail: `${finalArticle.slug} · ${ev.role ?? "unknown"} ${ev.code ?? "image"} (${ev.cause ?? "unknown"})`,
+                }));
+                await emitDefectWebhook(this.env.DB, settings, {
+                  source: "content_qa",
+                  severity: "warning",
+                  command: "daily",
+                  code: topCode,
+                  defectKey: `daily:image:${topCode}`,
+                  summary: `기사 이미지 처리 실패 ${imageFailureEvents.length}건 (${finalArticle.slug}, ${topCode})`,
+                  findings,
+                });
+              }
+            }
           },
         )
         .catch((err) => {

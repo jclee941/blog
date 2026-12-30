@@ -27,6 +27,8 @@ export function checkPublicContent(article: Article, settings: WorkerSettings): 
     settings.LLM_API_KEY,
     settings.DATA_GO_KR_SERVICE_KEY,
     settings.SLACK_BOT_TOKEN,
+    settings.T3_DEFECT_WEBHOOK_URL,
+    settings.T3_DEFECT_WEBHOOK_HMAC_SECRET,
   ]) {
     if (secret && document.includes(secret)) throw new WorkerError("secret-in-output");
   }

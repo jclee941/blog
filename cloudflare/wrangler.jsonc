@@ -59,6 +59,9 @@
     "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
     "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
     "SLACK_API_URL": "https://slack.com/api",
+    "T3_DEFECT_WEBHOOK_ENABLED": "false",
+    "T3_DEFECT_WEBHOOK_COOLDOWN_SEC": "1800",
+    "T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC": "21600",
   },
   "d1_databases": [
     {
@@ -140,6 +143,9 @@
         "TRENDS_RSS_URL": "https://trends.google.com/trending/rss?geo=KR",
         "GOOGLE_NEWS_BASE_URL": "https://news.google.com",
         "SLACK_API_URL": "https://slack.com/api",
+        "T3_DEFECT_WEBHOOK_ENABLED": "false",
+        "T3_DEFECT_WEBHOOK_COOLDOWN_SEC": "1800",
+        "T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC": "21600",
       },
       "d1_databases": [
         {

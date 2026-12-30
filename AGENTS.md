@@ -20,12 +20,12 @@ blog/
 │   │   └── automation/       # feeds, opendata, LLM, deep-research, images, workflows, admin API
 │   ├── migrations/           # D1 SQLite migrations (0001_initial.sql)
 │   ├── assets/               # blog-magazine.css & static page-*.html originals
-│   ├── scripts/              # verify-parity.ts live verification CLI
-│   ├── tests/                # web.test.ts, automation.test.ts, fixtures/
+│   ├── scripts/              # verify-parity.ts live verification & worktree-gc.ts cleanup CLIs
+│   ├── tests/                # web.test.ts, automation.test.ts, t3-defect-webhook.test.ts, worktree-gc.test.ts
 │   └── wrangler.jsonc        # Worker routes, bindings, crons, non-secret vars
 ├── prompts/                  # LLM prompt templates (synced to R2 assets/prompts/)
 ├── config/                   # sources.json allow-list, feeds.json reference list
-├── docs/                     # architecture.md, editorial-discovery.md, licenses/
+├── docs/                     # architecture.md, aiops-webhooks.md, editorial-discovery.md, licenses/
 └── .github/workflows/ci.yml  # ubuntu-latest CI gate (check)
 ```
 
@@ -53,6 +53,8 @@ Authoritative UTC cron expressions in `cloudflare/wrangler.jsonc` (`src/index.ts
 | `VisitorsReportWorkflow` | GA4/GSC nightly inspection & Slack report workflow          | `cloudflare/src/automation/visitors-workflow.ts` |
 | `publishOpenData`        | 청약홈/주택금융공사 data.go.kr fetcher & block renderer     | `cloudflare/src/automation/opendata.ts`          |
 | `collectFeeds`           | Feed collector & multi-outlet cluster builder               | `cloudflare/src/automation/feeds.ts`             |
+| `emitDefectWebhook`      | Signed HMAC-SHA256 T3 Code defect emitter & D1 cooldown     | `cloudflare/src/automation/t3-defect-webhook.ts` |
+| `runWorktreeGc`          | Safe merged/settled Git worktree & branch garbage collector | `cloudflare/scripts/worktree-gc.ts`              |
 
 ## CONVENTIONS & SAFETY
 
@@ -63,9 +65,9 @@ Authoritative UTC cron expressions in `cloudflare/wrangler.jsonc` (`src/index.ts
   solely for library compatibility).
 - **Secrets via Wrangler only** (`wrangler secret put` / `bulk`, never committed or logged):
   `LLM_API_KEY`, `DATA_GO_KR_SERVICE_KEY`, `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`, `ADMIN_TOKEN`,
-  optional `SLACK_THREAD_TS`, and optional `GOOGLE_SERVICE_ACCOUNT_JSON` (or OAuth refresh trio) for
-  `VisitorsReportWorkflow`. `INDEXNOW_KEY` is read from `env.INDEXNOW_KEY` or D1 `kv_options`
-  (`key = 'indexnow_key'`).
+  optional `SLACK_THREAD_TS`, optional `T3_DEFECT_WEBHOOK_URL` / `T3_DEFECT_WEBHOOK_HMAC_SECRET`,
+  and optional `GOOGLE_SERVICE_ACCOUNT_JSON` (or OAuth refresh trio) for `VisitorsReportWorkflow`.
+  `INDEXNOW_KEY` is read from `env.INDEXNOW_KEY` or D1 `kv_options` (`key = 'indexnow_key'`).
 - **Apex DNS**: `jclee.me` carries mail `MX` and verification `TXT` records that must never be
   removed when managing Worker Custom Domains.
 - **No band-aids / strict provenance**: source IDs, URLs, and quotes come from stored immutable R2
@@ -83,6 +85,7 @@ bun run format:check      # bun fmt --no-script --check
 bun run test              # cloudflare/tests (randomized order)
 bun run build             # bundle Worker to cloudflare/dist/worker.js
 bun run deploy:dry-run    # wrangler deploy --dry-run --env=""
+bun run worktree:gc       # safe --dry-run inspection of merged/settled worktrees
 
 # Production deploy (requires CLOUDFLARE_API_KEY/EMAIL or scoped Workers/D1/R2 token)
 cd cloudflare && bunx wrangler deploy --env=""

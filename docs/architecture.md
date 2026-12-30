@@ -38,6 +38,9 @@
   - `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID` (optional `SLACK_THREAD_TS`): alerts, digest, contact
     notifications, and visitor reports.
   - `ADMIN_TOKEN`: Bearer token for `/admin/*` (constant-time SHA-256 verification, fail closed).
+  - `T3_DEFECT_WEBHOOK_URL`, `T3_DEFECT_WEBHOOK_HMAC_SECRET` (optional): signed HMAC-SHA256
+    defect notifications to T3 Code (Safe-OFF by default via `T3_DEFECT_WEBHOOK_ENABLED="false"`
+    and D1 `kv_options` `t3_defect_webhook_policy_v1`; see `docs/aiops-webhooks.md`).
   - `GOOGLE_SERVICE_ACCOUNT_JSON` (optional, or `GOOGLE_OAUTH_REFRESH_TOKEN` + client id/secret):
     enables `VisitorsReportWorkflow`.
 - `INDEXNOW_KEY` is resolved from `env.INDEXNOW_KEY` or D1 `kv_options` (`key = 'indexnow_key'`).
@@ -49,8 +52,10 @@
   `test` (randomized Bun unit/integration tests against SQLite-backed D1/R2/DO fakes), `build`
   (bundle to `cloudflare/dist/worker.js`), and `deploy:dry-run` (`wrangler deploy --dry-run`).
 - **Admin endpoints** (require `Authorization: Bearer $ADMIN_TOKEN`):
-  - `GET /admin/health`: D1 row counts, credential presence booleans (no secret values), and
-    non-secret `llm` endpoint/model summary.
+  - `GET /admin/health`: D1 row counts, credential presence booleans (no secret values),
+    non-secret `t3DefectWebhook` readiness summary, and `llm` endpoint/model summary.
+  - `GET/PATCH /admin/defect-webhook`, `POST /admin/defect-webhook/test`: inspect/update runtime
+    T3 defect webhook policy and run signed dry-run or live delivery probes.
   - `GET /admin/inquiries`: list recent `/contact/` inquiries.
   - `POST /admin/trigger/{feeds,opendata,daily,digest,visitors,probe-llm,probe-deep-research}`:
     manual run or live LLM catalog / Deep Research SSE keep-alive probe.

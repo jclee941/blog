@@ -8,6 +8,11 @@ const optionalSecret = z.preprocess(
   (value) => (value === "" || value === undefined ? undefined : value),
   z.string().min(1).optional(),
 );
+const nonNegativeInt = (max: number, fallback: number) =>
+  z.preprocess(
+    (value) => (value === "" || value === undefined ? undefined : value),
+    z.coerce.number().int().min(0).max(max).default(fallback),
+  );
 const flag = z.enum(["true", "false"]).transform((value) => value === "true");
 const commaList = (max: number) =>
   z
@@ -84,6 +89,12 @@ export const WorkerSettingsSchema = z.object({
   SLACK_BOT_TOKEN: optionalSecret,
   SLACK_CHANNEL_ID: optionalSecret,
   SLACK_THREAD_TS: optionalSecret,
+
+  T3_DEFECT_WEBHOOK_ENABLED: flag.default(false),
+  T3_DEFECT_WEBHOOK_COOLDOWN_SEC: nonNegativeInt(86_400, 1800),
+  T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC: nonNegativeInt(86_400, 21_600),
+  T3_DEFECT_WEBHOOK_URL: optionalSecret,
+  T3_DEFECT_WEBHOOK_HMAC_SECRET: optionalSecret,
 });
 
 export type WorkerSettings = z.infer<typeof WorkerSettingsSchema>;
@@ -122,6 +133,11 @@ export function parseSettings(env: Env): WorkerSettings {
     SLACK_BOT_TOKEN: env.SLACK_BOT_TOKEN,
     SLACK_CHANNEL_ID: env.SLACK_CHANNEL_ID,
     SLACK_THREAD_TS: env.SLACK_THREAD_TS,
+    T3_DEFECT_WEBHOOK_ENABLED: env.T3_DEFECT_WEBHOOK_ENABLED,
+    T3_DEFECT_WEBHOOK_COOLDOWN_SEC: env.T3_DEFECT_WEBHOOK_COOLDOWN_SEC,
+    T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC: env.T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC,
+    T3_DEFECT_WEBHOOK_URL: env.T3_DEFECT_WEBHOOK_URL,
+    T3_DEFECT_WEBHOOK_HMAC_SECRET: env.T3_DEFECT_WEBHOOK_HMAC_SECRET,
   });
 }
 
