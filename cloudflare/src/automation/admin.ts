@@ -10,6 +10,14 @@ import { workerFailure } from "./http";
 import { servedModels } from "./model";
 import { publishOpenData } from "./opendata";
 import { HttpUrlSchema, StorageError } from "./schema";
+import {
+  emitDefectWebhook,
+  inspectT3DefectWebhookStatus,
+  saveT3DefectWebhookPolicy,
+  T3_DEFECT_WEBHOOK_EVENT,
+  T3DefectSeveritySchema,
+  T3DefectWebhookPolicyPatchSchema,
+} from "./t3-defect-webhook";
 
 interface MigrateTableSpec {
   readonly columns: readonly string[];
@@ -205,6 +213,16 @@ const TriggerDigestBodySchema = z
   })
   .optional();
 
+const DefectWebhookTestBodySchema = z
+  .strictObject({
+    dryRun: z.boolean().default(true),
+    actionable: z.enum(["true", "false"]).default("false"),
+    severity: T3DefectSeveritySchema.default("warning"),
+    code: z.string().trim().min(1).max(80).default("operator-webhook-probe"),
+    summary: z.string().trim().min(1).max(300).default("관리자 결함 웹훅 점검"),
+  })
+  .optional();
+
 /** Constant-time token verification using SHA-256 digests (fail closed when token unset). */
 export async function verifyAdminAuth(request: Request, env: Env): Promise<boolean> {
   const expected = env.ADMIN_TOKEN?.trim();
@@ -273,6 +291,96 @@ export async function handleAdminRequest(
 
   if (method === "GET" && path === "/admin/health") {
     return handleHealth(env);
+  }
+
+  if (method === "GET" && path === "/admin/defect-webhook") {
+    const settings = parseSettings(env);
+    const status = await inspectT3DefectWebhookStatus(env.DB, settings);
+    return jsonNoStore({ ok: true, ...status });
+  }
+
+  if (method === "PATCH" && path === "/admin/defect-webhook") {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonNoStore({ error: "invalid-json" }, 400);
+    }
+    const parsed = T3DefectWebhookPolicyPatchSchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
+    }
+    const settings = parseSettings(env);
+    await saveT3DefectWebhookPolicy(env.DB, settings, parsed.data);
+    const status = await inspectT3DefectWebhookStatus(env.DB, settings);
+    return jsonNoStore({ ok: true, ...status });
+  }
+
+  if (method === "POST" && path === "/admin/defect-webhook/test") {
+    let rawBody: unknown;
+    try {
+      rawBody = await readOptionalJson(request);
+    } catch {
+      return jsonNoStore({ error: "invalid-json" }, 400);
+    }
+    const parsed = DefectWebhookTestBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
+    }
+    const opts = parsed.data ?? {
+      dryRun: true,
+      actionable: "false" as const,
+      severity: "warning" as const,
+      code: "operator-webhook-probe",
+      summary: "관리자 결함 웹훅 점검",
+    };
+    const settings = parseSettings(env);
+    const webhookStatus = await inspectT3DefectWebhookStatus(env.DB, settings);
+    const result = await emitDefectWebhook(
+      env.DB,
+      settings,
+      {
+        source: "operator_test",
+        severity: opts.severity,
+        command: "admin",
+        code: opts.code,
+        defectKey: `admin:probe:${opts.code}`,
+        summary: opts.summary,
+        actionable: opts.actionable,
+        findings: [
+          {
+            scope: "admin",
+            stage: "probe",
+            code: opts.code,
+            detail: opts.summary,
+          },
+        ],
+      },
+      {
+        dryRun: opts.dryRun,
+        bypassEnabled: !opts.dryRun && opts.actionable === "false",
+        bypassCooldown: true,
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    return jsonNoStore(
+      {
+        ok: result.ok,
+        dryRun: opts.dryRun,
+        skipped: result.skipped,
+        ...(result.reason !== undefined ? { reason: result.reason } : {}),
+        ...(result.eventId !== undefined ? { eventId: result.eventId } : {}),
+        ...(result.statusCode !== undefined ? { statusCode: result.statusCode } : {}),
+        ...(result.error !== undefined ? { error: result.error } : {}),
+        configured: webhookStatus.configured,
+        enabled: webhookStatus.policy.enabled,
+        active: webhookStatus.active,
+        eventHeader: T3_DEFECT_WEBHOOK_EVENT,
+        signaturePresent: Boolean(result.signatureHeader ?? webhookStatus.hasSecret),
+        ...(result.payload !== undefined ? { payload: result.payload } : {}),
+      },
+      result.ok || opts.dryRun ? 200 : result.skipped ? 400 : 502,
+    );
   }
 
   if (method === "GET" && path === "/admin/inquiries") {
@@ -368,6 +476,8 @@ async function handleHealth(env: Env): Promise<Response> {
     countQuery("SELECT COUNT(*) AS count FROM runs"),
     countQuery("SELECT COUNT(*) AS count FROM kv_options"),
   ]);
+  const settings = parseSettings(env);
+  const defectWebhookStatus = await inspectT3DefectWebhookStatus(env.DB, settings);
   return jsonNoStore({
     ok: true,
     staging: env.STAGING_MODE === "true",
@@ -395,6 +505,15 @@ async function handleHealth(env: Env): Promise<Response> {
     hasOpenDataKey: Boolean(env.DATA_GO_KR_SERVICE_KEY?.trim()),
     hasSlack: Boolean(env.SLACK_BOT_TOKEN?.trim() && env.SLACK_CHANNEL_ID?.trim()),
     hasGoogleAuth: hasGoogleCredentials(env),
+    hasT3DefectWebhook: defectWebhookStatus.configured,
+    t3DefectWebhook: {
+      active: defectWebhookStatus.active,
+      enabled: defectWebhookStatus.policy.enabled,
+      configured: defectWebhookStatus.configured,
+      stagingBlocked: defectWebhookStatus.stagingBlocked,
+      cooldownSeconds: defectWebhookStatus.policy.cooldownSeconds,
+      feedCooldownSeconds: defectWebhookStatus.policy.feedCooldownSeconds,
+    },
     llm: {
       baseUrl: env.LLM_BASE_URL,
       model: env.LLM_MODEL,

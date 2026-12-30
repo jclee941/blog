@@ -10,7 +10,8 @@
     "format:check": "bun fmt --no-script --check",
     "test": "bun run --cwd cloudflare test",
     "build": "bun run --cwd cloudflare build",
-    "deploy:dry-run": "bun run --cwd cloudflare wrangler deploy --dry-run --env=\"\""
+    "deploy:dry-run": "bun run --cwd cloudflare wrangler deploy --dry-run --env=\"\"",
+    "worktree:gc": "bun run cloudflare/scripts/worktree-gc.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",

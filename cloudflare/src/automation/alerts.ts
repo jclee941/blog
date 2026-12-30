@@ -6,6 +6,7 @@ import { request, WorkerError } from "./http";
 import { readRunsFromD1, record } from "./runlog";
 import type { RunEvent, RunRecord } from "./runlog";
 import { CATEGORY_NAMES } from "./schema";
+import { clearDefectCooldown, emitDefectWebhook } from "./t3-defect-webhook";
 
 const KST_OFFSET_MS = 9 * 3_600_000;
 
@@ -89,55 +90,99 @@ export async function reportOutcome(
   outcome: Outcome,
   settings: WorkerSettings,
 ): Promise<void> {
-  const target = slackChannel(settings);
-  if (!target) return;
-  const kvKey = `alerts-${encodeURIComponent(command)}`;
-  const row = await db
-    .prepare("SELECT value_json FROM kv_options WHERE key = ?")
-    .bind(kvKey)
-    .first<{ value_json: string }>();
-  const open = row ? OpenFailureSchema.nullable().parse(JSON.parse(row.value_json)) : null;
   const label = jobLabels[command] ?? command;
-  const now = koreanTime(Date.now());
-  let text: string;
-  let next: OpenFailure | null;
 
-  if (outcome.ok) {
-    if (!open) return;
-    text = [
-      `오늘의 온도 · ${label} 복구`,
-      `복구  ${now}`,
-      `발생  ${open.since}`,
-      `이전 오류  ${open.code}`,
-    ].join("\n");
-    next = null;
-  } else {
-    if (QUIET_CODES.has(outcome.code) || open?.code === outcome.code) return;
-    const since = open?.since ?? now;
-    text = [
-      `오늘의 온도 · ${label} 실패`,
-      `발생  ${since}`,
-      `원인  ${outcome.code}`,
-      ...(outcome.detail ? [outcome.detail] : []),
-      "",
-      command === "daily-model"
-        ? "확인  주 모델 설정과 제공 중인 모델 목록"
-        : command === "digest"
-          ? "확인  Cloudflare Worker(blog) digest 로그"
-          : `확인  blog-${command} 작업 로그`,
-    ].join("\n");
-    next = { code: outcome.code, since };
+  const emitT3Outcome = async (): Promise<void> => {
+    if (outcome.ok) {
+      await clearDefectCooldown(db, `${command}:job:`).catch(() => undefined);
+      return;
+    }
+    if (QUIET_CODES.has(outcome.code)) return;
+    await emitDefectWebhook(db, settings, {
+      source: "worker_job",
+      severity: "critical",
+      command,
+      code: outcome.code,
+      defectKey: `${command}:job:${outcome.code}`,
+      summary: outcome.detail
+        ? `${label} 실패 (${outcome.code}): ${outcome.detail}`
+        : `${label} 실패 (${outcome.code})`,
+      findings: [
+        {
+          scope: command,
+          stage: "job",
+          code: outcome.code,
+          detail: outcome.detail ?? `${label} 실행 실패`,
+        },
+      ],
+    }).catch(() => undefined);
+  };
+
+  const target = slackChannel(settings);
+  if (!target) {
+    await emitT3Outcome();
+    return;
   }
 
-  await sendSlack(target, text, settings);
-  await db
-    .prepare(
-      `INSERT INTO kv_options (key, value_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-    )
-    .bind(kvKey, JSON.stringify(next), Math.floor(Date.now() / 1000))
-    .run();
+  let slackError: unknown = null;
+  try {
+    const kvKey = `alerts-${encodeURIComponent(command)}`;
+    const row = await db
+      .prepare("SELECT value_json FROM kv_options WHERE key = ?")
+      .bind(kvKey)
+      .first<{ value_json: string }>();
+    const open = row ? OpenFailureSchema.nullable().parse(JSON.parse(row.value_json)) : null;
+    const now = koreanTime(Date.now());
+    let text: string | null = null;
+    let next: OpenFailure | null = null;
+
+    if (outcome.ok) {
+      if (open) {
+        text = [
+          `오늘의 온도 · ${label} 복구`,
+          `복구  ${now}`,
+          `발생  ${open.since}`,
+          `이전 오류  ${open.code}`,
+        ].join("\n");
+        next = null;
+      }
+    } else if (!QUIET_CODES.has(outcome.code) && open?.code !== outcome.code) {
+      const since = open?.since ?? now;
+      text = [
+        `오늘의 온도 · ${label} 실패`,
+        `발생  ${since}`,
+        `원인  ${outcome.code}`,
+        ...(outcome.detail ? [outcome.detail] : []),
+        "",
+        command === "daily-model"
+          ? "확인  주 모델 설정과 제공 중인 모델 목록"
+          : command === "digest"
+            ? "확인  Cloudflare Worker(blog) digest 로그"
+            : `확인  blog-${command} 작업 로그`,
+      ].join("\n");
+      next = { code: outcome.code, since };
+    }
+
+    if (text !== null) {
+      await sendSlack(target, text, settings);
+      await db
+        .prepare(
+          `INSERT INTO kv_options (key, value_json, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+        )
+        .bind(kvKey, JSON.stringify(next), Math.floor(Date.now() / 1000))
+        .run();
+    }
+  } catch (error) {
+    slackError = error;
+  } finally {
+    await emitT3Outcome();
+  }
+
+  if (slackError !== null) {
+    throw slackError;
+  }
 }
 
 const imageRoles: Readonly<Record<NonNullable<RunEvent["role"]> | "unknown", string>> = {
