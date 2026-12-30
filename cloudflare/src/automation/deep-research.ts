@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fetchSource } from "./collect";
 import type { WorkerSettings } from "./env";
-import { isIpLiteral, timed, WorkerError, workerFailure } from "./http";
+import { classifyHttpFetchError, isIpLiteral, timed, WorkerError, workerFailure } from "./http";
 import { readPrompt } from "./prompts";
 import { record } from "./runlog";
 import { HttpUrlSchema } from "./schema";
@@ -493,9 +493,13 @@ async function streamDeepResearchOnce(
   signal: AbortSignal,
 ): Promise<DeepResearchReport> {
   if (!settings.LLM_API_KEY) throw new WorkerError("model-not-configured");
+  if (signal.aborted) {
+    throw new WorkerError("http-timeout-or-cancelled", true);
+  }
   const endpoint = deepResearchStreamUrl(settings.LLM_BASE_URL, model);
+  let requestSignal: AbortSignal | undefined;
   try {
-    const requestSignal = AbortSignal.any([
+    requestSignal = AbortSignal.any([
       signal,
       AbortSignal.timeout(settings.DEEP_RESEARCH_TIMEOUT_MS),
     ]);
@@ -527,15 +531,13 @@ async function streamDeepResearchOnce(
     }
     return await consumeDeepResearchSse(response.body, model);
   } catch (error) {
-    if (
-      error instanceof DOMException &&
-      (error.name === "TimeoutError" || error.name === "AbortError")
-    ) {
-      throw new WorkerError("http-timeout-or-cancelled", true);
+    const classified = classifyHttpFetchError(error, {
+      signals: [signal, requestSignal],
+    });
+    if (classified?.code === "http-network-or-redirect") {
+      throw new DeepResearchRouteError(classified.code, true, classified.detail);
     }
-    if (error instanceof TypeError) {
-      throw new DeepResearchRouteError("http-network-or-redirect", true, error.message);
-    }
+    if (classified) throw classified;
     throw error;
   }
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { WorkerSettings } from "./env";
-import { request, timed, WorkerError, workerFailure } from "./http";
+import { classifyHttpFetchError, request, timed, WorkerError, workerFailure } from "./http";
 import { readPrompt } from "./prompts";
 import { record } from "./runlog";
 import {
@@ -468,7 +468,11 @@ async function chatOnce(
   const rawContent = await timed(
     model === settings.LLM_MODEL ? call : `${call}@${model}`,
     async () => {
+      if (signal.aborted) {
+        throw new WorkerError("http-timeout-or-cancelled", true);
+      }
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(settings.LLM_TIMEOUT_MS)]);
+      const signals = [signal, requestSignal] as const;
       let response: Response;
       try {
         response = await fetch(endpoint, {
@@ -483,16 +487,7 @@ async function chatOnce(
           redirect: "manual",
         });
       } catch (error) {
-        if (
-          error instanceof DOMException &&
-          (error.name === "TimeoutError" || error.name === "AbortError")
-        ) {
-          throw new WorkerError("http-timeout-or-cancelled", true);
-        }
-        if (error instanceof TypeError) {
-          throw new WorkerError("http-network-or-redirect", true, error.message);
-        }
-        throw error;
+        throw classifyHttpFetchError(error, { signals }) ?? error;
       }
 
       if (!response.ok) {
@@ -509,16 +504,7 @@ async function chatOnce(
         try {
           return await consumeChatCompletionSse(response.body);
         } catch (error) {
-          if (
-            error instanceof DOMException &&
-            (error.name === "TimeoutError" || error.name === "AbortError")
-          ) {
-            throw new WorkerError("http-timeout-or-cancelled", true);
-          }
-          if (error instanceof TypeError) {
-            throw new WorkerError("http-network-or-redirect", true, error.message);
-          }
-          throw error;
+          throw classifyHttpFetchError(error, { signals }) ?? error;
         }
       }
 
@@ -527,16 +513,7 @@ async function chatOnce(
       try {
         text = await response.text();
       } catch (error) {
-        if (
-          error instanceof DOMException &&
-          (error.name === "TimeoutError" || error.name === "AbortError")
-        ) {
-          throw new WorkerError("http-timeout-or-cancelled", true);
-        }
-        if (error instanceof TypeError) {
-          throw new WorkerError("http-network-or-redirect", true, error.message);
-        }
-        throw error;
+        throw classifyHttpFetchError(error, { signals }) ?? error;
       }
       if (text.length > MAX_STREAM_BYTES) {
         throw new WorkerError("http-body-too-large");

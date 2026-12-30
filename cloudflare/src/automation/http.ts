@@ -13,6 +13,132 @@ export class WorkerError extends Error {
   }
 }
 
+const NON_NETWORK_ERROR_NAMES: ReadonlySet<string> = new Set([
+  "ReferenceError",
+  "RangeError",
+  "SyntaxError",
+  "EvalError",
+  "URIError",
+  "WorkerError",
+  "StorageError",
+  "ZodError",
+]);
+
+const JS_PROGRAMMING_TYPE_ERROR_RE =
+  /cannot (?:read|set|destructure) propert|cannot convert undefined or null to object|is not a function|is not iterable|is not a constructor|(?:undefined|null) is not an object|body (?:has already been|is unusable)/i;
+
+const TRANSIENT_HTTP_NETWORK_ERROR_RE =
+  /network connection (?:was )?lost|network (?:error|failure|unreachable|is unreachable|timeout|reset|down)|connection (?:was )?(?:lost|reset|refused|closed|aborted|terminated|timed out|dropped|broken)|broken pipe|socket (?:was )?(?:hang up|closed|reset|timeout|timed out|disconnected|error)|premature close|(?:unexpected|early)\s+(?:eof|end of (?:file|stream|response))|\b(?:econnreset|econnrefused|econnaborted|epipe|etimedout|ehostunreach|enetunreach|enetdown|enetreset|enotfound|eai_again|err_socket_closed|err_stream_premature_close|err_http2_(?:stream|goaway|session)|und_err_(?:connect_timeout|headers_timeout|body_timeout|socket|closed|aborted))\b|\b(?:tls|ssl)\b.*(?:error|fail|reset|lost|closed|eof|handshake|alert|disconnect|abort|timeout)|(?:handshake|peer|remote host|upstream).*(?:reset|closed|disconnected|eof|aborted)|\b(?:rst_stream|goaway)\b|stream (?:was )?(?:reset|closed|aborted|disconnected|terminated|broken)|dns (?:lookup|resolution) fail|getaddrinfo|no route to host|fetch failed/i;
+
+function isNonNetworkLogicError(error: unknown): boolean {
+  if (
+    error instanceof WorkerError ||
+    error instanceof z.ZodError ||
+    error instanceof ReferenceError ||
+    error instanceof RangeError ||
+    error instanceof SyntaxError ||
+    error instanceof EvalError ||
+    error instanceof URIError
+  ) {
+    return true;
+  }
+  if (error instanceof TypeError && JS_PROGRAMMING_TYPE_ERROR_RE.test(error.message)) {
+    return true;
+  }
+  return error instanceof Error && NON_NETWORK_ERROR_NAMES.has(error.name);
+}
+
+/**
+ * Identify outbound HTTP `fetch()` / response-stream timeout or cancellation errors, including
+ * `DOMException`, `Error` with `TimeoutError`/`AbortError` names, and aborted signals.
+ */
+export function isHttpTimeoutOrCancelledError(
+  error: unknown,
+  signals?: readonly (AbortSignal | undefined)[],
+): boolean {
+  if (isNonNetworkLogicError(error)) return false;
+  if (
+    (error instanceof DOMException || error instanceof Error) &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  ) {
+    return true;
+  }
+  return signals?.some((s) => s?.aborted === true) ?? false;
+}
+
+function isTransientHttpNetworkErrorInner(error: unknown, depth: number): boolean {
+  if (isNonNetworkLogicError(error)) return false;
+  if (error instanceof DOMException) {
+    return error.name === "NetworkError";
+  }
+  if (error instanceof TypeError) {
+    return true;
+  }
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError" || error.name === "AbortError") {
+    return false;
+  }
+  if (error.name === "NetworkError" || error.name === "FetchError") {
+    return true;
+  }
+  if (TRANSIENT_HTTP_NETWORK_ERROR_RE.test(error.message)) {
+    return true;
+  }
+  if (depth < 2 && error.cause !== undefined) {
+    return isTransientHttpNetworkErrorInner(error.cause, depth + 1);
+  }
+  return false;
+}
+
+/**
+ * Identify transient outbound HTTP `fetch()` / response-stream transport errors.
+ * Covers standard Fetch `TypeError` and `workerd` runtime `Error`s (e.g. `Network connection lost.`)
+ * while failing closed on programming errors (`ReferenceError`, `RangeError`, `SyntaxError`, etc.)
+ * and arbitrary non-network `Error`s.
+ */
+export function isTransientHttpNetworkError(error: unknown): boolean {
+  return isTransientHttpNetworkErrorInner(error, 0);
+}
+
+function describeHttpFetchError(error: unknown): string {
+  if (error instanceof Error || error instanceof DOMException) {
+    const message = error.message.trim();
+    if (message) return message;
+    if (error instanceof Error && error.cause instanceof Error && error.cause.message.trim()) {
+      return error.cause.message.trim();
+    }
+    return error.name || "network-error";
+  }
+  return "network-error";
+}
+
+export type ClassifyHttpFetchErrorOptions = {
+  readonly signals?: readonly (AbortSignal | undefined)[];
+  readonly host?: string;
+};
+
+/**
+ * Classify an error caught at an outbound HTTP `fetch()` or response-stream boundary into a
+ * transient `WorkerError`, or return `null` to fail closed and let the caller rethrow.
+ */
+export function classifyHttpFetchError(
+  error: unknown,
+  options: ClassifyHttpFetchErrorOptions = {},
+): WorkerError | null {
+  if (isHttpTimeoutOrCancelledError(error, options.signals)) {
+    return new WorkerError("http-timeout-or-cancelled", true);
+  }
+  if (isTransientHttpNetworkError(error)) {
+    const detail = describeHttpFetchError(error);
+    return new WorkerError(
+      "http-network-or-redirect",
+      true,
+      options.host ? `${options.host}: ${detail}` : detail,
+    );
+  }
+  return null;
+}
+
 export async function timed<T>(
   call: string,
   work: () => Promise<T>,
@@ -107,11 +233,11 @@ async function requestBytesWithMeta(
   if (policy.signal.aborted) {
     throw new WorkerError("http-timeout-or-cancelled", true);
   }
-  let host = "";
+  const original = new URL(url);
+  let host = original.host;
   let signal: AbortSignal | undefined;
   try {
     signal = AbortSignal.any([policy.signal, AbortSignal.timeout(policy.timeout)]);
-    const original = new URL(url);
     let current = original;
     let response: Response;
     for (let hops = 0; ; hops++) {
@@ -155,16 +281,11 @@ async function requestBytesWithMeta(
     }
     return { bytes: concatBytes(chunks, size), contentType };
   } catch (error) {
-    if (
-      ((error instanceof DOMException || error instanceof Error) &&
-        (error.name === "TimeoutError" || error.name === "AbortError")) ||
-      (!(error instanceof WorkerError) && (policy.signal.aborted || signal?.aborted === true))
-    ) {
-      throw new WorkerError("http-timeout-or-cancelled", true);
-    }
-    if (error instanceof TypeError) {
-      throw new WorkerError("http-network-or-redirect", true, `${host}: ${error.message}`);
-    }
+    const classified = classifyHttpFetchError(error, {
+      signals: [policy.signal, signal],
+      host,
+    });
+    if (classified) throw classified;
     throw error;
   }
 }

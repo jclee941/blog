@@ -41,6 +41,8 @@ const { parseSettings } = await import("../src/automation/env");
 const { publishOpenData } = await import("../src/automation/opendata");
 const {
   clearDefectCooldown,
+  DEFAULT_T3_DEFECT_WEBHOOK_TIMEOUT_MS,
+  defaultT3DefectWebhookPolicy,
   emitDefectWebhook,
   emitSustainedFeedDefects,
   inspectT3DefectWebhookStatus,
@@ -250,6 +252,10 @@ describe("t3-defect-webhook.ts Safe-OFF, cooldown, and fail-closed behavior", ()
     }) as unknown as typeof fetch;
 
     const defaultSettings = makeSettings(db);
+    expect(DEFAULT_T3_DEFECT_WEBHOOK_TIMEOUT_MS).toBe(10_000);
+    expect(defaultT3DefectWebhookPolicy(defaultSettings).timeoutMs).toBe(10_000);
+    expect((await loadT3DefectWebhookPolicy(db, defaultSettings)).timeoutMs).toBe(10_000);
+
     const disabledRes = await emitDefectWebhook(db, defaultSettings, {
       source: "worker_job",
       severity: "critical",

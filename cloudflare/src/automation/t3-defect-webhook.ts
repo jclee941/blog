@@ -135,12 +135,14 @@ export type T3DefectWebhookPolicyPatch = z.infer<typeof T3DefectWebhookPolicyPat
 
 const CooldownMapSchema = z.record(z.string(), z.number().int().nonnegative());
 
+export const DEFAULT_T3_DEFECT_WEBHOOK_TIMEOUT_MS = 10_000;
+
 export function defaultT3DefectWebhookPolicy(settings: WorkerSettings): T3DefectWebhookPolicy {
   return {
     enabled: settings.T3_DEFECT_WEBHOOK_ENABLED,
     cooldownSeconds: settings.T3_DEFECT_WEBHOOK_COOLDOWN_SEC,
     feedCooldownSeconds: settings.T3_DEFECT_WEBHOOK_FEED_COOLDOWN_SEC,
-    timeoutMs: 5_000,
+    timeoutMs: DEFAULT_T3_DEFECT_WEBHOOK_TIMEOUT_MS,
     maxFindings: 6,
     excludedCodes: ["storage-busy"],
   };
@@ -320,7 +322,7 @@ export async function postT3DefectWebhook(params: {
   const bodyText = JSON.stringify(T3DefectWebhookPayloadSchema.parse(params.payload));
   const bodyBytes = new TextEncoder().encode(bodyText);
   const signature = await signT3DefectWebhookBody(cleanSecret, bodyBytes);
-  const timeoutMs = params.timeoutMs ?? 5_000;
+  const timeoutMs = params.timeoutMs ?? DEFAULT_T3_DEFECT_WEBHOOK_TIMEOUT_MS;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
 
