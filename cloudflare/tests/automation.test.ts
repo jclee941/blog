@@ -33,7 +33,11 @@ await mock.module("cloudflare:workflows", () => ({
   },
 }));
 
-const { default: workerEntrypoint } = await import("../src/index");
+const {
+  default: workerEntrypoint,
+  INTERNAL_CRON_HOST,
+  INTERNAL_CRON_PATH,
+} = await import("../src/index");
 const { buildMigrateUpsertSql, handleAdminRequest, sanitizeR2Key, verifyAdminAuth } =
   await import("../src/automation/admin");
 const { extractArcFusionBody, extractNewsArticleText, extractNextRscArticleBody, fetchSource } =
@@ -50,8 +54,14 @@ const {
 const { publishDigest } = await import("../src/automation/digest");
 const { buildIndexNowTargets, pingIndexNow } = await import("../src/automation/discovery");
 const { parseSettings } = await import("../src/automation/env");
-const { clusterFeedRows, DEFAULT_FEEDS, FeedConfigItemSchema, parseFeedItems, storyTokens } =
-  await import("../src/automation/feeds");
+const {
+  clusterFeedRows,
+  collectFeeds,
+  DEFAULT_FEEDS,
+  FeedConfigItemSchema,
+  parseFeedItems,
+  storyTokens,
+} = await import("../src/automation/feeds");
 const { createServiceAccountJwt, getGoogleAccessToken } =
   await import("../src/automation/google-auth");
 const { isIpLiteral, redirectTarget, request, WorkerError } =
@@ -2580,18 +2590,30 @@ describe("Automation stability hardening (#213)", () => {
     expect(decoded).toBe("한국");
   });
 
-  test("wrangler.jsonc production and staging keep the Helium/Neon LLM chain in sync", async () => {
+  test("wrangler.jsonc production and staging keep the Helium/Neon LLM chain, placement, and SELF bindings in sync", async () => {
     const raw = await Bun.file(new URL("../wrangler.jsonc", import.meta.url)).text();
     const parsed = z
       .object({
+        name: z.string(),
+        placement: z.object({ region: z.string() }),
+        services: z.array(z.object({ binding: z.string(), service: z.string() })),
         vars: z.record(z.string(), z.string()),
         env: z.object({
           staging: z.object({
+            name: z.string(),
+            services: z.array(z.object({ binding: z.string(), service: z.string() })),
             vars: z.record(z.string(), z.string()),
           }),
         }),
       })
       .parse(Bun.JSONC.parse(raw));
+
+    expect(parsed.placement.region).toBe("aws:ap-northeast-2");
+    expect(parsed.services).toContainEqual({ binding: "SELF", service: parsed.name });
+    expect(parsed.env.staging.services).toContainEqual({
+      binding: "SELF",
+      service: parsed.env.staging.name,
+    });
 
     const expectedChain = ["gemini-helium", "ais-helium", "gemini-4-neon", "ais-4-neon"];
     for (const vars of [parsed.vars, parsed.env.staging.vars]) {
@@ -2600,5 +2622,474 @@ describe("Automation stability hardening (#213)", () => {
       expect(chain).toEqual(expectedChain);
       expect(new Set(chain).size).toBe(chain.length);
     }
+  });
+
+  test("collectFeeds retries transient 530/503/timeout errors, fails fast on 403, and respects outer AbortSignal", async () => {
+    const db = await createSqliteD1();
+    const nowIso = new Date().toUTCString();
+    const rssXml = (title: string, link: string) =>
+      `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><item><title>${title}</title><link>${link}</link><pubDate>${nowIso}</pubDate></item></channel></rss>`;
+
+    const testFeeds = [
+      { url: "https://mk.example.co.kr/rss", outlet: "매일경제", category: "economy" as const },
+      {
+        url: "https://mohw.example.go.kr/rss",
+        outlet: "보건복지부",
+        category: "society" as const,
+        official: true,
+      },
+      {
+        url: "https://forbidden.example.go.kr/rss",
+        outlet: "권한거부매체",
+        category: "society" as const,
+        official: true,
+      },
+      {
+        url: "https://slow.example.co.kr/rss",
+        outlet: "지속타임아웃",
+        category: "economy" as const,
+      },
+    ];
+
+    const attempts = new Map<string, number>();
+    const origWarn = console.warn;
+    const retryLogs: string[] = [];
+    console.warn = (msg: string) => retryLogs.push(msg);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const n = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, n);
+      if (url.includes("mk.example.co.kr")) {
+        if (n === 1) return new Response("origin error", { status: 530 });
+        if (n === 2) return new Response("service unavailable", { status: 503 });
+        return new Response(rssXml("매일경제 복구 기사", "https://mk.example.co.kr/article/1"), {
+          status: 200,
+          headers: { "Content-Type": "application/xml" },
+        });
+      }
+      if (url.includes("mohw.example.go.kr")) {
+        if (n === 1) throw new DOMException("The operation timed out.", "TimeoutError");
+        return new Response(rssXml("보건복지부 복구 보도", "https://mohw.example.go.kr/notice/1"), {
+          status: 200,
+          headers: { "Content-Type": "application/xml" },
+        });
+      }
+      if (url.includes("forbidden.example.go.kr")) {
+        return new Response("forbidden", { status: 403 });
+      }
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    }) as unknown as typeof fetch;
+
+    try {
+      const result = await collectFeeds(db, makeSettings(), AbortSignal.timeout(10_000), testFeeds);
+      expect(result.feeds).toBe(4);
+      expect(result.ok).toBe(2);
+      expect(result.inserted).toBe(2);
+      expect(attempts.get("https://mk.example.co.kr/rss")).toBe(3);
+      expect(attempts.get("https://mohw.example.go.kr/rss")).toBe(2);
+      expect(attempts.get("https://forbidden.example.go.kr/rss")).toBe(1);
+      expect(attempts.get("https://slow.example.co.kr/rss")).toBe(2);
+      expect(result.failed).toContainEqual({
+        outlet: "권한거부매체",
+        category: "society",
+        code: "http-403",
+      });
+      expect(result.failed).toContainEqual({
+        outlet: "지속타임아웃",
+        category: "economy",
+        code: "http-timeout-or-cancelled",
+      });
+      expect(retryLogs.some((l) => l.includes('"code":"feed-fetch-retry"'))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // Outer AbortSignal aborted during retry backoff stops immediately before attempt 2
+    const abortDb = await createSqliteD1();
+    const midAbort = new AbortController();
+    let abortFetchCalls = 0;
+    globalThis.fetch = (async () => {
+      abortFetchCalls++;
+      setTimeout(() => midAbort.abort(new DOMException("cancelled", "AbortError")), 20);
+      throw new TypeError("socket hang up");
+    }) as unknown as typeof fetch;
+
+    const abortStart = performance.now();
+    const firstFeed = testFeeds[0];
+    if (!firstFeed) throw new Error("expected first feed");
+    await expect(
+      collectFeeds(abortDb, makeSettings(), midAbort.signal, [firstFeed]),
+    ).rejects.toThrow();
+    expect(abortFetchCalls).toBe(1);
+    expect(performance.now() - abortStart).toBeLessThan(400);
+    const healthRows = await abortDb.prepare("SELECT * FROM feed_health").all();
+    expect(healthRows.results).toHaveLength(0);
+
+    // Retries 429, caps mixed timeout->503 sequence at 2 attempts, fails fast on service-key-missing,
+    // and never logs DATA_GO_KR_SERVICE_KEY during policy-news transient retries
+    const edgeDb = await createSqliteD1();
+    const secretServiceKey = "top-secret-data-go-kr-key-xyz";
+    const edgeFeeds = [
+      {
+        url: "https://apis.data.go.kr/1371000/policyNewsService2/policyNewsList2",
+        outlet: "정책브리핑",
+        category: "society" as const,
+        official: true,
+        service: "policy-news" as const,
+      },
+      {
+        url: "https://mixed.example.co.kr/rss",
+        outlet: "혼합지연",
+        category: "economy" as const,
+      },
+    ];
+    const edgeAttempts = new Map<string, number>();
+    const edgeWarns: string[] = [];
+    console.warn = (msg: string) => edgeWarns.push(msg);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const key = url.includes("policyNewsList2") ? "policy" : "mixed";
+      const n = (edgeAttempts.get(key) ?? 0) + 1;
+      edgeAttempts.set(key, n);
+      if (key === "policy") {
+        if (n === 1) return new Response("rate limited", { status: 429 });
+        return new Response(
+          `<response><header><resultCode>0</resultCode></header><body></body></response>`,
+          { status: 200, headers: { "Content-Type": "application/xml" } },
+        );
+      }
+      if (n === 1) throw new DOMException("The operation timed out.", "TimeoutError");
+      return new Response("service unavailable", { status: 503 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const edgeResult = await collectFeeds(
+        edgeDb,
+        makeSettings({ DATA_GO_KR_SERVICE_KEY: secretServiceKey }),
+        AbortSignal.timeout(10_000),
+        edgeFeeds,
+      );
+      expect(edgeResult.ok).toBe(1);
+      expect(edgeAttempts.get("policy")).toBe(2);
+      expect(edgeAttempts.get("mixed")).toBe(2);
+      expect(edgeResult.failed).toEqual([
+        { outlet: "혼합지연", category: "economy", code: "http-503" },
+      ]);
+      expect(edgeWarns.join("\n")).not.toContain(secretServiceKey);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // Missing DATA_GO_KR_SERVICE_KEY fails fast with 0 network calls for policy-news
+    const noKeyDb = await createSqliteD1();
+    let policyCalls = 0;
+    globalThis.fetch = (async () => {
+      policyCalls++;
+      return new Response(rssXml("정상", "https://ok.example.co.kr/1"), { status: 200 });
+    }) as unknown as typeof fetch;
+    const policyFeed = edgeFeeds[0];
+    if (!policyFeed) throw new Error("expected policy feed");
+    const noKeyResult = await collectFeeds(
+      noKeyDb,
+      makeSettings({ DATA_GO_KR_SERVICE_KEY: "" }),
+      AbortSignal.timeout(5_000),
+      [
+        { url: "https://ok.example.co.kr/rss", outlet: "정상매체", category: "economy" as const },
+        policyFeed,
+      ],
+    );
+    expect(policyCalls).toBe(1);
+    expect(noKeyResult.failed).toEqual([
+      { outlet: "정책브리핑", category: "society", code: "service-key-missing" },
+    ]);
+  });
+
+  test("scheduled() delegates via signed SELF.fetch() with placement logging, protects cron.internal fail-closed, and logs feed failures", async () => {
+    const db = await createSqliteD1();
+    const adminSecret = "cron-auth-secret-value-9876";
+    const dispatchedRequests: { url: string; headers: Headers }[] = [];
+
+    const mockCtx = () => {
+      const waitPromises: Promise<unknown>[] = [];
+      return {
+        waitPromises,
+        ctx: {
+          waitUntil(p: Promise<unknown>) {
+            waitPromises.push(p);
+          },
+          passThroughOnException() {},
+        } as unknown as ExecutionContext,
+      };
+    };
+
+    const env = makeMockEnv({
+      DB: db,
+      STAGING_MODE: "false",
+      ADMIN_TOKEN: adminSecret,
+    });
+    const selfBinding = {
+      async fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const req = input instanceof Request ? input : new Request(input, init);
+        dispatchedRequests.push({ url: req.url, headers: new Headers(req.headers) });
+        const innerRes = await workerEntrypoint.fetch(req, env, mockCtx().ctx);
+        const headers = new Headers(innerRes.headers);
+        headers.set("cf-placement", "remote-ICN");
+        return new Response(innerRes.body, { status: innerRes.status, headers });
+      },
+    } as unknown as Fetcher;
+    env.SELF = selfBinding;
+
+    // 1) Public host cannot reach internal cron route
+    const publicAttempt = await workerEntrypoint.fetch(
+      new Request(`https://blog.jclee.me${INTERNAL_CRON_PATH}`, {
+        method: "POST",
+        body: JSON.stringify({ cron: "*/15 * * * *", scheduledTime: 1798582200000 }),
+      }),
+      env,
+      mockCtx().ctx,
+    );
+    expect(publicAttempt.status).toBe(405);
+
+    // 2) Internal host rejects wrong path, non-HTTPS, non-POST, missing/invalid sig, missing ADMIN_TOKEN, oversized body
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}/wrong`, { method: "POST" }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`http://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, { method: "POST" }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, { method: "GET" }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(405);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+            method: "POST",
+            body: JSON.stringify({ cron: "*/15 * * * *", scheduledTime: 1798582200000 }),
+          }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+            method: "POST",
+            headers: { "x-internal-cron-signature": "sha256=deadbeef" },
+            body: JSON.stringify({ cron: "*/15 * * * *", scheduledTime: 1798582200000 }),
+          }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+            method: "POST",
+            headers: { "x-internal-cron-signature": "sha256=deadbeef" },
+            body: "x".repeat(5_000),
+          }),
+          env,
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(413);
+    expect(
+      (
+        await workerEntrypoint.fetch(
+          new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+            method: "POST",
+            headers: { "x-internal-cron-signature": "sha256=deadbeef" },
+            body: JSON.stringify({ cron: "*/15 * * * *", scheduledTime: 1798582200000 }),
+          }),
+          makeMockEnv({ DB: db, ADMIN_TOKEN: "" }),
+          mockCtx().ctx,
+        )
+      ).status,
+    ).toBe(401);
+
+    // 3) End-to-end scheduled("*/15 * * * *") delegates via SELF, never leaks ADMIN_TOKEN, logs feed failures + placement
+    const nowUtc = new Date().toUTCString();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("mk.co.kr")) {
+        return new Response("forbidden", { status: 403 });
+      }
+      if (url.includes("policyNewsService2")) {
+        return new Response(
+          `<response><header><resultCode>0</resultCode></header><body></body></response>`,
+          { status: 200, headers: { "Content-Type": "application/xml" } },
+        );
+      }
+      return new Response(
+        `<rss version="2.0"><channel><item><title>정상 뉴스</title><link>${url}#item1</link><pubDate>${nowUtc}</pubDate></item></channel></rss>`,
+        { status: 200, headers: { "Content-Type": "application/xml" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const origLog = console.log;
+    const origWarn = console.warn;
+    const logs: string[] = [];
+    const warns: string[] = [];
+    console.log = (msg: string) => logs.push(msg);
+    console.warn = (msg: string) => warns.push(msg);
+    try {
+      const { ctx, waitPromises } = mockCtx();
+      await workerEntrypoint.scheduled(
+        {
+          cron: "*/15 * * * *",
+          scheduledTime: 1798582200000,
+          noRetry() {},
+        },
+        env,
+        ctx,
+      );
+      await Promise.all(waitPromises);
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+
+    expect(dispatchedRequests).toHaveLength(1);
+    expect(dispatchedRequests[0]?.url).toBe(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`);
+    const sigHeader = dispatchedRequests[0]?.headers.get("x-internal-cron-signature") ?? "";
+    expect(sigHeader.startsWith("sha256=")).toBe(true);
+    expect(sigHeader).not.toContain(adminSecret);
+    expect(logs.join("\n")).not.toContain(adminSecret);
+    expect(warns.join("\n")).not.toContain(adminSecret);
+
+    const dispatchedLog = logs
+      .map((entry) => JSON.parse(entry) as Record<string, unknown>)
+      .find((entry) => entry["code"] === "scheduled-dispatched");
+    expect(dispatchedLog).toMatchObject({
+      code: "scheduled-dispatched",
+      command: "feeds",
+      placement: "remote-ICN",
+      httpStatus: 200,
+    });
+
+    const feedWarnLog = warns
+      .map((entry) => JSON.parse(entry) as Record<string, unknown>)
+      .find((entry) => entry["code"] === "feeds-collected-with-failures");
+    expect(feedWarnLog).toMatchObject({
+      code: "feeds-collected-with-failures",
+      feeds: 26,
+      ok: 25,
+      failedCount: 1,
+      failed: [{ outlet: "매일경제", category: "economy", code: "http-403" }],
+    });
+
+    // 4) Fallback to direct execution when SELF is present but ADMIN_TOKEN is unset
+    const createdIds: string[] = [];
+    const envNoToken = makeMockEnv({
+      DB: db,
+      STAGING_MODE: "false",
+      ADMIN_TOKEN: "",
+      SELF: {
+        async fetch() {
+          throw new Error("SELF.fetch should not be called without ADMIN_TOKEN");
+        },
+      } as unknown as Fetcher,
+      DAILY_WORKFLOW: {
+        async create(opts: { id?: string }) {
+          if (opts.id) createdIds.push(opts.id);
+          return { id: opts.id ?? "wf" };
+        },
+      } as unknown as Workflow,
+    });
+    const fallbackWarns: string[] = [];
+    console.warn = (msg: string) => fallbackWarns.push(msg);
+    try {
+      const { ctx, waitPromises } = mockCtx();
+      await workerEntrypoint.scheduled(
+        { cron: "10 22 * * *", scheduledTime: 1798582200000, noRetry() {} },
+        envNoToken,
+        ctx,
+      );
+      await Promise.all(waitPromises);
+    } finally {
+      console.warn = origWarn;
+    }
+    expect(createdIds).toEqual(["daily-2026-12-30-1798582200000"]);
+    expect(fallbackWarns.some((w) => w.includes('"code":"scheduled-self-dispatch-skipped"'))).toBe(
+      true,
+    );
+
+    // 5) Validly signed internal requests handle STAGING_MODE skip (200) and malformed JSON/schema (400)
+    const signInternal = async (secret: string, bodyText: string) => {
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        "raw",
+        encoder.encode(`blog-internal-cron-v1\0${secret}`),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const sigBytes = new Uint8Array(
+        await crypto.subtle.sign("HMAC", key, encoder.encode(bodyText)),
+      );
+      return `sha256=${Array.from(sigBytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    };
+
+    const badJsonBody = "{not-json";
+    const badJsonRes = await workerEntrypoint.fetch(
+      new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+        method: "POST",
+        headers: { "x-internal-cron-signature": await signInternal(adminSecret, badJsonBody) },
+        body: badJsonBody,
+      }),
+      env,
+      mockCtx().ctx,
+    );
+    expect(badJsonRes.status).toBe(400);
+
+    const badSchemaBody = JSON.stringify({ cron: "", scheduledTime: -1 });
+    const badSchemaRes = await workerEntrypoint.fetch(
+      new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+        method: "POST",
+        headers: { "x-internal-cron-signature": await signInternal(adminSecret, badSchemaBody) },
+        body: badSchemaBody,
+      }),
+      env,
+      mockCtx().ctx,
+    );
+    expect(badSchemaRes.status).toBe(400);
+
+    const stagingBody = JSON.stringify({ cron: "*/15 * * * *", scheduledTime: 1798582200000 });
+    const stagingEnv = makeMockEnv({ DB: db, STAGING_MODE: "true", ADMIN_TOKEN: adminSecret });
+    const stagingRes = await workerEntrypoint.fetch(
+      new Request(`https://${INTERNAL_CRON_HOST}${INTERNAL_CRON_PATH}`, {
+        method: "POST",
+        headers: { "x-internal-cron-signature": await signInternal(adminSecret, stagingBody) },
+        body: stagingBody,
+      }),
+      stagingEnv,
+      mockCtx().ctx,
+    );
+    expect(stagingRes.status).toBe(200);
+    expect(await stagingRes.json()).toEqual({ ok: true, skipped: "staging-mode" });
   });
 });
