@@ -5,6 +5,7 @@ export interface Env {
   WRITER_LOCK: DurableObjectNamespace;
   DAILY_WORKFLOW: Workflow;
   VISITORS_WORKFLOW: Workflow;
+  SELF?: Fetcher;
 
   // Non-secret runtime vars
   SITE_URL: string;

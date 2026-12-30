@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { WorkerSettings } from "./env";
 import { sustainedFeedIssues } from "./feeds";
+import type { FeedHealthIssue } from "./feeds";
 import { sha256Hex } from "./schema";
 
 export const T3_DEFECT_WEBHOOK_EVENT = "blog.defect" as const;
@@ -584,18 +585,67 @@ export async function emitSustainedFeedDefects(
     return { ok: true, skipped: true, reason: "no-sustained-issues" };
   }
 
-  const top = issues[0];
+  const policy = await loadT3DefectWebhookPolicy(db, settings);
+  const excludedSet = new Set(policy.excludedCodes.map((c) => sanitizeKeyToken(c, 80)));
+  const activeIssues = issues.filter((item) => !excludedSet.has(sanitizeKeyToken(item.code, 80)));
+  if (activeIssues.length === 0) {
+    await clearDefectCooldown(db, "feeds:sustained:").catch(() => undefined);
+    if (settings.STAGING_MODE) return { ok: false, skipped: true, reason: "staging-mode" };
+    if (!policy.enabled) return { ok: false, skipped: true, reason: "disabled" };
+    return { ok: false, skipped: true, reason: "excluded-code" };
+  }
+
+  const top = activeIssues[0];
   if (!top) {
     return { ok: true, skipped: true, reason: "no-sustained-issues" };
   }
 
-  const findings: T3DefectFinding[] = issues.map((item) => ({
+  const codeCounts = new Map<string, number>();
+  for (const item of activeIssues) {
+    const token = sanitizeKeyToken(item.code, 80);
+    codeCounts.set(token, (codeCounts.get(token) ?? 0) + 1);
+  }
+  const distinctCodes = [...codeCounts.keys()].sort();
+  const orderedBreakdown = [...codeCounts.entries()].sort(
+    ([codeA, countA], [codeB, countB]) => countB - countA || codeA.localeCompare(codeB),
+  );
+
+  const seenCodes = new Set<string>();
+  const prioritized: FeedHealthIssue[] = [];
+  const remainder: FeedHealthIssue[] = [];
+  for (const item of activeIssues) {
+    const token = sanitizeKeyToken(item.code, 80);
+    if (!seenCodes.has(token)) {
+      seenCodes.add(token);
+      prioritized.push(item);
+    } else {
+      remainder.push(item);
+    }
+  }
+  const orderedIssues = [...prioritized, ...remainder];
+
+  const findings: T3DefectFinding[] = orderedIssues.map((item) => ({
     scope: item.outlet,
     stage: item.category,
     code: item.code,
     detail: `${item.outlet} (${item.category}, ${item.id.slice(0, 8)}) ${item.code} ${item.streak}회 연속`,
     count: item.streak,
   }));
+
+  const isMultiCode = distinctCodes.length > 1;
+  const singleCode = distinctCodes[0] ?? sanitizeKeyToken(top.code, 80);
+  const joinedCodes = distinctCodes.join(":");
+  const defectKey = !isMultiCode
+    ? `feeds:sustained:${singleCode}`
+    : joinedCodes.length <= 72
+      ? `feeds:sustained:multi:${joinedCodes}`
+      : `feeds:sustained:multi:${joinedCodes.slice(0, 56).replace(/:+$/u, "")}:${(await sha256Hex(joinedCodes)).slice(0, 8)}`;
+
+  const summary = !isMultiCode
+    ? activeIssues.length === 1
+      ? `지속 피드 오류 1개 (${top.outlet} ${top.code} ${top.streak}회 연속)`
+      : `지속 피드 오류 ${activeIssues.length}개 (${singleCode}: ${top.outlet} 외 ${activeIssues.length - 1}개, 최대 ${top.streak}회 연속)`
+    : `지속 피드 오류 ${activeIssues.length}개 (${orderedBreakdown.map(([c, n]) => `${c} ${n}건`).join(", ")}; 대표: ${top.outlet} ${top.code} ${top.streak}회 연속)`;
 
   return emitDefectWebhook(
     db,
@@ -604,9 +654,9 @@ export async function emitSustainedFeedDefects(
       source: "feeds",
       severity: "warning",
       command: "feeds",
-      code: top.code,
-      defectKey: `feeds:sustained:${top.code}`,
-      summary: `지속 피드 오류 ${issues.length}개 (${top.outlet} ${top.code} ${top.streak}회 연속)`,
+      code: isMultiCode ? "multiple-feed-errors" : singleCode,
+      defectKey,
+      summary,
       findings,
     },
     signal ? { signal } : {},

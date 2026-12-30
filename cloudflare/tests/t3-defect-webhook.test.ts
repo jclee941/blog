@@ -849,4 +849,277 @@ describe("defect producer wiring (alerts, opendata, feeds, scheduled, admin)", (
     });
     expect(() => checkPublicContent(leakedArticle, settings)).toThrow("secret-in-output");
   });
+
+  test("emitSustainedFeedDefects distinguishes multi-code coexistence, prioritizes distinct codes, and respects excludedCodes", async () => {
+    const { db } = createSqliteD1();
+    const sent: {
+      defect_key: string;
+      code: string;
+      summary: string;
+      findings: { scope: string; code: string }[];
+    }[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(
+        JSON.parse(decodeBody(init?.body)) as {
+          defect_key: string;
+          code: string;
+          summary: string;
+          findings: { scope: string; code: string }[];
+        },
+      );
+      return new Response("ok", { status: 202 });
+    }) as unknown as typeof fetch;
+
+    const settings = makeSettings(db, { T3_DEFECT_WEBHOOK_ENABLED: "true" });
+
+    // 1) Initial single-code outage: 매일경제 http-530
+    await db
+      .prepare(
+        `INSERT INTO feed_health (feed_key, outlet, category, last_success_at, newest_at, code, streak, updated_at)
+         VALUES ('k-mk', '매일경제', 'economy', NULL, NULL, 'http-530', 3, 1000)`,
+      )
+      .run();
+    const first = await emitSustainedFeedDefects(db, settings);
+    expect(first.ok).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      defect_key: "feeds:sustained:http-530",
+      code: "http-530",
+    });
+
+    // 2) Two more feeds hit streak=3 with http-timeout-or-cancelled while 매일경제 stays at http-530:
+    //    must NOT be masked by the single-code http-530 cooldown!
+    await db.prepare(`UPDATE feed_health SET streak = 4 WHERE feed_key = 'k-mk'`).run();
+    await db
+      .prepare(
+        `INSERT INTO feed_health (feed_key, outlet, category, last_success_at, newest_at, code, streak, updated_at)
+         VALUES
+           ('k-mohw', '보건복지부', 'society', NULL, NULL, 'http-timeout-or-cancelled', 3, 2000),
+           ('k-policy', '정책브리핑', 'society', NULL, NULL, 'http-timeout-or-cancelled', 3, 2000)`,
+      )
+      .run();
+
+    const multi = await emitSustainedFeedDefects(db, settings);
+    expect(multi.ok).toBe(true);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.defect_key).toBe("feeds:sustained:multi:http-530:http-timeout-or-cancelled");
+    expect(sent[1]?.code).toBe("multiple-feed-errors");
+    expect(sent[1]?.summary).toContain("http-timeout-or-cancelled 2건");
+    expect(sent[1]?.summary).toContain("http-530 1건");
+    expect(sent[1]?.findings.map((f) => `${f.scope}:${f.code}`)).toEqual([
+      "매일경제:http-530",
+      "보건복지부:http-timeout-or-cancelled",
+      "정책브리핑:http-timeout-or-cancelled",
+    ]);
+
+    // 3) Repeat poll with identical multi-code set is suppressed by cooldown
+    const multiDup = await emitSustainedFeedDefects(db, settings);
+    expect(multiDup.skipped).toBe(true);
+    expect(multiDup.reason).toBe("cooldown-active");
+    expect(sent).toHaveLength(2);
+
+    // 4) Recovery clears BOTH single-code and multi-code feeds:sustained:* cooldowns
+    await db.prepare("UPDATE feed_health SET code = NULL, streak = 0").run();
+    const recovered = await emitSustainedFeedDefects(db, settings);
+    expect(recovered.skipped).toBe(true);
+    expect(recovered.reason).toBe("no-sustained-issues");
+    expect(Object.keys((await inspectT3DefectWebhookStatus(db, settings)).activeCooldowns)).toEqual(
+      [],
+    );
+
+    // 5) Many distinct codes stay bounded <= 100 chars and excludedCodes filters noisy codes cleanly
+    await saveT3DefectWebhookPolicy(db, settings, {
+      enabled: true,
+      maxFindings: 4,
+      excludedCodes: ["storage-busy", "stale"],
+    });
+    const manyCodes = [
+      ["k1", "매체1", "http-500", 8],
+      ["k2", "매체2", "http-500", 7],
+      ["k3", "매체3", "http-500", 6],
+      ["k4", "매체4", "http-502", 5],
+      ["k5", "매체5", "http-503", 4],
+      ["k6", "매체6", "http-timeout-or-cancelled", 3],
+      ["k7", "매체7", "http-network-or-redirect", 3],
+      ["k8", "매체8", "invalid-external-data", 3],
+      ["k9", "매체9", "stale", 9],
+    ] as const;
+    for (const [k, outlet, code, streak] of manyCodes) {
+      await db
+        .prepare(
+          `INSERT INTO feed_health (feed_key, outlet, category, last_success_at, newest_at, code, streak, updated_at)
+           VALUES (?, ?, 'economy', NULL, NULL, ?, ?, 3000)
+           ON CONFLICT(feed_key) DO UPDATE SET outlet=excluded.outlet, code=excluded.code, streak=excluded.streak`,
+        )
+        .bind(k, outlet, code, streak)
+        .run();
+    }
+    const longMulti = await emitSustainedFeedDefects(db, settings);
+    expect(longMulti.ok).toBe(true);
+    const last = sent.at(-1);
+    expect(last).toBeDefined();
+    if (last) {
+      expect(last.defect_key.startsWith("feeds:sustained:multi:")).toBe(true);
+      expect(last.defect_key.length).toBeLessThanOrEqual(100);
+      expect(last.defect_key).not.toContain("stale");
+      expect(last.summary).not.toContain("stale");
+      // maxFindings=4 must still surface 4 distinct codes rather than 3x http-500 + 1x http-502
+      expect(new Set(last.findings.map((f) => f.code)).size).toBe(4);
+    }
+
+    // 6) When ONLY >= 2 excluded codes coexist (or a >40-char excluded code), never bypass excludedCodes
+    //    and clear prior feeds:sustained:* cooldowns since all actionable outages recovered
+    const longExcludedCode = "very-long-custom-excluded-feed-error-code-over-forty-chars";
+    await saveT3DefectWebhookPolicy(db, settings, {
+      enabled: true,
+      excludedCodes: ["storage-busy", "stale", longExcludedCode],
+    });
+    await db.prepare("DELETE FROM feed_health").run();
+    await db
+      .prepare(
+        `INSERT INTO feed_health (feed_key, outlet, category, last_success_at, newest_at, code, streak, updated_at)
+         VALUES
+           ('ex-1', '제외매체1', 'economy', NULL, NULL, 'stale', 4, 4000),
+           ('ex-2', '제외매체2', 'society', NULL, NULL, ?, 4, 4000)`,
+      )
+      .bind(longExcludedCode)
+      .run();
+    const sentBeforeExcluded = sent.length;
+    const allExcludedRes = await emitSustainedFeedDefects(db, settings);
+    expect(allExcludedRes.ok).toBe(false);
+    expect(allExcludedRes.skipped).toBe(true);
+    expect(allExcludedRes.reason).toBe("excluded-code");
+    expect(sent).toHaveLength(sentBeforeExcluded);
+    expect(Object.keys((await inspectT3DefectWebhookStatus(db, settings)).activeCooldowns)).toEqual(
+      [],
+    );
+
+    // Single >40-char excluded code also stays suppressed
+    await db.prepare("DELETE FROM feed_health WHERE feed_key = 'ex-1'").run();
+    const singleLongExcluded = await emitSustainedFeedDefects(db, settings);
+    expect(singleLongExcluded.skipped).toBe(true);
+    expect(singleLongExcluded.reason).toBe("excluded-code");
+    expect(sent).toHaveLength(sentBeforeExcluded);
+  });
+
+  test("scheduled() via SELF.fetch() avoids duplicate defect webhooks on inner failure and reports unhandled 502 dispatch failure", async () => {
+    const { db } = createSqliteD1();
+    const webhookPayloads: { code: string; defect_key: string }[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      webhookPayloads.push(
+        JSON.parse(decodeBody(init?.body)) as { code: string; defect_key: string },
+      );
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const env = makeEnv(db, {
+      T3_DEFECT_WEBHOOK_ENABLED: "true",
+      DAILY_WORKFLOW: {
+        async create() {
+          throw new Error("workflow-service-unavailable");
+        },
+      } as unknown as Workflow,
+    });
+    env.SELF = {
+      async fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const req = input instanceof Request ? input : new Request(input, init);
+        return workerEntrypoint.fetch(req, env, {} as ExecutionContext);
+      },
+    } as unknown as Fetcher;
+
+    const waitPromises: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(p: Promise<unknown>) {
+        waitPromises.push(p);
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+
+    await workerEntrypoint.scheduled(
+      { cron: "10 22 * * *", scheduledTime: Date.parse("2026-12-30T22:10:00Z"), noRetry() {} },
+      env,
+      ctx,
+    );
+    await expect(Promise.all(waitPromises)).rejects.toThrow();
+    // Inner runScheduledCron emitted once and marked X-Internal-Cron-Handled: 1 -> no duplicate!
+    expect(webhookPayloads).toHaveLength(1);
+    expect(webhookPayloads[0]?.defect_key).toContain("daily:scheduled:");
+
+    // Unhandled platform 502 from SELF.fetch() (no X-Internal-Cron-Handled header) emits once
+    const env502 = makeEnv(db, {
+      T3_DEFECT_WEBHOOK_ENABLED: "true",
+      SELF: {
+        async fetch() {
+          return new Response("bad gateway", { status: 502 });
+        },
+      } as unknown as Fetcher,
+    });
+    const waitPromises502: Promise<unknown>[] = [];
+    await workerEntrypoint.scheduled(
+      { cron: "*/15 * * * *", scheduledTime: Date.parse("2026-12-30T22:15:00Z"), noRetry() {} },
+      env502,
+      {
+        waitUntil(p: Promise<unknown>) {
+          waitPromises502.push(p);
+        },
+        passThroughOnException() {},
+      } as unknown as ExecutionContext,
+    );
+    await expect(Promise.all(waitPromises502)).rejects.toThrow("cron-dispatch-http-502");
+    expect(webhookPayloads).toHaveLength(2);
+    expect(webhookPayloads[1]).toMatchObject({
+      code: "cron-dispatch-http-502",
+      defect_key: "feeds:scheduled:cron-dispatch-http-502",
+    });
+
+    // Unhandled SELF.fetch() 502 and thrown error for digest cron MUST still emit (publishDigest never ran)
+    const envDigest502 = makeEnv(db, {
+      T3_DEFECT_WEBHOOK_ENABLED: "true",
+      SELF: {
+        async fetch() {
+          return new Response("bad gateway", { status: 502 });
+        },
+      } as unknown as Fetcher,
+    });
+    const waitDigest502: Promise<unknown>[] = [];
+    await workerEntrypoint.scheduled(
+      { cron: "30 12 * * *", scheduledTime: Date.parse("2026-12-30T12:30:00Z"), noRetry() {} },
+      envDigest502,
+      {
+        waitUntil(p: Promise<unknown>) {
+          waitDigest502.push(p);
+        },
+        passThroughOnException() {},
+      } as unknown as ExecutionContext,
+    );
+    await expect(Promise.all(waitDigest502)).rejects.toThrow("cron-dispatch-http-502");
+    expect(webhookPayloads).toHaveLength(3);
+    expect(webhookPayloads[2]).toMatchObject({
+      code: "cron-dispatch-http-502",
+      defect_key: "digest:scheduled:cron-dispatch-http-502",
+    });
+
+    const envDigestThrow = makeEnv(db, {
+      T3_DEFECT_WEBHOOK_ENABLED: "true",
+      SELF: {
+        async fetch() {
+          throw new TypeError("service binding transport reset");
+        },
+      } as unknown as Fetcher,
+    });
+    const waitDigestThrow: Promise<unknown>[] = [];
+    await workerEntrypoint.scheduled(
+      { cron: "30 12 * * *", scheduledTime: Date.parse("2026-12-30T12:30:00Z"), noRetry() {} },
+      envDigestThrow,
+      {
+        waitUntil(p: Promise<unknown>) {
+          waitDigestThrow.push(p);
+        },
+        passThroughOnException() {},
+      } as unknown as ExecutionContext,
+    );
+    await expect(Promise.all(waitDigestThrow)).rejects.toThrow("service binding transport reset");
+    expect(webhookPayloads).toHaveLength(4);
+    expect(webhookPayloads[3]?.defect_key).toContain("digest:scheduled:");
+  });
 });

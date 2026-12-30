@@ -15,6 +15,9 @@ const MIN_OUTLETS = 2;
 const STALE_AFTER_HOURS = 24;
 const SUSTAINED_POLLS = 3;
 const FEED_FETCH_CONCURRENCY = 6;
+const FEED_TRANSIENT_ATTEMPTS = 3;
+const FEED_TIMEOUT_ATTEMPTS = 2;
+const FEED_RETRY_DELAY_MS = 500;
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
 const FEED_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8";
 
@@ -287,6 +290,80 @@ interface HealthRow {
   readonly streak: number;
 }
 
+function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function fetchFeedBodyWithRetry(
+  feed: ConfiguredFeed,
+  settings: WorkerSettings,
+  started: number,
+  signal: AbortSignal,
+): Promise<string> {
+  const address = feedAddress(feed, settings, started);
+  let sawTimeout = false;
+  for (let attempt = 1; ; attempt++) {
+    const attemptStarted = performance.now();
+    try {
+      return await request(
+        address,
+        {
+          timeout: settings.HTTP_TIMEOUT_MS,
+          maxBytes: settings.NEWS_MAX_BYTES,
+          signal,
+          redirects: "same-domain",
+        },
+        {
+          headers: {
+            Accept: FEED_ACCEPT_HEADER,
+            "User-Agent": "Mozilla/5.0 (compatible; BlogFeedCollector/1.0; +https://blog.jclee.me)",
+          },
+        },
+      );
+    } catch (error) {
+      if (error instanceof WorkerError && error.code === "http-timeout-or-cancelled") {
+        sawTimeout = true;
+      }
+      const maxAttempts = sawTimeout ? FEED_TIMEOUT_ATTEMPTS : FEED_TRANSIENT_ATTEMPTS;
+      if (
+        signal.aborted ||
+        !(error instanceof WorkerError) ||
+        !error.transient ||
+        attempt >= maxAttempts
+      ) {
+        throw error;
+      }
+      console.warn(
+        JSON.stringify({
+          status: "warning",
+          code: "feed-fetch-retry",
+          outlet: feed.outlet,
+          category: feed.category,
+          attempt,
+          maxAttempts,
+          cause: error.code,
+          ms: Math.round(performance.now() - attemptStarted),
+        }),
+      );
+      if (!(await pause(FEED_RETRY_DELAY_MS * attempt, signal))) {
+        throw error;
+      }
+    }
+  }
+}
+
 export async function collectFeeds(
   db: D1Database,
   settings: WorkerSettings,
@@ -297,7 +374,11 @@ export async function collectFeeds(
   readonly ok: number;
   readonly inserted: number;
   readonly pruned: number;
-  readonly failed: readonly { readonly outlet: string; readonly code: string }[];
+  readonly failed: readonly {
+    readonly outlet: string;
+    readonly category: string;
+    readonly code: string;
+  }[];
   readonly stale: readonly string[];
 }> {
   const keyedFeeds = await Promise.all(
@@ -313,7 +394,7 @@ export async function collectFeeds(
       .run();
   }
 
-  const failed: { outlet: string; code: string }[] = [];
+  const failed: { outlet: string; category: string; code: string }[] = [];
   const stale = new Set<string>();
   let ok = 0;
   let inserted = 0;
@@ -364,21 +445,7 @@ export async function collectFeeds(
   const pollFeed = async (feed: ConfiguredFeed, key: string): Promise<void> => {
     const started = Date.now();
     try {
-      const body = await request(
-        feedAddress(feed, settings, started),
-        {
-          timeout: settings.HTTP_TIMEOUT_MS,
-          maxBytes: settings.NEWS_MAX_BYTES,
-          signal,
-          redirects: "same-domain",
-        },
-        {
-          headers: {
-            Accept: FEED_ACCEPT_HEADER,
-            "User-Agent": "Mozilla/5.0 (compatible; BlogFeedCollector/1.0; +https://blog.jclee.me)",
-          },
-        },
-      );
+      const body = await fetchFeedBodyWithRetry(feed, settings, started, signal);
       const items = await parseFeedItems(body, settings, Date.now());
       const fetchedAt = Date.now();
       let latest: number | null = null;
@@ -424,7 +491,7 @@ export async function collectFeeds(
     } catch (error) {
       const { code } = localFailure(error, signal);
       await observeHealth(feed, key, started, code, null);
-      failed.push({ outlet: feed.outlet, code });
+      failed.push({ outlet: feed.outlet, category: feed.category, code });
     }
   };
 

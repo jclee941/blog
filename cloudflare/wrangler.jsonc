@@ -7,6 +7,9 @@
   "limits": {
     "cpu_ms": 300000,
   },
+  "placement": {
+    "region": "aws:ap-northeast-2",
+  },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -106,6 +109,12 @@
       "class_name": "VisitorsReportWorkflow",
     },
   ],
+  "services": [
+    {
+      "binding": "SELF",
+      "service": "blog",
+    },
+  ],
   "env": {
     "staging": {
       "name": "blog-cf",
@@ -182,6 +191,12 @@
           "name": "blog-visitors-staging",
           "binding": "VISITORS_WORKFLOW",
           "class_name": "VisitorsReportWorkflow",
+        },
+      ],
+      "services": [
+        {
+          "binding": "SELF",
+          "service": "blog-cf",
         },
       ],
     },
