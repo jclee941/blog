@@ -47,6 +47,7 @@ const { classifyFailureCode, DailyArticleWorkflow, isRetryableFailure, LEASE_TTL
 const {
   consumeDeepResearchSse,
   deepResearchStreamUrl,
+  enrichWithDeepResearch,
   rankResearchUrls,
   researchAuthorityTier,
   sanitizeResearchBrief,
@@ -64,8 +65,15 @@ const {
 } = await import("../src/automation/feeds");
 const { createServiceAccountJwt, getGoogleAccessToken } =
   await import("../src/automation/google-auth");
-const { isIpLiteral, redirectTarget, request, WorkerError } =
-  await import("../src/automation/http");
+const {
+  classifyHttpFetchError,
+  isHttpTimeoutOrCancelledError,
+  isIpLiteral,
+  isTransientHttpNetworkError,
+  redirectTarget,
+  request,
+  WorkerError,
+} = await import("../src/automation/http");
 const { bodySectionIndices, cutExcerpt, extractMarkdownLinks, renderMarkdownSafe, renderPostHtml } =
   await import("../src/automation/markdown");
 const { classify, consumeChatCompletionSse, repairModelArticleOutput } =
@@ -3091,5 +3099,507 @@ describe("Automation stability hardening (#213)", () => {
     );
     expect(stagingRes.status).toBe(200);
     expect(await stagingRes.json()).toEqual({ ok: true, skipped: "staging-mode" });
+  });
+
+  test("classifyHttpFetchError classifies workerd network Errors, Fetch TypeErrors, and Abort/Timeout while failing closed on logic errors", async () => {
+    // Positive transient network Error variants (workerd / TCP / TLS / HTTP2 / wrapped cause)
+    const transientErrors: unknown[] = [
+      new Error("Network connection lost."),
+      new Error("The network connection was lost."),
+      new Error("The connection was reset"),
+      new Error("Connection reset by peer"),
+      new Error("read ECONNRESET"),
+      new Error("write EPIPE"),
+      new Error("Broken pipe"),
+      new Error("socket hang up"),
+      new Error("The socket connection was closed unexpectedly."),
+      new Error("TLS handshake failed"),
+      new Error("SSL connection error"),
+      new Error("Premature close"),
+      new Error("Unexpected EOF"),
+      new Error("HTTP/2 stream closed with RST_STREAM"),
+      new Error("fetch failed"),
+      new Error("outer transport error", { cause: new Error("Network connection lost.") }),
+      new TypeError("Failed to fetch"),
+      new TypeError("socket hang up"),
+      new DOMException("A network error occurred.", "NetworkError"),
+    ];
+    for (const err of transientErrors) {
+      expect(isTransientHttpNetworkError(err)).toBe(true);
+      const classified = classifyHttpFetchError(err, { host: "www.segye.com" });
+      expect(classified).toBeInstanceOf(WorkerError);
+      expect(classified?.code).toBe("http-network-or-redirect");
+      expect(classified?.transient).toBe(true);
+      expect(classified?.detail).toContain("www.segye.com:");
+    }
+    // Array predicate usage must not leak element index into internal cause recursion depth
+    expect(transientErrors.every(isTransientHttpNetworkError)).toBe(true);
+
+    // Timeout / Abort classification covers DOMException, Error with TimeoutError/AbortError name, and aborted signals
+    const timeoutErr = Object.assign(new Error("The operation timed out."), {
+      name: "TimeoutError",
+    });
+    const abortErr = Object.assign(new Error("Request aborted"), { name: "AbortError" });
+    expect(isTransientHttpNetworkError(timeoutErr)).toBe(false);
+    expect(isTransientHttpNetworkError(abortErr)).toBe(false);
+    expect(isHttpTimeoutOrCancelledError(timeoutErr)).toBe(true);
+    expect(isHttpTimeoutOrCancelledError(abortErr)).toBe(true);
+    expect(classifyHttpFetchError(timeoutErr)).toMatchObject({
+      code: "http-timeout-or-cancelled",
+      transient: true,
+    });
+    expect(classifyHttpFetchError(abortErr)).toMatchObject({
+      code: "http-timeout-or-cancelled",
+      transient: true,
+    });
+
+    const abortedCtrl = new AbortController();
+    abortedCtrl.abort("deadline");
+    expect(
+      classifyHttpFetchError(new Error("socket cancelled"), { signals: [abortedCtrl.signal] }),
+    ).toMatchObject({
+      code: "http-timeout-or-cancelled",
+      transient: true,
+    });
+
+    // Fail-closed: non-network Errors and JS logic errors MUST NOT be misclassified
+    const nonNetworkErrors: unknown[] = [
+      new Error("arbitrary business logic failure"),
+      new Error("D1_ERROR: UNIQUE constraint failed: articles.slug"),
+      new Error("get: We encountered an internal error. Please try again. (10001)"),
+      new ReferenceError("Network connection lost."),
+      new RangeError("Network connection lost."),
+      new SyntaxError("Unexpected end of JSON input"),
+      new EvalError("Network connection lost."),
+      new URIError("URI malformed"),
+      new TypeError("Cannot read properties of undefined (reading 'read')"),
+      new TypeError("reader.read is not a function"),
+      new TypeError("Body has already been used"),
+      new DOMException("The object is in an invalid state.", "InvalidStateError"),
+      new WorkerError("http-403", false),
+    ];
+    for (const err of nonNetworkErrors) {
+      expect(isTransientHttpNetworkError(err)).toBe(false);
+      expect(classifyHttpFetchError(err, { host: "example.com" })).toBeNull();
+    }
+    // Even if a signal is aborted concurrently, logic errors and WorkerErrors remain fail-closed
+    expect(
+      classifyHttpFetchError(new ReferenceError("x is not defined"), {
+        signals: [abortedCtrl.signal],
+      }),
+    ).toBeNull();
+    expect(
+      classifyHttpFetchError(new TypeError("Cannot read properties of undefined"), {
+        signals: [abortedCtrl.signal],
+      }),
+    ).toBeNull();
+    expect(
+      classifyHttpFetchError(new WorkerError("http-403", false), {
+        signals: [abortedCtrl.signal],
+      }),
+    ).toBeNull();
+
+    // request() classifies both fetch() and response body stream Network connection lost. errors
+    globalThis.fetch = (async () => {
+      throw new Error("Network connection lost.");
+    }) as unknown as typeof fetch;
+    await expect(
+      request("https://www.segye.com/Articles/RSSList/segye_recent.xml", {
+        timeout: 5_000,
+        maxBytes: 100_000,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).rejects.toMatchObject({
+      code: "http-network-or-redirect",
+      transient: true,
+      detail: "www.segye.com: Network connection lost.",
+    });
+
+    globalThis.fetch = (async () => {
+      let emitted = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!emitted) {
+            emitted = true;
+            controller.enqueue(new TextEncoder().encode("<rss>"));
+            return;
+          }
+          controller.error(new Error("Network connection lost."));
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "application/xml" },
+      });
+    }) as unknown as typeof fetch;
+    await expect(
+      request("https://www.segye.com/Articles/RSSList/segye_recent.xml", {
+        timeout: 5_000,
+        maxBytes: 100_000,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).rejects.toMatchObject({
+      code: "http-network-or-redirect",
+      transient: true,
+      detail: "www.segye.com: Network connection lost.",
+    });
+
+    // request() fails closed on arbitrary non-network Error
+    const logicErr = new Error("unexpected internal invariant failure");
+    globalThis.fetch = (async () => {
+      throw logicErr;
+    }) as unknown as typeof fetch;
+    await expect(
+      request("https://www.segye.com/Articles/RSSList/segye_recent.xml", {
+        timeout: 5_000,
+        maxBytes: 100_000,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).rejects.toBe(logicErr);
+
+    // Malformed URL fails closed before fetch() instead of being misclassified as transient network error
+    await expect(
+      request("not-a-valid-url", {
+        timeout: 5_000,
+        maxBytes: 100_000,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).rejects.toBeInstanceOf(TypeError);
+  });
+
+  test("collectFeeds retries workerd Network connection lost. on fetch and stream reads, isolates persistent failures in feed_health, and fails closed on non-network Errors", async () => {
+    const db = await createSqliteD1();
+    const nowIso = new Date().toUTCString();
+    const rssXml = (title: string, link: string) =>
+      `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><item><title>${title}</title><link>${link}</link><pubDate>${nowIso}</pubDate></item></channel></rss>`;
+
+    const testFeeds = [
+      {
+        url: "https://www.segye.com/Articles/RSSList/segye_recent.xml",
+        outlet: "세계일보",
+        category: "society" as const,
+      },
+      {
+        url: "https://dropped.example.co.kr/rss.xml",
+        outlet: "소켓단절매체",
+        category: "economy" as const,
+      },
+      {
+        url: "https://healthy.example.co.kr/rss.xml",
+        outlet: "정상매체",
+        category: "economy" as const,
+      },
+    ];
+
+    const attempts = new Map<string, number>();
+    const origWarn = console.warn;
+    console.warn = () => undefined;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const n = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, n);
+
+      if (url.includes("segye.com")) {
+        if (n === 1) {
+          throw new Error("Network connection lost.");
+        }
+        if (n === 2) {
+          let firstChunk = true;
+          const brokenBody = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (firstChunk) {
+                firstChunk = false;
+                controller.enqueue(new TextEncoder().encode("<rss>"));
+                return;
+              }
+              controller.error(new Error("Network connection lost."));
+            },
+          });
+          return new Response(brokenBody, {
+            status: 200,
+            headers: { "Content-Type": "application/xml" },
+          });
+        }
+        return new Response(rssXml("세계일보 복구 기사", "https://www.segye.com/news/1"), {
+          status: 200,
+          headers: { "Content-Type": "application/xml" },
+        });
+      }
+
+      if (url.includes("dropped.example.co.kr")) {
+        // Persistent mid-stream socket drop across all 3 attempts
+        const alwaysBroken = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error("Network connection lost."));
+          },
+        });
+        return new Response(alwaysBroken, {
+          status: 200,
+          headers: { "Content-Type": "application/xml" },
+        });
+      }
+
+      return new Response(rssXml("정상 매체 기사", "https://healthy.example.co.kr/news/1"), {
+        status: 200,
+        headers: { "Content-Type": "application/xml" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const result = await collectFeeds(db, makeSettings(), AbortSignal.timeout(10_000), testFeeds);
+      expect(result.feeds).toBe(3);
+      expect(result.ok).toBe(2);
+      expect(result.inserted).toBe(2);
+      expect(attempts.get("https://www.segye.com/Articles/RSSList/segye_recent.xml")).toBe(3);
+      expect(attempts.get("https://dropped.example.co.kr/rss.xml")).toBe(3);
+      expect(attempts.get("https://healthy.example.co.kr/rss.xml")).toBe(1);
+      expect(result.failed).toEqual([
+        { outlet: "소켓단절매체", category: "economy", code: "http-network-or-redirect" },
+      ]);
+
+      const healthRows = await db
+        .prepare("SELECT outlet, code, streak FROM feed_health ORDER BY outlet")
+        .all<{ outlet: string; code: string | null; streak: number }>();
+      expect(healthRows.results).toEqual([
+        { outlet: "세계일보", code: null, streak: 0 },
+        { outlet: "소켓단절매체", code: "http-network-or-redirect", streak: 1 },
+        { outlet: "정상매체", code: null, streak: 0 },
+      ]);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // Non-network logic Error MUST NOT be retried or swallowed into feed_health
+    const failClosedDb = await createSqliteD1();
+    let logicCalls = 0;
+    const nonNetworkErr = new Error("unexpected bug in feed runtime");
+    globalThis.fetch = (async () => {
+      logicCalls++;
+      throw nonNetworkErr;
+    }) as unknown as typeof fetch;
+    const singleFeed = testFeeds[0];
+    if (!singleFeed) throw new Error("expected test feed");
+    await expect(
+      collectFeeds(failClosedDb, makeSettings(), AbortSignal.timeout(5_000), [singleFeed]),
+    ).rejects.toBe(nonNetworkErr);
+    expect(logicCalls).toBe(1);
+    const failClosedHealth = await failClosedDb.prepare("SELECT * FROM feed_health").all();
+    expect(failClosedHealth.results).toHaveLength(0);
+  });
+
+  test("model.ts and deep-research.ts fall back on mid-stream Network connection lost. and fail closed on non-network Errors", async () => {
+    await seedPromptForTest("trend-safety.md", "Classify topics.");
+    await seedPromptForTest("deep-research.md", "Research topic.");
+    const env = makeMockEnv();
+    const settings = {
+      ...parseSettings(env),
+      LLM_NETWORK_RETRY_MS: 1,
+      DEEP_RESEARCH_MODELS: ["deep-research-primary", "deep-research-fallback"],
+    };
+
+    // 1) model.ts SSE mid-stream Network connection lost. retries primary 3x then falls back to ais-helium
+    const llmTried: string[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model: string;
+      };
+      llmTried.push(body.model);
+      if (body.model === "gemini-helium") {
+        let sent = false;
+        const brokenSse = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'data: {"choices":[{"delta":{"content":"{\\"decisions\\":["}}]}\n\n',
+                ),
+              );
+              return;
+            }
+            controller.error(new Error("Network connection lost."));
+          },
+        });
+        return new Response(brokenSse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      return new Response(
+        streamFromChunks([
+          'data: {"choices":[{"delta":{"content":"{\\"decisions\\":[{\\"keyword\\":\\"청약\\",\\"allow\\":true,\\"category\\":\\"economy\\",\\"lasting\\":true}]}"},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const sseFallback = await classify(
+      [{ keyword: "청약", headlines: ["청약 일정"] }],
+      settings,
+      env.MEDIA,
+      AbortSignal.timeout(5_000),
+    );
+    expect(sseFallback.get("청약")).toEqual({ category: "economy", lasting: true });
+    expect(llmTried).toEqual(["gemini-helium", "gemini-helium", "gemini-helium", "ais-helium"]);
+
+    // 2) model.ts non-SSE response.text() Network connection lost. also retries and falls back
+    const textTried: string[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model: string;
+      };
+      textTried.push(body.model);
+      if (body.model === "gemini-helium") {
+        const brokenJsonBody = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error("Network connection lost."));
+          },
+        });
+        return new Response(brokenJsonBody, {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                decisions: [{ keyword: "청약", allow: true, category: "economy", lasting: true }],
+              }),
+            },
+          },
+        ],
+      });
+    }) as unknown as typeof fetch;
+
+    const jsonFallback = await classify(
+      [{ keyword: "청약", headlines: ["청약 일정"] }],
+      settings,
+      env.MEDIA,
+      AbortSignal.timeout(5_000),
+    );
+    expect(jsonFallback.get("청약")).toEqual({ category: "economy", lasting: true });
+    expect(textTried).toEqual(["gemini-helium", "gemini-helium", "gemini-helium", "ais-helium"]);
+
+    // 3) model.ts fails closed on non-network Error (no retry, no fallback)
+    let llmLogicCalls = 0;
+    const llmLogicErr = new Error("unexpected llm serialization failure");
+    globalThis.fetch = (async () => {
+      llmLogicCalls++;
+      throw llmLogicErr;
+    }) as unknown as typeof fetch;
+    await expect(
+      classify(
+        [{ keyword: "청약", headlines: ["청약 일정"] }],
+        settings,
+        env.MEDIA,
+        AbortSignal.timeout(5_000),
+      ),
+    ).rejects.toBe(llmLogicErr);
+    expect(llmLogicCalls).toBe(1);
+
+    // 4) deep-research.ts falls back to next model when primary SSE stream throws Network connection lost.
+    const seedSources = [
+      {
+        url: "https://news.example.co.kr/seed/1",
+        title: "시드 기사",
+        fetchedAt: "2026-12-30T00:00:00.000Z",
+        publishedAt: "2026-12-30T00:00:00.000Z",
+        content: "시드 기사 본문 내용입니다.",
+      },
+    ];
+    const drUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      drUrls.push(url);
+      if (url.includes("deep-research-primary")) {
+        let pingSent = false;
+        const brokenDrStream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!pingSent) {
+              pingSent = true;
+              controller.enqueue(new TextEncoder().encode(": keep-alive\n\n"));
+              return;
+            }
+            controller.error(new Error("Network connection lost."));
+          },
+        });
+        return new Response(brokenDrStream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      return new Response(
+        streamFromChunks([
+          `data: ${JSON.stringify({
+            candidates: [
+              {
+                finishReason: "STOP",
+                content: {
+                  parts: [{ text: "폴백 모델이 생성한 심층 리서치 요약입니다." }],
+                },
+              },
+            ],
+          })}\n\n`,
+        ]),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const drFallback = await enrichWithDeepResearch(
+      "청약 일정",
+      seedSources,
+      settings,
+      env.MEDIA,
+      AbortSignal.timeout(5_000),
+    );
+    expect(drFallback.brief).toBe("폴백 모델이 생성한 심층 리서치 요약입니다.");
+    expect(drUrls).toEqual([
+      deepResearchStreamUrl(settings.LLM_BASE_URL, "deep-research-primary"),
+      deepResearchStreamUrl(settings.LLM_BASE_URL, "deep-research-fallback"),
+    ]);
+
+    // 5) deep-research.ts degrades cleanly (deep-research-skipped) if all models hit Network connection lost.
+    const drSignal = AbortSignal.timeout(5_000);
+    const drCollector = bindRunCollector(drSignal);
+    globalThis.fetch = (async () => {
+      throw new Error("Network connection lost.");
+    }) as unknown as typeof fetch;
+    const drSkipped = await enrichWithDeepResearch(
+      "청약 일정",
+      seedSources,
+      { ...settings, DEEP_RESEARCH_MODELS: ["deep-research-primary"] },
+      env.MEDIA,
+      drSignal,
+    );
+    expect(drSkipped).toEqual({ extraSources: [], brief: null });
+    expect(drCollector.events()).toContainEqual(
+      expect.objectContaining({
+        status: "warning",
+        code: "deep-research-skipped",
+        cause: "http-network-or-redirect",
+      }),
+    );
+
+    // 6) deep-research.ts fails closed on non-network Error (no fallback, not swallowed)
+    let drLogicCalls = 0;
+    const drLogicErr = new Error("unexpected deep-research invariant error");
+    globalThis.fetch = (async () => {
+      drLogicCalls++;
+      throw drLogicErr;
+    }) as unknown as typeof fetch;
+    await expect(
+      enrichWithDeepResearch(
+        "청약 일정",
+        seedSources,
+        settings,
+        env.MEDIA,
+        AbortSignal.timeout(5_000),
+      ),
+    ).rejects.toBe(drLogicErr);
+    expect(drLogicCalls).toBe(1);
   });
 });
