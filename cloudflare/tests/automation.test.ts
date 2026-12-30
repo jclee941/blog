@@ -193,8 +193,8 @@ function makeMockEnv(overrides: Partial<Env> = {}): Env {
     MIN_ARTICLE_CHARS: "1800",
     IMAGE_MODEL: "gemini-nano-banana-2.1",
     LLM_BASE_URL: "https://gateway.jclee.me/v1",
-    LLM_MODEL: "gemini-4-neon",
-    LLM_FALLBACK_MODEL: "gemini-4-hydrogen,gemini-helium,ais-4-neon",
+    LLM_MODEL: "gemini-helium",
+    LLM_FALLBACK_MODEL: "ais-helium,gemini-4-neon,ais-4-neon",
     DEEP_RESEARCH_MODELS: "deep-research-preview-04-2026",
     LLM_TIMEOUT_MS: "240000",
     LLM_STRICT_JSON: "true",
@@ -282,7 +282,7 @@ async function makeSampleArticle(
       quote: s.content.slice(0, 30),
     })),
     generation: {
-      model: "gemini-4-neon",
+      model: "gemini-helium",
       promptVersion: "trend-article-abcdef123456",
       generatedAt: "2026-12-24T01:04:00.000Z",
     },
@@ -441,7 +441,7 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
     });
   });
 
-  test("classify uses stream: true and falls back to LLM_FALLBACK_MODEL on primary HTTP 502", async () => {
+  test("classify uses stream: true and falls back through LLM_FALLBACK_MODEL chain on HTTP 502", async () => {
     await seedPromptForTest("trend-safety.md", "Classify topics.");
     const env = makeMockEnv();
     const settings = parseSettings(env);
@@ -453,7 +453,7 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
         stream: boolean;
       };
       seenRequests.push({ model: body.model, stream: body.stream });
-      if (body.model === "gemini-4-neon") {
+      if (body.model !== "ais-4-neon") {
         return new Response("upstream bad gateway", { status: 502 });
       }
       const stream = streamFromChunks([
@@ -473,8 +473,10 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
       AbortSignal.timeout(10_000),
     );
     expect(seenRequests).toEqual([
+      { model: "gemini-helium", stream: true },
+      { model: "ais-helium", stream: true },
       { model: "gemini-4-neon", stream: true },
-      { model: "gemini-4-hydrogen", stream: true },
+      { model: "ais-4-neon", stream: true },
     ]);
     expect(decisions.get("청약 일정")).toEqual({ category: "economy", lasting: true });
   });
@@ -539,7 +541,7 @@ describe("model.ts SSE streaming, fallback, and output repair", () => {
         ],
         evidence: [{ sourceId: src.id, quote: "원문에 없는 지어낸 인용문입니다." }],
         generation: {
-          model: "gemini-4-neon",
+          model: "gemini-helium",
           promptVersion: "trend-article-1234567890ab",
           generatedAt: "2026-12-24T01:05:00.000Z",
         },
@@ -674,9 +676,16 @@ describe("validate.ts", () => {
     );
 
     const withModelName = await makeSampleArticle([source], {
-      markdown: `이 글은 gemini-4-neon 모델로 작성되었고 [출처](${source.url})를 참고했습니다.`,
+      markdown: `이 글은 gemini-helium 모델로 작성되었고 [출처](${source.url})를 참고했습니다.`,
     });
     expect(() => checkPublicContent(withModelName, settings)).toThrow(
+      expect.objectContaining({ code: "internal-metadata-in-output" }),
+    );
+
+    const withFallbackModelName = await makeSampleArticle([source], {
+      markdown: `이 글은 ais-4-neon 모델로 작성되었고 [출처](${source.url})를 참고했습니다.`,
+    });
+    expect(() => checkPublicContent(withFallbackModelName, settings)).toThrow(
       expect.objectContaining({ code: "internal-metadata-in-output" }),
     );
 
@@ -739,8 +748,8 @@ describe("admin.ts auth, key sanitization, and migration", () => {
     expect(health.hasLlmKey).toBe(true);
     expect(health.llm).toEqual({
       baseUrl: "https://gateway.jclee.me/v1",
-      model: "gemini-4-neon",
-      fallbackModels: ["gemini-4-hydrogen", "gemini-helium", "ais-4-neon"],
+      model: "gemini-helium",
+      fallbackModels: ["ais-helium", "gemini-4-neon", "ais-4-neon"],
       imageModel: "gemini-nano-banana-2.1",
       deepResearchModels: ["deep-research-preview-04-2026"],
     });
@@ -762,9 +771,9 @@ describe("admin.ts auth, key sanitization, and migration", () => {
       seenAuth = new Headers(init?.headers).get("Authorization") ?? "";
       return Response.json({
         data: [
-          { id: "gemini-4-neon" },
-          { id: "gemini-4-hydrogen" },
           { id: "gemini-helium" },
+          { id: "ais-helium" },
+          { id: "gemini-4-neon" },
           { id: "ais-4-neon" },
           { id: "gemini-nano-banana-2.1" },
           { id: "deep-research-preview-04-2026" },
@@ -782,9 +791,9 @@ describe("admin.ts auth, key sanitization, and migration", () => {
       baseUrl: "https://gateway.jclee.me/v1",
       servedCount: 6,
       configured: [
-        "gemini-4-neon",
-        "gemini-4-hydrogen",
         "gemini-helium",
+        "ais-helium",
+        "gemini-4-neon",
         "ais-4-neon",
         "gemini-nano-banana-2.1",
         "deep-research-preview-04-2026",
@@ -794,14 +803,14 @@ describe("admin.ts auth, key sanitization, and migration", () => {
 
     // Missing model
     globalThis.fetch = (async () =>
-      Response.json({ data: [{ id: "gemini-4-neon" }] })) as unknown as typeof fetch;
+      Response.json({ data: [{ id: "gemini-helium" }] })) as unknown as typeof fetch;
     const missingRes = await handleAdminRequest(req(), env, {} as ExecutionContext);
     expect(missingRes.status).toBe(502);
     const missingBody = (await missingRes.json()) as { ok: boolean; missing: string[] };
     expect(missingBody.ok).toBe(false);
     expect(missingBody.missing).toEqual([
-      "gemini-4-hydrogen",
-      "gemini-helium",
+      "ais-helium",
+      "gemini-4-neon",
       "ais-4-neon",
       "gemini-nano-banana-2.1",
       "deep-research-preview-04-2026",
@@ -2322,7 +2331,7 @@ describe("Automation stability hardening (#213)", () => {
         model: string;
       };
       tried.push(body.model);
-      if (body.model === "gemini-4-neon") {
+      if (body.model === "gemini-helium") {
         // Premature SSE EOF without finish_reason or [DONE]
         return new Response(
           streamFromChunks(['data: {"choices":[{"delta":{"content":"{\\"part"}}]}\n\n']),
@@ -2345,7 +2354,7 @@ describe("Automation stability hardening (#213)", () => {
       AbortSignal.timeout(5_000),
     );
     expect(result.get("청약")).toEqual({ category: "economy", lasting: true });
-    expect(tried).toContain("gemini-4-hydrogen");
+    expect(tried).toContain("ais-helium");
   });
 
   test("validateArticle tolerates slight future publishedAt skew and retries transient 503 reachability blip", async () => {
@@ -2569,5 +2578,27 @@ describe("Automation stability hardening (#213)", () => {
       signal: AbortSignal.timeout(5_000),
     });
     expect(decoded).toBe("한국");
+  });
+
+  test("wrangler.jsonc production and staging keep the Helium/Neon LLM chain in sync", async () => {
+    const raw = await Bun.file(new URL("../wrangler.jsonc", import.meta.url)).text();
+    const parsed = z
+      .object({
+        vars: z.record(z.string(), z.string()),
+        env: z.object({
+          staging: z.object({
+            vars: z.record(z.string(), z.string()),
+          }),
+        }),
+      })
+      .parse(Bun.JSONC.parse(raw));
+
+    const expectedChain = ["gemini-helium", "ais-helium", "gemini-4-neon", "ais-4-neon"];
+    for (const vars of [parsed.vars, parsed.env.staging.vars]) {
+      const settings = parseSettings(makeMockEnv(vars));
+      const chain = [settings.LLM_MODEL, ...settings.LLM_FALLBACK_MODEL];
+      expect(chain).toEqual(expectedChain);
+      expect(new Set(chain).size).toBe(chain.length);
+    }
   });
 });
