@@ -27,6 +27,8 @@ How the post should read:
   period or comparison needed to understand it. Never add a list count,
   year, urgency or superlative just to attract clicks.
   Make the value clear without hiding the answer behind a vague curiosity gap.
+  Prefer concrete search-intent phrasing (대상·조건·금액·변경일·신청 방법) over
+  news-wire boilerplate endings such as "세미나 개최" or "전망 확산".
   No ALL-CAPS, fabricated claims, exaggeration or "충격"/"경악" bait.
   Open with the news itself: the first sentence states the concrete fact
   behind the keyword (who did what, when, the key number). Do not open with
@@ -112,9 +114,10 @@ How the post should read:
   description and og:description. Make it understandable on its own when
   shared: name the subject and give the main supported fact first, then
   one useful detail the body explains (such as the date, scope or background).
-  Write 80 to 150 Korean characters in total, including exactly one date or
-  other concrete fact, and end on that fact rather than a filler ending such
-  as "정리했습니다" or "살펴본다". Keep any uncertainty or qualification that changes the meaning. Do not
+  Write 80 to 140 Korean characters in total as complete 1-2 sentence prose
+  ending with sentence punctuation (such as "." or "다."/"요."), including
+  exactly one date or other concrete fact rather than a filler ending such as
+  "정리했습니다" or "살펴본다". Keep any uncertainty or qualification that changes the meaning. Do not
   just repeat the headline, list keywords, ask readers to click or share,
   or promise revelations or facts the article cannot deliver.
 - "keyPoints" holds 2 or 3 short plain sentences (each at most 80

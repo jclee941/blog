@@ -41,6 +41,7 @@ import {
 } from "./layout";
 import {
   BM_POST_FOOTER_EXTRA,
+  bmArticleTool,
   isHousingPost,
   postPermalink,
   renderFeedItemContent,
@@ -78,10 +79,53 @@ const SPECIAL_TXT_CACHE_CONTROL = "public, max-age=86400";
 const GONE_CACHE_CONTROL = "public, max-age=3600";
 const ROBOTS_CACHE_CONTROL = "public, max-age=3600";
 const CSS_MEMORY_TTL_MS = 60_000;
+const INDEXNOW_CACHE_TTL_MS = 300_000;
 const SLACK_NOTIFY_TIMEOUT_MS = 5_000;
 const HOME_PAGE1_SIZE = 16;
 const LIST_PAGE_SIZE = 15;
 const INQUIRY_MAX_CHARS = 65_525;
+const POST_SUMMARY_COLUMNS =
+  "id, slug, post_type, status, title, excerpt, '' AS content_html, category_slug, featured_media_id, comment_status, is_managed, is_password_protected, published_at, modified_at";
+
+type ReadDb = Pick<D1Database, "prepare">;
+
+interface CachedIndexNowKey {
+  readonly key: string;
+  readonly fetchedAt: number;
+}
+
+const indexNowKeyCache = new WeakMap<D1Database, CachedIndexNowKey>();
+
+function hasD1WithSession(
+  db: D1Database,
+): db is D1Database & { withSession(constraint?: string): ReadDb } {
+  return "withSession" in db && typeof db.withSession === "function";
+}
+
+function getReadDb(env: Env): ReadDb {
+  return hasD1WithSession(env.DB) ? env.DB.withSession("first-unconstrained") : env.DB;
+}
+
+function isIndexNowKeyCandidatePath(path: string): boolean {
+  return (
+    /^\/[A-Za-z0-9_-]{8,128}\.txt$/.test(path) && path !== "/ads.txt" && path !== "/robots.txt"
+  );
+}
+
+function isEdgeCacheableResponse(response: Response): boolean {
+  if (response.status !== 200 || response.headers.has("Set-Cookie")) {
+    return false;
+  }
+  const cc = (response.headers.get("Cache-Control") ?? "").toLowerCase();
+  return cc.includes("public") && !cc.includes("no-store") && !cc.includes("private");
+}
+
+function canonicalRedirect(target: string): Response {
+  return new Response(null, {
+    status: 301,
+    headers: withBaseHeaders(new Headers({ Location: target })),
+  });
+}
 
 interface CachedCss {
   readonly css: string;
@@ -171,31 +215,39 @@ async function getMagazineCss(env: Env): Promise<CachedCss | null> {
   return cssCache;
 }
 
-async function getIndexNowKey(env: Env): Promise<string> {
+async function getIndexNowKey(env: Env, db: ReadDb = getReadDb(env)): Promise<string> {
   const fromEnv = env.INDEXNOW_KEY?.trim() ?? "";
   if (fromEnv !== "") {
     return fromEnv;
   }
+  const now = Date.now();
+  const cached = indexNowKeyCache.get(env.DB);
+  if (cached && now - cached.fetchedAt < INDEXNOW_CACHE_TTL_MS) {
+    return cached.key;
+  }
   try {
-    const row = await env.DB.prepare("SELECT value_json FROM kv_options WHERE key = ?1 LIMIT 1")
+    const row = await db
+      .prepare("SELECT value_json FROM kv_options WHERE key = ?1 LIMIT 1")
       .bind("indexnow_key")
       .first<{ value_json: string }>();
-    if (!row) return "";
-    const parsed: unknown = JSON.parse(row.value_json);
-    if (typeof parsed === "string") {
-      return parsed.trim();
+    let resolved = "";
+    if (row) {
+      const parsed: unknown = JSON.parse(row.value_json);
+      if (typeof parsed === "string") {
+        resolved = parsed.trim();
+      } else if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        "key" in parsed &&
+        typeof parsed.key === "string"
+      ) {
+        resolved = parsed.key.trim();
+      }
     }
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "key" in parsed &&
-      typeof parsed.key === "string"
-    ) {
-      return parsed.key.trim();
-    }
-    return "";
+    indexNowKeyCache.set(env.DB, { key: resolved, fetchedAt: now });
+    return resolved;
   } catch {
-    return "";
+    return cached?.key ?? "";
   }
 }
 
@@ -300,11 +352,13 @@ function unindexedSqlPlaceholders(startIndex = 1): { sql: string; binds: string[
   return { sql: placeholders, binds: list };
 }
 
-async function loadNavCategories(env: Env): Promise<NavCategoryItem[]> {
+async function loadNavCategories(db: ReadDb): Promise<NavCategoryItem[]> {
   const excluded = new Set<string>(unlistedCategories());
-  const rows = await env.DB.prepare(
-    "SELECT category_slug, COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug IS NOT NULL GROUP BY category_slug ORDER BY cnt DESC",
-  ).all<{ category_slug: string; cnt: number }>();
+  const rows = await db
+    .prepare(
+      "SELECT category_slug, COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug IS NOT NULL GROUP BY category_slug ORDER BY cnt DESC",
+    )
+    .all<{ category_slug: string; cnt: number }>();
 
   const result: NavCategoryItem[] = [];
   for (const row of rows.results) {
@@ -316,10 +370,12 @@ async function loadNavCategories(env: Env): Promise<NavCategoryItem[]> {
   return result;
 }
 
-async function loadPublishedPages(env: Env): Promise<Map<string, PostRow>> {
-  const rows = await env.DB.prepare(
-    "SELECT * FROM posts WHERE post_type = 'page' AND status = 'publish' AND is_password_protected = 0",
-  ).all<PostRow>();
+async function loadPublishedPages(db: ReadDb): Promise<Map<string, PostRow>> {
+  const rows = await db
+    .prepare(
+      "SELECT * FROM posts WHERE post_type = 'page' AND status = 'publish' AND is_password_protected = 0",
+    )
+    .all<PostRow>();
   const map = new Map<string, PostRow>();
   for (const row of rows.results) {
     map.set(row.slug, row);
@@ -327,7 +383,7 @@ async function loadPublishedPages(env: Env): Promise<Map<string, PostRow>> {
   return map;
 }
 
-async function loadHubCounts(env: Env): Promise<Map<number, number>> {
+async function loadHubCounts(db: ReadDb): Promise<Map<number, number>> {
   const excl = unindexedSqlPlaceholders(1);
   const skip = excl.sql
     ? ` AND (p.category_slug IS NULL OR p.category_slug NOT IN (${excl.sql}))`
@@ -337,7 +393,8 @@ async function loadHubCounts(env: Env): Promise<Map<number, number>> {
     ` JOIN posts p ON p.id = pt.post_id` +
     ` WHERE p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${skip}` +
     ` GROUP BY pt.tag_id HAVING cnt >= ${BLOG_HUB_MIN_POSTS}`;
-  const rows = await env.DB.prepare(sql)
+  const rows = await db
+    .prepare(sql)
     .bind(...excl.binds)
     .all<{ id: number; cnt: number }>();
   const map = new Map<number, number>();
@@ -347,11 +404,11 @@ async function loadHubCounts(env: Env): Promise<Map<number, number>> {
   return map;
 }
 
-async function loadShellData(env: Env): Promise<ShellData> {
+async function loadShellData(env: Env, db: ReadDb = getReadDb(env)): Promise<ShellData> {
   const [navCategories, pagesMap, hubCounts, css] = await Promise.all([
-    loadNavCategories(env),
-    loadPublishedPages(env),
-    loadHubCounts(env),
+    loadNavCategories(db),
+    loadPublishedPages(db),
+    loadHubCounts(db),
     getMagazineCss(env),
   ]);
   return {
@@ -363,8 +420,15 @@ async function loadShellData(env: Env): Promise<ShellData> {
   };
 }
 
-async function loadAllDataBlocks(env: Env): Promise<Map<string, OpenDataBlockRow>> {
-  const rows = await env.DB.prepare("SELECT * FROM opendata_blocks").all<OpenDataBlockRow>();
+async function loadDataBlock(db: ReadDb, name: string): Promise<OpenDataBlockRow | null> {
+  return db
+    .prepare("SELECT * FROM opendata_blocks WHERE name = ?1 LIMIT 1")
+    .bind(name)
+    .first<OpenDataBlockRow>();
+}
+
+async function loadAllDataBlocks(db: ReadDb): Promise<Map<string, OpenDataBlockRow>> {
+  const rows = await db.prepare("SELECT * FROM opendata_blocks").all<OpenDataBlockRow>();
   const map = new Map<string, OpenDataBlockRow>();
   for (const row of rows.results) {
     map.set(row.name, row);
@@ -372,14 +436,15 @@ async function loadAllDataBlocks(env: Env): Promise<Map<string, OpenDataBlockRow
   return map;
 }
 
-async function loadMediaByIds(env: Env, ids: readonly number[]): Promise<Map<number, MediaRow>> {
+async function loadMediaByIds(db: ReadDb, ids: readonly number[]): Promise<Map<number, MediaRow>> {
   const unique = Array.from(new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0)));
   const map = new Map<number, MediaRow>();
   if (unique.length === 0) {
     return map;
   }
   const placeholders = unique.map((_, i) => `?${i + 1}`).join(", ");
-  const rows = await env.DB.prepare(`SELECT * FROM media WHERE id IN (${placeholders})`)
+  const rows = await db
+    .prepare(`SELECT * FROM media WHERE id IN (${placeholders})`)
     .bind(...unique)
     .all<MediaRow>();
   for (const row of rows.results) {
@@ -388,14 +453,18 @@ async function loadMediaByIds(env: Env, ids: readonly number[]): Promise<Map<num
   return map;
 }
 
-async function loadMediaByUrls(env: Env, urls: readonly string[]): Promise<Map<string, MediaRow>> {
+async function loadMediaByUrls(
+  db: ReadDb,
+  urls: readonly string[],
+): Promise<Map<string, MediaRow>> {
   const unique = Array.from(new Set(urls.filter((u) => u.length > 0)));
   const map = new Map<string, MediaRow>();
   if (unique.length === 0) {
     return map;
   }
   const placeholders = unique.map((_, i) => `?${i + 1}`).join(", ");
-  const rows = await env.DB.prepare(`SELECT * FROM media WHERE source_url IN (${placeholders})`)
+  const rows = await db
+    .prepare(`SELECT * FROM media WHERE source_url IN (${placeholders})`)
     .bind(...unique)
     .all<MediaRow>();
   for (const row of rows.results) {
@@ -405,7 +474,7 @@ async function loadMediaByUrls(env: Env, urls: readonly string[]): Promise<Map<s
 }
 
 async function loadTagsForPosts(
-  env: Env,
+  db: ReadDb,
   postIds: readonly number[],
 ): Promise<Map<number, TagRow[]>> {
   const unique = Array.from(new Set(postIds.filter((id) => id > 0)));
@@ -414,9 +483,10 @@ async function loadTagsForPosts(
     return map;
   }
   const placeholders = unique.map((_, i) => `?${i + 1}`).join(", ");
-  const rows = await env.DB.prepare(
-    `SELECT pt.post_id AS post_id, t.id AS id, t.slug AS slug, t.name AS name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id IN (${placeholders}) ORDER BY t.name ASC`,
-  )
+  const rows = await db
+    .prepare(
+      `SELECT pt.post_id AS post_id, t.id AS id, t.slug AS slug, t.name AS name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id IN (${placeholders}) ORDER BY t.name ASC`,
+    )
     .bind(...unique)
     .all<{ post_id: number; id: number; slug: string; name: string }>();
   for (const row of rows.results) {
@@ -427,11 +497,12 @@ async function loadTagsForPosts(
   return map;
 }
 
-async function loadAllTagsById(env: Env, ids: readonly number[]): Promise<Map<number, TagRow>> {
+async function loadAllTagsById(db: ReadDb, ids: readonly number[]): Promise<Map<number, TagRow>> {
   const map = new Map<number, TagRow>();
   if (ids.length === 0) return map;
   const placeholders = ids.map((_, i) => `?${i + 1}`).join(", ");
-  const rows = await env.DB.prepare(`SELECT id, slug, name FROM tags WHERE id IN (${placeholders})`)
+  const rows = await db
+    .prepare(`SELECT id, slug, name FROM tags WHERE id IN (${placeholders})`)
     .bind(...ids)
     .all<TagRow>();
   for (const row of rows.results) {
@@ -441,13 +512,13 @@ async function loadAllTagsById(env: Env, ids: readonly number[]): Promise<Map<nu
 }
 
 async function loadMediaForPosts(
-  env: Env,
+  db: ReadDb,
   posts: readonly PostRow[],
 ): Promise<Map<number, MediaRow>> {
   const ids = posts
     .map((p) => p.featured_media_id)
     .filter((id): id is number => id !== null && id > 0);
-  return loadMediaByIds(env, ids);
+  return loadMediaByIds(db, ids);
 }
 
 function firstFeaturedImage(
@@ -580,7 +651,11 @@ async function renderHome(
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
   const homeUrl = `${siteUrl}/`;
-  const [shell, blocks] = await Promise.all([loadShellData(env), loadAllDataBlocks(env)]);
+  const db = getReadDb(env);
+  const [shell, scheduleBlock] = await Promise.all([
+    loadShellData(env, db),
+    page === 1 ? loadDataBlock(db, "housing-schedule") : Promise.resolve(null),
+  ]);
   const excl = unindexedSqlPlaceholders(1);
   const whereSkip = excl.sql
     ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))`
@@ -590,14 +665,16 @@ async function renderHome(
   const offset = page === 1 ? 0 : HOME_PAGE1_SIZE + (page - 2) * LIST_PAGE_SIZE;
 
   const [countRow, postsRes] = await Promise.all([
-    env.DB.prepare(
-      `SELECT COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${whereSkip}`,
-    )
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${whereSkip}`,
+      )
       .bind(...excl.binds)
       .first<{ cnt: number }>(),
-    env.DB.prepare(
-      `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${whereSkip} ORDER BY published_at DESC, id DESC LIMIT ?${excl.binds.length + 1} OFFSET ?${excl.binds.length + 2}`,
-    )
+    db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${whereSkip} ORDER BY published_at DESC, id DESC LIMIT ?${excl.binds.length + 1} OFFSET ?${excl.binds.length + 2}`,
+      )
       .bind(...excl.binds, limit, offset)
       .all<PostRow>(),
   ]);
@@ -606,17 +683,18 @@ async function renderHome(
   const totalPages =
     totalPosts > 0 ? 1 + Math.ceil(Math.max(0, totalPosts - HOME_PAGE1_SIZE) / LIST_PAGE_SIZE) : 1;
   if (page > totalPages && totalPosts > 0) {
-    return renderNotFound(env, method, shell);
+    return renderNotFound(env, method, shell, db);
   }
   const posts = postsRes.results;
-  const mediaById = await loadMediaForPosts(env, posts);
+  const mediaById = await loadMediaForPosts(db, posts);
 
   let mainHtml = "";
   if (page === 1) {
+    mainHtml += `<header class="page-header bm-home-intro"><h1 class="page-title">아파트 청약 일정·가점 계산기·생활경제 가이드</h1><p class="taxonomy-description">${escapeHtml(env.SITE_TAGLINE || "청약 일정과 대출 금리, 생활경제 소식을 정리합니다")}</p></header>`;
     mainHtml += renderHomeScheduleSection(
       siteUrl,
       shell.pagesMap.get("housing-subscription-schedule"),
-      blocks.get("housing-schedule"),
+      scheduleBlock,
       shell.pagesMap,
     );
     const sortedHubs = Array.from(shell.hubCounts.entries())
@@ -624,7 +702,7 @@ async function renderHome(
       .slice(0, 12);
     if (sortedHubs.length > 0) {
       const tagsById = await loadAllTagsById(
-        env,
+        db,
         sortedHubs.map(([id]) => id),
       );
       const hubLis = sortedHubs
@@ -639,6 +717,8 @@ async function renderHome(
         mainHtml += `<nav class="bm-home-hubs" aria-label="주요 주제"><span class="bm-home-hubs__label">주요 주제</span><ul class="bm-home-hubs__list">${hubLis}</ul></nav>`;
       }
     }
+  } else {
+    mainHtml += `<header class="page-header bm-home-intro"><h1 class="page-title">${escapeHtml(`${siteName} 최신 글 · ${page}페이지`)}</h1></header>`;
   }
 
   const cards = posts
@@ -729,18 +809,21 @@ async function renderCategory(
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
   const homeUrl = `${siteUrl}/`;
-  const shell = await loadShellData(env);
+  const db = getReadDb(env);
+  const shell = await loadShellData(env, db);
   const offset = (page - 1) * LIST_PAGE_SIZE;
 
   const [countRow, postsRes] = await Promise.all([
-    env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1",
-    )
+    db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1",
+      )
       .bind(slug)
       .first<{ cnt: number }>(),
-    env.DB.prepare(
-      "SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1 ORDER BY published_at DESC, id DESC LIMIT ?2 OFFSET ?3",
-    )
+    db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1 ORDER BY published_at DESC, id DESC LIMIT ?2 OFFSET ?3`,
+      )
       .bind(slug, LIST_PAGE_SIZE, offset)
       .all<PostRow>(),
   ]);
@@ -748,10 +831,10 @@ async function renderCategory(
   const totalPosts = countRow?.cnt ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalPosts / LIST_PAGE_SIZE));
   if (page > totalPages && totalPosts > 0) {
-    return renderNotFound(env, method, shell);
+    return renderNotFound(env, method, shell, db);
   }
   const posts = postsRes.results;
-  const mediaById = await loadMediaForPosts(env, posts);
+  const mediaById = await loadMediaForPosts(db, posts);
   const baseUrl = `${siteUrl}/category/${slug}/`;
   const canonical = page === 1 ? baseUrl : `${baseUrl}page/${page}/`;
   const description =
@@ -835,17 +918,19 @@ async function renderTag(
   hasSearchQuery: boolean,
 ): Promise<Response> {
   const slug = safeDecodeSegment(rawSlug);
-  const tag = await env.DB.prepare("SELECT id, slug, name FROM tags WHERE slug = ?1 LIMIT 1")
+  const db = getReadDb(env);
+  const tag = await db
+    .prepare("SELECT id, slug, name FROM tags WHERE slug = ?1 LIMIT 1")
     .bind(slug)
     .first<TagRow>();
   if (!tag) {
-    return renderNotFound(env, method);
+    return renderNotFound(env, method, undefined, db);
   }
 
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
   const homeUrl = `${siteUrl}/`;
-  const shell = await loadShellData(env);
+  const shell = await loadShellData(env, db);
   const excl = unindexedSqlPlaceholders(2);
   const whereSkip = excl.sql
     ? ` AND (p.category_slug IS NULL OR p.category_slug NOT IN (${excl.sql}))`
@@ -853,14 +938,16 @@ async function renderTag(
   const offset = (page - 1) * LIST_PAGE_SIZE;
 
   const [countRow, postsRes] = await Promise.all([
-    env.DB.prepare(
-      `SELECT COUNT(*) AS cnt FROM posts p JOIN post_tags pt ON pt.post_id = p.id WHERE pt.tag_id = ?1 AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${whereSkip}`,
-    )
+    db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM posts p JOIN post_tags pt ON pt.post_id = p.id WHERE pt.tag_id = ?1 AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${whereSkip}`,
+      )
       .bind(tag.id, ...excl.binds)
       .first<{ cnt: number }>(),
-    env.DB.prepare(
-      `SELECT p.* FROM posts p JOIN post_tags pt ON pt.post_id = p.id WHERE pt.tag_id = ?1 AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${whereSkip} ORDER BY p.published_at DESC, p.id DESC LIMIT ?${excl.binds.length + 2} OFFSET ?${excl.binds.length + 3}`,
-    )
+    db
+      .prepare(
+        `SELECT p.* FROM posts p JOIN post_tags pt ON pt.post_id = p.id WHERE pt.tag_id = ?1 AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${whereSkip} ORDER BY p.published_at DESC, p.id DESC LIMIT ?${excl.binds.length + 2} OFFSET ?${excl.binds.length + 3}`,
+      )
       .bind(tag.id, ...excl.binds, LIST_PAGE_SIZE, offset)
       .all<PostRow>(),
   ]);
@@ -868,10 +955,10 @@ async function renderTag(
   const totalPosts = countRow?.cnt ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalPosts / LIST_PAGE_SIZE));
   if (page > totalPages && totalPosts > 0) {
-    return renderNotFound(env, method, shell);
+    return renderNotFound(env, method, shell, db);
   }
   const posts = postsRes.results;
-  const mediaById = await loadMediaForPosts(env, posts);
+  const mediaById = await loadMediaForPosts(db, posts);
   const hubCount = shell.hubCounts.get(tag.id);
   const isHub = hubCount !== undefined && hubCount >= BLOG_HUB_MIN_POSTS;
   const baseUrl = `${siteUrl}/tag/${encodeSlugPath(tag.slug)}/`;
@@ -960,7 +1047,8 @@ async function renderSearch(
   const compact = blogDataSearchKey(query);
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
-  const [shell, blocks] = await Promise.all([loadShellData(env), loadAllDataBlocks(env)]);
+  const db = getReadDb(env);
+  const [shell, blocks] = await Promise.all([loadShellData(env, db), loadAllDataBlocks(db)]);
 
   const promotedTool = page === 1 && compact ? blogDataSearchTool(compact, shell.pagesMap) : null;
   let dataLinksHtml = "";
@@ -1000,12 +1088,14 @@ async function renderSearch(
       ` AND (title LIKE ?1 ESCAPE '\\' OR content_html LIKE ?2 ESCAPE '\\' OR excerpt LIKE ?2 ESCAPE '\\')`;
     const offset = (page - 1) * LIST_PAGE_SIZE;
     const [countRow, listRes] = await Promise.all([
-      env.DB.prepare(`SELECT COUNT(*) AS cnt FROM posts WHERE ${where}`)
+      db
+        .prepare(`SELECT COUNT(*) AS cnt FROM posts WHERE ${where}`)
         .bind(like, like, ...excl.binds)
         .first<{ cnt: number }>(),
-      env.DB.prepare(
-        `SELECT * FROM posts WHERE ${where} ORDER BY published_at DESC, id DESC LIMIT ?${excl.binds.length + 3} OFFSET ?${excl.binds.length + 4}`,
-      )
+      db
+        .prepare(
+          `SELECT * FROM posts WHERE ${where} ORDER BY published_at DESC, id DESC LIMIT ?${excl.binds.length + 3} OFFSET ?${excl.binds.length + 4}`,
+        )
         .bind(like, like, ...excl.binds, LIST_PAGE_SIZE, offset)
         .all<PostRow>(),
     ]);
@@ -1014,7 +1104,7 @@ async function renderSearch(
   }
 
   const totalPages = Math.max(1, Math.ceil(totalPosts / LIST_PAGE_SIZE));
-  const mediaById = await loadMediaForPosts(env, posts);
+  const mediaById = await loadMediaForPosts(db, posts);
   const cards = posts
     .map((p, idx) => {
       const media = p.featured_media_id ? mediaById.get(p.featured_media_id) : undefined;
@@ -1063,27 +1153,36 @@ async function renderPostOrPage(
   rawSlug: string,
   url: URL,
   method: string,
+  requireTrailingSlash = false,
 ): Promise<Response> {
   const slug = safeDecodeSegment(rawSlug);
-  const post = await env.DB.prepare(
-    "SELECT * FROM posts WHERE slug = ?1 AND status = 'publish' LIMIT 1",
-  )
+  const db = getReadDb(env);
+  const post = await db
+    .prepare("SELECT * FROM posts WHERE slug = ?1 AND status = 'publish' LIMIT 1")
     .bind(slug)
     .first<PostRow>();
   if (!post || post.is_password_protected === 1) {
-    return renderNotFound(env, method);
+    return renderNotFound(env, method, undefined, db);
   }
 
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
+  if (requireTrailingSlash && !/\.[a-z0-9]{1,8}$/i.test(slug)) {
+    return canonicalRedirect(`${siteUrl}/${encodeSlugPath(post.slug)}/${url.search}`);
+  }
   const siteName = env.SITE_NAME || "오늘의 온도";
   const homeUrl = `${siteUrl}/`;
-  const [shell, blocks] = await Promise.all([loadShellData(env), loadAllDataBlocks(env)]);
+  const [shell, blocks] = await Promise.all([
+    loadShellData(env, db),
+    post.post_type === "page"
+      ? loadAllDataBlocks(db)
+      : Promise.resolve(new Map<string, OpenDataBlockRow>()),
+  ]);
   const { owner, publisher } = buildOrgAndPublisher(siteName, siteUrl);
   const aboutPage = shell.pagesMap.get("about");
   const author = aboutPage ? { ...owner, url: `${siteUrl}/about/` } : owner;
 
   if (post.post_type === "page") {
-    return renderPage(env, post, url, method, shell, blocks, author, publisher);
+    return renderPage(env, post, url, method, shell, blocks, author, publisher, db);
   }
 
   // Single post
@@ -1105,37 +1204,53 @@ async function renderPostOrPage(
 
   const neighborMinIso = new Date(pubMs - 3 * 86400 * 1000).toISOString();
   const neighborMaxIso = new Date(pubMs + 3 * 86400 * 1000).toISOString();
+  const needsScheduleBlock =
+    bmArticleTool(plainText(`${post.title}. ${post.excerpt}`))?.[0] ===
+    "housing-subscription-schedule";
 
-  const [featuredMediaMap, mediaByUrl, postTagsMap, neighborRows, candidateRows, prevRow, nextRow] =
-    await Promise.all([
-      post.featured_media_id
-        ? loadMediaByIds(env, [post.featured_media_id])
-        : Promise.resolve(new Map<number, MediaRow>()),
-      loadMediaByUrls(env, normalizedImgUrls),
-      loadTagsForPosts(env, [post.id]),
-      post.category_slug
-        ? env.DB.prepare(
+  const [
+    featuredMediaMap,
+    mediaByUrl,
+    postTagsMap,
+    neighborRows,
+    candidateRows,
+    prevRow,
+    nextRow,
+    scheduleBlock,
+  ] = await Promise.all([
+    post.featured_media_id
+      ? loadMediaByIds(db, [post.featured_media_id])
+      : Promise.resolve(new Map<number, MediaRow>()),
+    loadMediaByUrls(db, normalizedImgUrls),
+    loadTagsForPosts(db, [post.id]),
+    post.category_slug
+      ? db
+          .prepare(
             "SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1 AND id != ?2 AND published_at >= ?3 AND published_at <= ?4 ORDER BY published_at DESC, id DESC LIMIT 96",
           )
-            .bind(post.category_slug, post.id, neighborMinIso, neighborMaxIso)
-            .all<PostRow>()
-        : Promise.resolve({ results: [] as PostRow[] }),
-      env.DB.prepare(
-        `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1${skipCat} ORDER BY published_at DESC, id DESC LIMIT 200`,
+          .bind(post.category_slug, post.id, neighborMinIso, neighborMaxIso)
+          .all<PostRow>()
+      : Promise.resolve({ results: [] as PostRow[] }),
+    db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1${skipCat} ORDER BY published_at DESC, id DESC LIMIT 200`,
       )
-        .bind(post.id, ...excl.binds)
-        .all<PostRow>(),
-      env.DB.prepare(
-        `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1 AND published_at < ?2${prevSkipCat} ORDER BY published_at DESC, id DESC LIMIT 1`,
+      .bind(post.id, ...excl.binds)
+      .all<PostRow>(),
+    db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1 AND published_at < ?2${prevSkipCat} ORDER BY published_at DESC, id DESC LIMIT 1`,
       )
-        .bind(post.id, post.published_at, ...prevExcl.binds)
-        .first<PostRow>(),
-      env.DB.prepare(
-        `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1 AND published_at > ?2${prevSkipCat} ORDER BY published_at ASC, id ASC LIMIT 1`,
+      .bind(post.id, post.published_at, ...prevExcl.binds)
+      .first<PostRow>(),
+    db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND id != ?1 AND published_at > ?2${prevSkipCat} ORDER BY published_at ASC, id ASC LIMIT 1`,
       )
-        .bind(post.id, post.published_at, ...prevExcl.binds)
-        .first<PostRow>(),
-    ]);
+      .bind(post.id, post.published_at, ...prevExcl.binds)
+      .first<PostRow>(),
+    needsScheduleBlock ? loadDataBlock(db, "housing-schedule") : Promise.resolve(null),
+  ]);
 
   const tags = postTagsMap.get(post.id) ?? [];
   const featuredMedia = post.featured_media_id
@@ -1144,7 +1259,7 @@ async function renderPostOrPage(
 
   const neighborIds = neighborRows.results.map((r) => r.id);
   const candidateIds = candidateRows.results.map((r) => r.id);
-  const allExtraTags = await loadTagsForPosts(env, [...neighborIds, ...candidateIds]);
+  const allExtraTags = await loadTagsForPosts(db, [...neighborIds, ...candidateIds]);
   const followupNeighbors: FollowupPost[] = neighborRows.results.map((p) => ({
     post: p,
     tags: allExtraTags.get(p.id) ?? [],
@@ -1152,7 +1267,7 @@ async function renderPostOrPage(
 
   // Compute related posts (exact blog-magazine.php priority: housing -> shared tags -> same-category date proximity -> latest)
   const relatedPosts = selectRelatedPosts(post, tags, candidateRows.results, allExtraTags);
-  const relatedMediaById = await loadMediaForPosts(env, relatedPosts);
+  const relatedMediaById = await loadMediaForPosts(db, relatedPosts);
 
   const mainHtml = renderFullArticle({
     post,
@@ -1163,7 +1278,7 @@ async function renderPostOrPage(
     mediaById: relatedMediaById,
     mediaByUrl,
     availablePages: shell.availablePages,
-    scheduleBlock: blocks.get("housing-schedule"),
+    scheduleBlock,
     followupNeighbors,
     relatedPosts,
     prevPost: prevRow,
@@ -1178,6 +1293,8 @@ async function renderPostOrPage(
     post.excerpt.trim() !== ""
       ? compactWhitespace(plainText(post.excerpt))
       : trimWords(stripShortcodes(post.content_html), 36, "…");
+  const bodyBeforeSources = post.content_html.split(/<h2\b[^>]*>\s*참고 자료\s*<\/h2>/u)[0] ?? "";
+  const wordCount = stripTags(bodyBeforeSources).trim().split(/\s+/u).filter(Boolean).length;
   const publishedW3c = toW3c(post.published_at);
   const modifiedW3c = toW3c(post.modified_at);
   const sectionTrail: Array<readonly [string, string]> = [["홈", homeUrl]];
@@ -1195,6 +1312,8 @@ async function renderPostOrPage(
     datePublished: publishedW3c,
     dateModified: modifiedW3c,
     inLanguage: "ko-KR",
+    isAccessibleForFree: true,
+    ...(wordCount > 0 ? { wordCount } : {}),
     author,
     publisher,
     articleSection: catMeta ? [catMeta.name] : [],
@@ -1320,6 +1439,7 @@ async function renderPage(
   blocks: ReadonlyMap<string, OpenDataBlockRow>,
   _author: Record<string, unknown>,
   publisher: Record<string, unknown>,
+  db: ReadDb = getReadDb(env),
 ): Promise<Response> {
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
@@ -1343,7 +1463,7 @@ async function renderPage(
 
   // Contact form
   if (page.slug === "contact") {
-    bodyHtml += await renderContactForm(env, url, siteUrl);
+    bodyHtml += await renderContactForm(db, url, siteUrl);
   }
 
   // Tool hub related posts
@@ -1353,13 +1473,14 @@ async function renderPage(
     const skip = excl.sql
       ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))`
       : "";
-    const candidatesRes = await env.DB.prepare(
-      `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 200`,
-    )
+    const candidatesRes = await db
+      .prepare(
+        `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 200`,
+      )
       .bind(...excl.binds)
       .all<PostRow>();
     const related = bmToolRelatedPosts(page.slug, candidatesRes.results, 6);
-    const mediaById = await loadMediaForPosts(env, related);
+    const mediaById = await loadMediaForPosts(db, related);
     toolRelatedHtml = renderRelatedCards(
       "관련 가이드 글",
       "bm-tool-related-title",
@@ -1382,6 +1503,12 @@ async function renderPage(
   } else if (page.slug === "loan-calculator") {
     description =
       "디딤돌대출과 은행별 전세자금대출 금리로 월 상환액과 총이자를 계산하세요. 원리금균등·원금균등·만기일시 상환 방식별 차이와 금리 상승 때 늘어나는 부담을 비교할 수 있습니다.";
+  } else if (page.slug === "about") {
+    description =
+      "오늘의 온도는 청약홈과 한국주택금융공사 공공데이터 기반의 청약·대출 도구와 생활경제 해설 글을 제공하는 사이트입니다. 편집 원칙과 출처 검증 기준을 안내합니다.";
+  } else if (page.slug === "subscribe") {
+    description =
+      "오늘의 온도의 전체 RSS 피드와 경제·사회 분야별 피드 주소, 리더 등록 방법을 안내합니다. 새 글이 올라오면 RSS로 바로 받아 볼 수 있습니다.";
   } else if (page.excerpt.trim() !== "") {
     description = compactWhitespace(plainText(page.excerpt));
   } else {
@@ -1479,7 +1606,7 @@ ${toolRelatedHtml}`;
   });
 }
 
-async function renderContactForm(env: Env, url: URL, siteUrl: string): Promise<string> {
+async function renderContactForm(db: ReadDb, url: URL, siteUrl: string): Promise<string> {
   const receipt =
     url.searchParams.get("inquiry") === "received"
       ? '<p role="status">문의를 접수했습니다.</p>'
@@ -1488,9 +1615,10 @@ async function renderContactForm(env: Env, url: URL, siteUrl: string): Promise<s
   const articleParam = url.searchParams.get("article");
   if (articleParam && /^[1-9][0-9]*$/.test(articleParam)) {
     const id = Number.parseInt(articleParam, 10);
-    const article = await env.DB.prepare(
-      "SELECT id, slug, title FROM posts WHERE id = ?1 AND post_type = 'post' AND status = 'publish' AND is_password_protected = 0 LIMIT 1",
-    )
+    const article = await db
+      .prepare(
+        "SELECT id, slug, title FROM posts WHERE id = ?1 AND post_type = 'post' AND status = 'publish' AND is_password_protected = 0 LIMIT 1",
+      )
       .bind(id)
       .first<{ id: number; slug: string; title: string }>();
     if (article) {
@@ -1608,15 +1736,17 @@ async function renderNotFound(
   env: Env,
   method: string,
   preloadedShell?: ShellData,
+  db: ReadDb = getReadDb(env),
 ): Promise<Response> {
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
-  const shell = preloadedShell ?? (await loadShellData(env));
+  const shell = preloadedShell ?? (await loadShellData(env, db));
   const excl = unindexedSqlPlaceholders(1);
   const skip = excl.sql ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))` : "";
-  const latest = await env.DB.prepare(
-    `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 1`,
-  )
+  const latest = await db
+    .prepare(
+      `SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 1`,
+    )
     .bind(...excl.binds)
     .first<PostRow>();
 
@@ -1661,6 +1791,7 @@ async function renderRssFeed(
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const siteName = env.SITE_NAME || "오늘의 온도";
   const tagline = env.SITE_TAGLINE || "청약 일정과 대출 금리, 생활경제 소식을 정리합니다";
+  const db = getReadDb(env);
   let posts: PostRow[] = [];
   let feedTitle = siteName;
   let feedLink = `${siteUrl}/`;
@@ -1669,19 +1800,20 @@ async function renderRssFeed(
 
   if (categorySlug) {
     if (!isCategorySlug(categorySlug)) {
-      return renderNotFound(env, method);
+      return renderNotFound(env, method, undefined, db);
     }
     const meta = getCategoryMeta(categorySlug);
     if (!meta) {
-      return renderNotFound(env, method);
+      return renderNotFound(env, method, undefined, db);
     }
     feedTitle = `${meta.name} – ${siteName}`;
     feedLink = `${siteUrl}/category/${categorySlug}/`;
     selfUrl = `${feedLink}feed/`;
     feedDesc = meta.description || tagline;
-    const res = await env.DB.prepare(
-      "SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1 ORDER BY published_at DESC, id DESC LIMIT 20",
-    )
+    const res = await db
+      .prepare(
+        "SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug = ?1 ORDER BY published_at DESC, id DESC LIMIT 20",
+      )
       .bind(categorySlug)
       .all<PostRow>();
     posts = res.results;
@@ -1690,9 +1822,10 @@ async function renderRssFeed(
     const skip = excl.sql
       ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))`
       : "";
-    const res = await env.DB.prepare(
-      `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 20`,
-    )
+    const res = await db
+      .prepare(
+        `SELECT * FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY published_at DESC, id DESC LIMIT 20`,
+      )
       .bind(...excl.binds)
       .all<PostRow>();
     posts = res.results;
@@ -1749,29 +1882,34 @@ ${items}
 async function renderSitemap(env: Env, method: string): Promise<Response> {
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const homeUrl = `${siteUrl}/`;
+  const db = getReadDb(env);
   const [blocks, pagesMap, hubCounts] = await Promise.all([
-    loadAllDataBlocks(env),
-    loadPublishedPages(env),
-    loadHubCounts(env),
+    loadAllDataBlocks(db),
+    loadPublishedPages(db),
+    loadHubCounts(db),
   ]);
 
   const excl = unindexedSqlPlaceholders(1);
   const skip = excl.sql ? ` AND (category_slug IS NULL OR category_slug NOT IN (${excl.sql}))` : "";
 
   const [postsRes, latestPostRow, catLastmodRes] = await Promise.all([
-    env.DB.prepare(
-      `SELECT slug, modified_at FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY modified_at DESC`,
-    )
+    db
+      .prepare(
+        `SELECT slug, modified_at FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY modified_at DESC`,
+      )
       .bind(...excl.binds)
       .all<{ slug: string; modified_at: string }>(),
-    env.DB.prepare(
-      `SELECT modified_at FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY modified_at DESC LIMIT 1`,
-    )
+    db
+      .prepare(
+        `SELECT modified_at FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0${skip} ORDER BY modified_at DESC LIMIT 1`,
+      )
       .bind(...excl.binds)
       .first<{ modified_at: string }>(),
-    env.DB.prepare(
-      "SELECT category_slug, MAX(modified_at) AS lastmod FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug IS NOT NULL GROUP BY category_slug",
-    ).all<{ category_slug: string; lastmod: string }>(),
+    db
+      .prepare(
+        "SELECT category_slug, MAX(modified_at) AS lastmod FROM posts WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0 AND category_slug IS NOT NULL GROUP BY category_slug",
+      )
+      .all<{ category_slug: string; lastmod: string }>(),
   ]);
 
   const entries: Array<{ loc: string; lastmod?: string }> = [];
@@ -1834,9 +1972,10 @@ async function renderSitemap(env: Env, method: string): Promise<Response> {
     const skipHub = excl.sql
       ? ` AND (p.category_slug IS NULL OR p.category_slug NOT IN (${excl.binds.map((_, i) => `?${hubIds.length + 1 + i}`).join(", ")}))`
       : "";
-    const tagRows = await env.DB.prepare(
-      `SELECT t.slug AS slug, MAX(p.modified_at) AS lastmod FROM tags t JOIN post_tags pt ON pt.tag_id = t.id JOIN posts p ON p.id = pt.post_id WHERE t.id IN (${hubPlaceholders}) AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${skipHub} GROUP BY t.id, t.slug`,
-    )
+    const tagRows = await db
+      .prepare(
+        `SELECT t.slug AS slug, MAX(p.modified_at) AS lastmod FROM tags t JOIN post_tags pt ON pt.tag_id = t.id JOIN posts p ON p.id = pt.post_id WHERE t.id IN (${hubPlaceholders}) AND p.post_type = 'post' AND p.status = 'publish' AND p.is_password_protected = 0${skipHub} GROUP BY t.id, t.slug`,
+      )
       .bind(...hubIds, ...excl.binds)
       .all<{ slug: string; lastmod: string }>();
     for (const t of tagRows.results) {
@@ -1995,16 +2134,15 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
       if (path === "/ads.txt") {
         return plainResponse(getAdsTxtBody(env), 200, SPECIAL_TXT_CACHE_CONTROL, method);
       }
-      const indexNowKey = await getIndexNowKey(env);
-      if (indexNowKey !== "" && path === `/${indexNowKey}.txt`) {
-        return plainResponse(indexNowKey, 200, SPECIAL_TXT_CACHE_CONTROL, method);
+      if (isIndexNowKeyCandidatePath(path)) {
+        const indexNowKey = await getIndexNowKey(env);
+        if (indexNowKey !== "" && path === `/${indexNowKey}.txt`) {
+          return plainResponse(indexNowKey, 200, SPECIAL_TXT_CACHE_CONTROL, method);
+        }
       }
     }
     const target = `https://blog.jclee.me${path.startsWith("/") ? path : "/"}${url.search}`;
-    return new Response(null, {
-      status: 301,
-      headers: withBaseHeaders(new Headers({ Location: target })),
-    });
+    return canonicalRedirect(target);
   }
 
   // 2. Security denials (403)
@@ -2027,13 +2165,15 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
   if (path === "/ads.txt") {
     return plainResponse(getAdsTxtBody(env), 200, SPECIAL_TXT_CACHE_CONTROL, method);
   }
-  const indexNowKey = await getIndexNowKey(env);
-  if (indexNowKey !== "" && path === `/${indexNowKey}.txt`) {
-    return plainResponse(indexNowKey, 200, SPECIAL_TXT_CACHE_CONTROL, method);
+  if (isIndexNowKeyCandidatePath(path)) {
+    const indexNowKey = await getIndexNowKey(env);
+    if (indexNowKey !== "" && path === `/${indexNowKey}.txt`) {
+      return plainResponse(indexNowKey, 200, SPECIAL_TXT_CACHE_CONTROL, method);
+    }
   }
+  const siteUrl = normalizeSiteUrl(env.SITE_URL);
   if (path === "/robots.txt") {
-    const siteUrl = normalizeSiteUrl(env.SITE_URL);
-    const body = `User-agent: *\nDisallow: /admin/\nDisallow: /wp-admin/\n\nSitemap: ${siteUrl}/wp-sitemap.xml\n`;
+    const body = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /wp-admin/\nDisallow: /*?s=\n\nSitemap: ${siteUrl}/wp-sitemap.xml\n`;
     return plainResponse(body, 200, ROBOTS_CACHE_CONTROL, method);
   }
   if (path === "/favicon.svg") {
@@ -2066,23 +2206,26 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
   }
 
   // 5. Permanent removals (410 Gone)
-  if (path === "/news-sitemap.xml" || /^\/wp-sitemap-users-\d+\.xml$/.test(path)) {
+  if (
+    path === "/news-sitemap.xml" ||
+    /^\/wp-sitemap-(?:users|posts-[a-z0-9_-]+|taxonomies-[a-z0-9_-]+)-\d+\.xml$/.test(path)
+  ) {
     return goneResponse(method);
   }
 
   // 6. Author redirects
   if (path.startsWith("/author/") || path === "/author" || url.searchParams.has("author")) {
-    return new Response(null, {
-      status: 301,
-      headers: withBaseHeaders(new Headers({ Location: `${normalizeSiteUrl(env.SITE_URL)}/` })),
-    });
+    return canonicalRedirect(`${siteUrl}/`);
   }
 
   // 7. Sitemaps & main feed
   if (path === "/wp-sitemap.xml" || path === "/sitemap.xml") {
     return renderSitemap(env, method);
   }
-  if (path === "/feed" || path === "/feed/") {
+  if (path === "/feed") {
+    return canonicalRedirect(`${siteUrl}/feed/`);
+  }
+  if (path === "/feed/") {
     return renderRssFeed(env, null, method);
   }
 
@@ -2106,10 +2249,10 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
     const page = isValidPageNum(homePageMatch[1]);
     if (page === null) return renderNotFound(env, method);
     if (page === 1) {
-      return new Response(null, {
-        status: 301,
-        headers: withBaseHeaders(new Headers({ Location: `${normalizeSiteUrl(env.SITE_URL)}/` })),
-      });
+      return canonicalRedirect(`${siteUrl}/`);
+    }
+    if (!path.endsWith("/")) {
+      return canonicalRedirect(`${siteUrl}/page/${page}/${url.search}`);
     }
     return renderHome(env, page, method, hasSearchQuery);
   }
@@ -2117,17 +2260,29 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
   // 10. Category archives & feeds
   const catFeedMatch = /^\/category\/([^/]+)\/feed\/?$/.exec(path);
   if (catFeedMatch && catFeedMatch[1]) {
-    return renderRssFeed(env, safeDecodeSegment(catFeedMatch[1]), method);
+    const catSlug = safeDecodeSegment(catFeedMatch[1]);
+    if (!path.endsWith("/") && isCategorySlug(catSlug)) {
+      return canonicalRedirect(`${siteUrl}/category/${catSlug}/feed/`);
+    }
+    return renderRssFeed(env, catSlug, method);
   }
   const catPageMatch = /^\/category\/([^/]+)\/page\/([^/]+)\/?$/.exec(path);
   if (catPageMatch && catPageMatch[1]) {
+    const catSlug = safeDecodeSegment(catPageMatch[1]);
     const page = isValidPageNum(catPageMatch[2]);
     if (page === null) return renderNotFound(env, method);
-    return renderCategory(env, safeDecodeSegment(catPageMatch[1]), page, method, hasSearchQuery);
+    if (!path.endsWith("/") && isCategorySlug(catSlug)) {
+      return canonicalRedirect(`${siteUrl}/category/${catSlug}/page/${page}/${url.search}`);
+    }
+    return renderCategory(env, catSlug, page, method, hasSearchQuery);
   }
   const catMatch = /^\/category\/([^/]+)\/?$/.exec(path);
   if (catMatch && catMatch[1]) {
-    return renderCategory(env, safeDecodeSegment(catMatch[1]), 1, method, hasSearchQuery);
+    const catSlug = safeDecodeSegment(catMatch[1]);
+    if (!path.endsWith("/") && isCategorySlug(catSlug)) {
+      return canonicalRedirect(`${siteUrl}/category/${catSlug}/${url.search}`);
+    }
+    return renderCategory(env, catSlug, 1, method, hasSearchQuery);
   }
 
   // 11. Tag archives
@@ -2135,10 +2290,30 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
   if (tagPageMatch && tagPageMatch[1]) {
     const page = isValidPageNum(tagPageMatch[2]);
     if (page === null) return renderNotFound(env, method);
+    if (!path.endsWith("/")) {
+      const db = getReadDb(env);
+      const tag = await db
+        .prepare("SELECT slug FROM tags WHERE slug = ?1 LIMIT 1")
+        .bind(safeDecodeSegment(tagPageMatch[1]))
+        .first<{ slug: string }>();
+      if (!tag) return renderNotFound(env, method, undefined, db);
+      return canonicalRedirect(
+        `${siteUrl}/tag/${encodeSlugPath(tag.slug)}/page/${page}/${url.search}`,
+      );
+    }
     return renderTag(env, tagPageMatch[1], page, method, hasSearchQuery);
   }
   const tagMatch = /^\/tag\/([^/]+)\/?$/.exec(path);
   if (tagMatch && tagMatch[1]) {
+    if (!path.endsWith("/")) {
+      const db = getReadDb(env);
+      const tag = await db
+        .prepare("SELECT slug FROM tags WHERE slug = ?1 LIMIT 1")
+        .bind(safeDecodeSegment(tagMatch[1]))
+        .first<{ slug: string }>();
+      if (!tag) return renderNotFound(env, method, undefined, db);
+      return canonicalRedirect(`${siteUrl}/tag/${encodeSlugPath(tag.slug)}/${url.search}`);
+    }
     return renderTag(env, tagMatch[1], 1, method, hasSearchQuery);
   }
 
@@ -2146,12 +2321,13 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
   const slugMatch = /^\/([^/]+)\/?$/.exec(path);
   if (slugMatch && slugMatch[1]) {
     const rawSlug = slugMatch[1];
-    const response = await renderPostOrPage(env, rawSlug, url, method);
+    const response = await renderPostOrPage(env, rawSlug, url, method, !path.endsWith("/"));
     if (response.status === 404 && url.search === "") {
       const decoded = safeDecodeSegment(rawSlug);
-      const retired = await env.DB.prepare(
-        "SELECT 1 AS found FROM posts WHERE post_type = 'post' AND slug = ?1 AND status IN ('draft', 'trash') LIMIT 1",
-      )
+      const retired = await getReadDb(env)
+        .prepare(
+          "SELECT 1 AS found FROM posts WHERE post_type = 'post' AND slug = ?1 AND status IN ('draft', 'trash') LIMIT 1",
+        )
         .bind(decoded)
         .first<{ found: number }>();
       if (retired) {
@@ -2184,6 +2360,13 @@ export async function handlePublicRequest(
   if (cache && cacheKey) {
     const hit = await cache.match(cacheKey);
     if (hit) {
+      const etag = hit.headers.get("ETag");
+      if (etag && etagMatches(request.headers.get("If-None-Match"), etag)) {
+        const headers = withBaseHeaders(new Headers({ ETag: etag }));
+        const cc = hit.headers.get("Cache-Control");
+        if (cc) headers.set("Cache-Control", cc);
+        return new Response(null, { status: 304, headers });
+      }
       return method === "HEAD"
         ? new Response(null, { status: hit.status, headers: hit.headers })
         : hit;
@@ -2191,13 +2374,7 @@ export async function handlePublicRequest(
   }
 
   const response = await routeInner(request, env, ctx);
-  if (
-    cache &&
-    cacheKey &&
-    method === "GET" &&
-    response.status === 200 &&
-    response.headers.get("Cache-Control") === PUBLIC_CACHE_CONTROL
-  ) {
+  if (cache && cacheKey && method === "GET" && isEdgeCacheableResponse(response)) {
     ctx.waitUntil(cache.put(cacheKey, response.clone()));
   }
   return response;

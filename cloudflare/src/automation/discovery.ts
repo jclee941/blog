@@ -10,6 +10,9 @@ const INDEXNOW_OPTION_KEY = "indexnow_key";
 const INDEXNOW_SHARED_ENDPOINT = "https://api.indexnow.org/indexnow";
 const INDEXNOW_BING_FALLBACK = "https://www.bing.com/indexnow";
 
+export const RETIRED_GSC_SITEMAP_RE =
+  /^\/(?:news-sitemap\.xml|wp-sitemap-(?:users|posts-[a-z0-9_-]+|taxonomies-[a-z0-9_-]+)-\d+\.xml)$/;
+
 async function resolveIndexNowKey(env: Env): Promise<string | null> {
   const fromEnv = env.INDEXNOW_KEY?.trim();
   if (fromEnv) return fromEnv;
@@ -367,4 +370,121 @@ export async function getGscSitemapsStatus(
     };
   }
   return entries;
+}
+
+/** Delete a retired/stale sitemap path from Google Search Console (200/204/404 treated as deleted). */
+export async function deleteGscSitemap(
+  env: Env,
+  path: string,
+  signal: AbortSignal,
+  providedToken?: string,
+): Promise<{ readonly status: "deleted" | "skipped" | "failed"; readonly code?: number }> {
+  if (env.STAGING_MODE === "true") return { status: "skipped" };
+  const siteUrl = env.SITE_URL.replace(/\/$/, "");
+  const host = URL.parse(siteUrl)?.hostname;
+  if (host !== PRODUCTION_HOST) return { status: "skipped" };
+
+  let token: string | null = providedToken ?? null;
+  if (!token) {
+    try {
+      token = await getGoogleAccessToken(env, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      token = null;
+    }
+  }
+  if (!token) return { status: "failed" };
+
+  const property = env.GSC_PROPERTY_ID.trim() || `${siteUrl}/`;
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const endpoint = `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(property)}/sitemaps/${encodeURIComponent(`${siteUrl}${normalizedPath}`)}`;
+  try {
+    const response = await fetch(endpoint, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    });
+    const code = response.status;
+    await response.body?.cancel();
+    if (code === 200 || code === 204 || code === 404) {
+      return { status: "deleted", code };
+    }
+    record(
+      {
+        status: "warning",
+        code: "gsc-sitemap-delete-failed",
+        cause: `${normalizedPath}:http-${code}`,
+      },
+      signal,
+    );
+    return { status: "failed", code };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    record(
+      {
+        status: "warning",
+        code: "gsc-sitemap-delete-failed",
+        cause: `${normalizedPath}:${error instanceof Error ? error.name : "network-error"}`,
+      },
+      signal,
+    );
+    return { status: "failed" };
+  }
+}
+
+export interface GscSitemapCleanupResult {
+  readonly removed: readonly string[];
+  readonly failed: readonly { readonly path: string; readonly code?: number }[];
+  readonly remaining: readonly string[];
+  readonly submittedMain: boolean;
+}
+
+/** Remove retired WP/news sitemaps registered in GSC and ensure `/wp-sitemap.xml` is submitted. */
+export async function cleanupStaleGscSitemaps(
+  env: Env,
+  signal: AbortSignal,
+): Promise<GscSitemapCleanupResult | null> {
+  if (env.STAGING_MODE === "true") {
+    return { removed: [], failed: [], remaining: [], submittedMain: false };
+  }
+  const siteUrl = env.SITE_URL.replace(/\/$/, "");
+  const host = URL.parse(siteUrl)?.hostname;
+  if (host !== PRODUCTION_HOST) {
+    return { removed: [], failed: [], remaining: [], submittedMain: false };
+  }
+
+  const token = await getGoogleAccessToken(env, signal);
+  if (!token) return null;
+
+  const sitemaps = await getGscSitemapsStatus(env, token, signal);
+  if (!sitemaps) return null;
+
+  const removed: string[] = [];
+  const failed: { path: string; code?: number }[] = [];
+  const remaining: string[] = [];
+
+  for (const itemPath of Object.keys(sitemaps)) {
+    if (!RETIRED_GSC_SITEMAP_RE.test(itemPath)) {
+      remaining.push(itemPath);
+      continue;
+    }
+    const res = await deleteGscSitemap(env, itemPath, signal, token);
+    if (res.status === "deleted") {
+      removed.push(itemPath);
+    } else {
+      failed.push({ path: itemPath, ...(res.code !== undefined ? { code: res.code } : {}) });
+      remaining.push(itemPath);
+    }
+  }
+
+  let submittedMain = false;
+  if (!sitemaps["/wp-sitemap.xml"]) {
+    const submitRes = await submitGscSitemap(env, "/wp-sitemap.xml", signal, true);
+    submittedMain = submitRes.status === "submitted";
+    if (submittedMain && !remaining.includes("/wp-sitemap.xml")) {
+      remaining.push("/wp-sitemap.xml");
+    }
+  }
+
+  return { removed, failed, remaining, submittedMain };
 }

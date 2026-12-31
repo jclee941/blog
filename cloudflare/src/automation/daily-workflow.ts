@@ -771,6 +771,7 @@ export class DailyArticleWorkflow extends WorkflowEntrypoint<Env, DailyWorkflowP
                 postUrl,
                 ...hubUrls,
                 `${siteUrl}/wp-sitemap.xml`,
+                `${siteUrl}/sitemap.xml`,
                 `${siteUrl}/feed/`,
               ];
               await purgeEdgeCache(purgeUrls);

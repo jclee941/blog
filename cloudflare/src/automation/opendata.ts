@@ -1119,6 +1119,13 @@ const BLOCK_TO_SLUG: Readonly<Record<OpenDataBlockName, string>> = {
   "loan-jeonse": "loan-calculator",
 };
 
+/** Strip daily clock-tick date markers so pure midnight rollover does not bump lastmod/changed_at. */
+export function normalizeOpenDataHtmlForDiff(blockHtml: string): string {
+  return blockHtml
+    .replaceAll(/data-as-of="\d{4}-\d{2}-\d{2}"/g, 'data-as-of=""')
+    .replaceAll(/\d{4}-\d{2}-\d{2} \(KST\) 기준/g, "(KST) 기준");
+}
+
 async function upsertOpenDataBlock(
   db: D1Database,
   name: OpenDataBlockName,
@@ -1129,7 +1136,9 @@ async function upsertOpenDataBlock(
     .bind(name)
     .first<{ html: string; changed_at: number }>();
   const nowSec = Math.floor(Date.now() / 1000);
-  const changed = !existing || existing.html !== blockHtml;
+  const changed =
+    !existing ||
+    normalizeOpenDataHtmlForDiff(existing.html) !== normalizeOpenDataHtmlForDiff(blockHtml);
   const changedAt = changed ? nowSec : existing.changed_at;
   const complexesJson =
     name === "housing-schedule" || name === "housing-scores"
@@ -1407,6 +1416,7 @@ export async function publishOpenData(
     const cacheUrls = [
       ...changedPageUrls,
       `${siteUrl}/wp-sitemap.xml`,
+      `${siteUrl}/sitemap.xml`,
       ...(includeHome ? [`${siteUrl}/`] : []),
     ];
     await purgeEdgeCache(cacheUrls);

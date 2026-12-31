@@ -283,7 +283,6 @@ export function renderLayout(options: LayoutOptions): string {
       : "";
 
   const currentYear = new Date(Date.now() + 9 * 60 * 60 * 1000).getUTCFullYear();
-  const titleTag = options.isHome ? "h1" : "p";
   const searchVal = options.searchQuery ?? "";
 
   const searchForm = `<form role="search" method="get" class="search-form" action="${escapeHtml(homeUrl)}">
@@ -303,7 +302,7 @@ ${headParts.join("\n")}
 <header class="site-header" id="masthead">
 <div class="inside-header grid-container">
 <div class="site-branding">
-<${titleTag} class="main-title"><a href="${escapeHtml(homeUrl)}" rel="home">${escapeHtml(siteName)}</a></${titleTag}>
+<p class="main-title"><a href="${escapeHtml(homeUrl)}" rel="home">${escapeHtml(siteName)}</a></p>
 <p class="site-description">${escapeHtml(tagline)}</p>
 </div>
 ${searchForm}
