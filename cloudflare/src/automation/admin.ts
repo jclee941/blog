@@ -812,16 +812,30 @@ async function handleSeoInspect(request: Request, env: Env): Promise<Response> {
   }
 
   const property = env.GSC_PROPERTY_ID.trim() || `${siteUrl}/`;
-  const [sitemaps, inspections] = await Promise.all([
-    getGscSitemapsStatus(env, token, signal),
-    inspectUrls(property, token, targetUrls, signal),
-  ]);
-  return jsonNoStore({
-    ok: true,
-    property,
-    sitemaps,
-    inspections,
-  });
+  try {
+    const [sitemaps, inspections] = await Promise.all([
+      getGscSitemapsStatus(env, token, signal),
+      inspectUrls(property, token, targetUrls, signal),
+    ]);
+    return jsonNoStore({
+      ok: true,
+      property,
+      sitemaps,
+      inspections,
+    });
+  } catch (error) {
+    const aborted =
+      signal.aborted ||
+      (error instanceof Error &&
+        (error.name === "AbortError" ||
+          error.name === "TimeoutError" ||
+          error.message === "aborted"));
+    if (aborted) {
+      return jsonNoStore({ ok: false, error: "gsc-inspect-timeout" }, 504);
+    }
+    const code = workerFailure(error)?.code ?? "gsc-inspect-failed";
+    return jsonNoStore({ ok: false, error: code }, 502);
+  }
 }
 
 async function handleSeoSitemapsCleanup(env: Env): Promise<Response> {

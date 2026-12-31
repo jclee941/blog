@@ -2,7 +2,10 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { handleAdminRequest } from "../src/automation/admin";
+import { cutExcerpt } from "../src/automation/markdown";
 import { screeningOrder } from "../src/automation/trends";
+import { runVisitorsReport } from "../src/automation/visitors-workflow";
 import type { Env, PostRow } from "../src/types";
 import { renderLayout } from "../src/web/layout";
 import {
@@ -500,5 +503,134 @@ describe("editorial search-intent screening", () => {
     expect(TREND_SAFETY_PROMPT).toContain("견본주택 방문");
     expect(TREND_ARTICLE_PROMPT).toContain("라운드테이블");
     expect(TREND_ARTICLE_PROMPT).toContain("견본주택 방문");
+  });
+});
+
+describe("audit follow-up fixes (admin inspect, sitemap cleanup abort, cutExcerpt dates)", () => {
+  test("handleSeoInspect returns structured 504 on abort/timeout and 502 on upstream failure", async () => {
+    const { env, ctx } = createEnv({
+      ADMIN_TOKEN: "test-admin-token",
+      GOOGLE_OAUTH_REFRESH_TOKEN: "refresh",
+      GOOGLE_OAUTH_CLIENT_ID: "client-id",
+      GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
+    });
+    const originalFetch = globalThis.fetch;
+    try {
+      let mode: "timeout" | "error" = "timeout";
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("oauth2.googleapis.com/token")) {
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        if (url.includes("/sitemaps")) {
+          if (mode === "timeout") {
+            throw new DOMException("timed out", "TimeoutError");
+          }
+          throw new TypeError("upstream unreachable");
+        }
+        return Response.json({});
+      }) as typeof fetch;
+
+      const makeReq = () =>
+        new Request("https://blog.jclee.me/admin/seo/inspect", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer test-admin-token",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ urls: ["https://blog.jclee.me/"] }),
+        });
+
+      const timeoutRes = await handleAdminRequest(makeReq(), env, ctx);
+      expect(timeoutRes.status).toBe(504);
+      expect(await timeoutRes.json()).toEqual({ ok: false, error: "gsc-inspect-timeout" });
+
+      mode = "error";
+      const errRes = await handleAdminRequest(makeReq(), env, ctx);
+      expect(errRes.status).toBe(502);
+      expect(await errRes.json()).toEqual({ ok: false, error: "gsc-inspect-failed" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("runVisitorsReport stops retired sitemap cleanup and rethrows when signal aborts", async () => {
+    const { env } = createEnv({
+      STAGING_MODE: "false",
+      GOOGLE_OAUTH_REFRESH_TOKEN: "refresh",
+      GOOGLE_OAUTH_CLIENT_ID: "client-id",
+      GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
+    });
+    const controller = new AbortController();
+    const deleteCalls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : "GET")
+        ).toUpperCase();
+        if (url.includes("oauth2.googleapis.com/token")) {
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        if (url.includes("/sitemaps") && method === "GET") {
+          return Response.json({
+            sitemap: [
+              { path: "https://blog.jclee.me/news-sitemap.xml", errors: "0", warnings: "0" },
+              {
+                path: "https://blog.jclee.me/wp-sitemap-users-1.xml",
+                errors: "0",
+                warnings: "0",
+              },
+            ],
+          });
+        }
+        if (url.includes("/sitemaps/") && method === "DELETE") {
+          deleteCalls.push(url);
+          controller.abort();
+          throw new DOMException("aborted", "AbortError");
+        }
+        return Response.json({});
+      }) as typeof fetch;
+
+      await expect(runVisitorsReport(env, controller.signal, false)).rejects.toThrow("aborted");
+      expect(deleteCalls.length).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("cutExcerpt does not break inside spaced Korean dates like 2026. 12. 31.", () => {
+    const firstSentence =
+      "정부가 주택 청약 가점 산정 방식과 신혼부부 특별공급 소득 기준을 전면 정비하고 세부 시행령과 적용 대상을 확정해 공식 발표했습니다.";
+    expect(firstSentence.length).toBeGreaterThanOrEqual(60);
+    // Position "2026. 12." inside [60, 155) and "31." beyond 155 so only the date dots sit in the cut window.
+    const secondClause = `${"세부 기준과 절차를 단계별로 안내하며 적용 대상 주택과 소득 요건을 함께 확인하도록 권고했습니다 "
+      .repeat(3)
+      .slice(
+        0,
+        146 - firstSentence.length,
+      )}2026. 12. 31. 까지 제출된 입주자 모집 공고분부터 순차 반영되며 이후 공고는 개정 요건을 따르게 됩니다.`;
+    const withEarlierSentence = `${firstSentence} ${secondClause}`;
+    expect(withEarlierSentence.length).toBeGreaterThan(155);
+    expect(cutExcerpt(withEarlierSentence)).toBe(firstSentence);
+
+    const noEarlierSentence =
+      "정부가 주택 청약 가점 산정 방식과 신혼부부 특별공급 소득 기준을 전면 정비하고 세부 시행령을 확정해 순차 적용할 최종 기준일과 검증 절차를 안내하는 문장입니다 "
+        .repeat(2)
+        .slice(0, 146) + " 2026. 12. 31. 까지 제출된 입주자 모집 공고분부터 순차 반영됩니다";
+    expect(noEarlierSentence.length).toBeGreaterThan(155);
+    const cut2 = cutExcerpt(noEarlierSentence);
+    expect(cut2).not.toEndWith("2026.");
+    expect(cut2).not.toEndWith("12.");
+    expect(cut2).toEndWith("…");
+
+    const boundaryDate = `${"가".repeat(148)} 2026. 12. 31. 까지 이어지는 긴 안내 문장입니다`;
+    expect(boundaryDate.length).toBeGreaterThan(155);
+    const cut3 = cutExcerpt(boundaryDate);
+    expect(cut3).not.toEndWith("2026.");
+    expect(cut3).toEndWith("…");
   });
 });
