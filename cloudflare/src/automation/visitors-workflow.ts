@@ -5,7 +5,12 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { kstDay, reportOutcome, sendSlack, slackChannel } from "./alerts";
 import { classifyFailureCode } from "./daily-workflow";
-import { getGscSitemapsStatus, getGscSitemapSubmitState } from "./discovery";
+import {
+  deleteGscSitemap,
+  getGscSitemapsStatus,
+  getGscSitemapSubmitState,
+  RETIRED_GSC_SITEMAP_RE,
+} from "./discovery";
 import { parseSettings } from "./env";
 import { getGoogleAccessToken, hasGoogleCredentials } from "./google-auth";
 import { WorkerError } from "./http";
@@ -53,6 +58,14 @@ const UrlInspectionResponseSchema = z.object({
           verdict: z.string().optional(),
           coverageState: z.string().optional(),
           lastCrawlTime: z.string().optional(),
+          robotsTxtState: z.string().optional(),
+          indexingState: z.string().optional(),
+          pageFetchState: z.string().optional(),
+          googleCanonical: z.string().optional(),
+          userCanonical: z.string().optional(),
+          crawledAs: z.string().optional(),
+          referringUrls: z.array(z.string()).optional(),
+          sitemap: z.array(z.string()).optional(),
         })
         .optional(),
     })
@@ -112,10 +125,18 @@ interface SearchStats {
   }[];
 }
 
-interface InspectionVerdict {
+export interface InspectionVerdict {
   readonly verdict: string;
   readonly coverage: string;
   readonly lastCrawlTime: string | null;
+  readonly robotsTxtState?: string | undefined;
+  readonly indexingState?: string | undefined;
+  readonly pageFetchState?: string | undefined;
+  readonly googleCanonical?: string | undefined;
+  readonly userCanonical?: string | undefined;
+  readonly crawledAs?: string | undefined;
+  readonly referringUrls?: string[] | undefined;
+  readonly sitemap?: string[] | undefined;
 }
 
 const CohortCheckSchema = z.object({
@@ -123,6 +144,14 @@ const CohortCheckSchema = z.object({
   verdict: z.string().optional(),
   coverage: z.string(),
   lastCrawlTime: z.string().nullable().optional(),
+  robotsTxtState: z.string().optional(),
+  indexingState: z.string().optional(),
+  pageFetchState: z.string().optional(),
+  googleCanonical: z.string().optional(),
+  userCanonical: z.string().optional(),
+  crawledAs: z.string().optional(),
+  referringUrls: z.array(z.string()).optional(),
+  sitemap: z.array(z.string()).optional(),
 });
 
 const phpEmptyArrayToRecord = <T extends z.ZodType>(valueSchema: T) =>
@@ -514,7 +543,7 @@ async function fetchSearchStats(
   };
 }
 
-async function inspectUrls(
+export async function inspectUrls(
   property: string,
   accessToken: string,
   urls: readonly string[],
@@ -554,6 +583,16 @@ async function inspectUrls(
           verdict: status.verdict,
           coverage: status.coverageState ?? status.verdict,
           lastCrawlTime: status.lastCrawlTime ?? null,
+          ...(status.robotsTxtState ? { robotsTxtState: status.robotsTxtState } : {}),
+          ...(status.indexingState ? { indexingState: status.indexingState } : {}),
+          ...(status.pageFetchState ? { pageFetchState: status.pageFetchState } : {}),
+          ...(status.googleCanonical ? { googleCanonical: status.googleCanonical } : {}),
+          ...(status.userCanonical ? { userCanonical: status.userCanonical } : {}),
+          ...(status.crawledAs ? { crawledAs: status.crawledAs } : {}),
+          ...(status.referringUrls && status.referringUrls.length > 0
+            ? { referringUrls: status.referringUrls }
+            : {}),
+          ...(status.sitemap && status.sitemap.length > 0 ? { sitemap: status.sitemap } : {}),
         };
       }
     } catch (error) {
@@ -956,11 +995,43 @@ export async function runVisitorsReport(
   }
 
   lines.push("", "구글 색인");
+  const formatInspectionAnomaly = (url: string, res: InspectionVerdict | null): string => {
+    if (!res) return "";
+    const notes: string[] = [];
+    if (
+      res.robotsTxtState &&
+      res.robotsTxtState !== "ALLOWED" &&
+      res.robotsTxtState !== "ROBOTS_TXT_STATE_UNSPECIFIED"
+    ) {
+      notes.push(`robots:${res.robotsTxtState}`);
+    }
+    if (
+      res.pageFetchState &&
+      res.pageFetchState !== "SUCCESSFUL" &&
+      res.pageFetchState !== "PAGE_FETCH_STATE_UNSPECIFIED"
+    ) {
+      notes.push(`수집상태:${res.pageFetchState}`);
+    }
+    if (
+      res.indexingState &&
+      res.indexingState !== "INDEXING_ALLOWED" &&
+      res.indexingState !== "INDEXING_STATE_UNSPECIFIED"
+    ) {
+      notes.push(`색인상태:${res.indexingState}`);
+    }
+    if (res.googleCanonical && res.googleCanonical !== url) {
+      notes.push(`구글대표URL:${cleanLabel(res.googleCanonical)}`);
+    }
+    return notes.length > 0 ? ` · ${notes.join(" / ")}` : "";
+  };
   for (const ep of cohort.entryPoints) {
     const last = ep.result?.lastCrawlTime
       ? ` · 최근 수집 ${kstDay(ep.result.lastCrawlTime).slice(5)}`
       : "";
-    lines.push(`• ${ep.label} · ${cleanLabel(ep.result?.coverage ?? "검사 실패")}${last}`);
+    const anomaly = formatInspectionAnomaly(ep.url, ep.result);
+    lines.push(
+      `• ${ep.label} · ${cleanLabel(ep.result?.coverage ?? "검사 실패")}${last}${anomaly}`,
+    );
   }
   if (cohort.sample.checked > 0) {
     lines.push(`최근 글 표본 · 확인 ${cohort.sample.checked}편 중 색인 ${cohort.sample.indexed}편`);
@@ -985,6 +1056,22 @@ export async function runVisitorsReport(
   if (!sitemaps) {
     lines.push("사이트맵 · 확인 실패");
   } else {
+    if (!dryRun) {
+      for (const itemPath of Object.keys(sitemaps)) {
+        if (!RETIRED_GSC_SITEMAP_RE.test(itemPath)) continue;
+        if (signal.aborted) {
+          throw new Error("aborted");
+        }
+        try {
+          await deleteGscSitemap(env, itemPath, signal, accessToken);
+        } catch (error) {
+          if (signal.aborted) {
+            throw new Error("aborted", { cause: error });
+          }
+          // Non-fatal per-sitemap delete failure; continue inspecting remaining entries.
+        }
+      }
+    }
     const sm = sitemaps["/wp-sitemap.xml"];
     if (!sm) {
       lines.push("사이트맵 · wp-sitemap 미등록");

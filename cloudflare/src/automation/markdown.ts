@@ -41,14 +41,28 @@ export function bodyImageCount(markdown: string): number {
 }
 
 export function cutExcerpt(text: string): string {
-  if (text.length <= EXCERPT_LIMIT) return text;
-  const window = text.slice(0, EXCERPT_LIMIT + 1);
-  const sentence = [...window.matchAll(/[.!?](?=\s)/g)]
-    .filter((m) => m.index < EXCERPT_LIMIT)
+  const normalized = text.trim();
+  if (normalized.length <= EXCERPT_LIMIT) return normalized;
+  const window = normalized.slice(0, EXCERPT_LIMIT + 1);
+  const sentence = [...window.matchAll(/[.!?](?=\s|$)/g)]
+    .filter((m) => {
+      if (m.index >= EXCERPT_LIMIT || m.index < 60) return false;
+      if (m[0] === ".") {
+        const prev = m.index > 0 ? window[m.index - 1] : "";
+        const rest = normalized.slice(m.index + 1);
+        if (prev && /\d/u.test(prev) && /^\s+\d/u.test(rest)) return false;
+      }
+      return true;
+    })
     .at(-1);
-  if (sentence) return window.slice(0, sentence.index + 1);
-  const space = window.lastIndexOf(" ");
-  return space > 0 ? window.slice(0, space).trimEnd() : text.slice(0, EXCERPT_LIMIT);
+  if (sentence) return window.slice(0, sentence.index + 1).trim();
+  const limit = EXCERPT_LIMIT - 1;
+  const head = normalized.slice(0, limit + 1);
+  const space = head.lastIndexOf(" ");
+  const sliced = (space > 0 ? head.slice(0, space) : head.slice(0, limit))
+    .replace(/[\s,;:·—-]+$/u, "")
+    .trimEnd();
+  return `${sliced}…`;
 }
 
 function createSafeMarked(): Marked {

@@ -1,5 +1,11 @@
 import type { Env } from "../types";
 import { escapeHtml, escapeJsonForScript, normalizeSiteUrl, plainText } from "./escape";
+import { BM_PARTNERS_BANNER, isCoupangPartnersEnabled } from "./render-article";
+
+const EXTERNAL_FONT_STYLESHEETS = [
+  "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css",
+  "https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-kr@5.3.1/700.css",
+] as const;
 
 // Site icon constants ported from deploy/k3s/wordpress/blog-magazine.php.
 export const BM_ICON_SVG =
@@ -138,8 +144,10 @@ export function renderLayout(options: LayoutOptions): string {
     `<link rel="apple-touch-icon" href="${escapeHtml(`${siteUrl}/apple-touch-icon.png`)}">`,
     '<meta name="theme-color" content="#faf6ef">',
     '<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">',
-    '<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">',
-    '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-kr@5.3.1/700.css">',
+    ...EXTERNAL_FONT_STYLESHEETS.flatMap((href) => [
+      `<link rel="preload" as="style" href="${href}" crossorigin="anonymous" onload="this.onload=null;this.rel='stylesheet'">`,
+      `<noscript><link rel="stylesheet" href="${href}" crossorigin="anonymous"></noscript>`,
+    ]),
     `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(siteName)} &raquo; 피드" href="${escapeHtml(`${siteUrl}/feed/`)}">`,
   );
 
@@ -283,7 +291,6 @@ export function renderLayout(options: LayoutOptions): string {
       : "";
 
   const currentYear = new Date(Date.now() + 9 * 60 * 60 * 1000).getUTCFullYear();
-  const titleTag = options.isHome ? "h1" : "p";
   const searchVal = options.searchQuery ?? "";
 
   const searchForm = `<form role="search" method="get" class="search-form" action="${escapeHtml(homeUrl)}">
@@ -292,6 +299,9 @@ export function renderLayout(options: LayoutOptions): string {
 </form>`;
 
   const navScript = `<script>(function(){var n=document.getElementById("site-navigation");if(!n)return;var b=n.querySelector(".menu-toggle");if(!b)return;b.addEventListener("click",function(){var o=n.classList.toggle("toggled");b.setAttribute("aria-expanded",String(o));});})();</script>`;
+  const mainHtml = isCoupangPartnersEnabled(env)
+    ? options.mainHtml
+    : options.mainHtml.replaceAll(`${BM_PARTNERS_BANNER}\n`, "").replaceAll(BM_PARTNERS_BANNER, "");
 
   return `<!DOCTYPE html>
 <html lang="ko-KR">
@@ -303,7 +313,7 @@ ${headParts.join("\n")}
 <header class="site-header" id="masthead">
 <div class="inside-header grid-container">
 <div class="site-branding">
-<${titleTag} class="main-title"><a href="${escapeHtml(homeUrl)}" rel="home">${escapeHtml(siteName)}</a></${titleTag}>
+<p class="main-title"><a href="${escapeHtml(homeUrl)}" rel="home">${escapeHtml(siteName)}</a></p>
 <p class="site-description">${escapeHtml(tagline)}</p>
 </div>
 ${searchForm}
@@ -321,7 +331,7 @@ ${searchForm}
 <div class="site-content" id="content">
 <div class="content-area" id="primary">
 <main class="site-main" id="main">
-${options.mainHtml}
+${mainHtml}
 </main>
 </div>
 </div>

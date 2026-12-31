@@ -1121,4 +1121,218 @@ describe("public worker router", () => {
       expect(content.includes("\u2014")).toBe(false);
     }
   });
+
+  test("SEO routing: trailing-slash 301 redirects, legacy WP sub-sitemap 410s, robots.txt, and IndexNow lookup skipping", async () => {
+    const { env, db, ctx } = createMockEnv();
+    seedBasePages(db);
+
+    db.prepare("INSERT INTO tags (slug, name) VALUES ('housing-hub', '주택청약허브')").run();
+    db.prepare(
+      `INSERT INTO posts (slug, post_type, status, title, excerpt, content_html, category_slug, published_at, modified_at)
+       VALUES ('seo-post', 'post', 'publish', 'SEO 테스트 글', '설명 문장입니다.', '<p>가 나 다 라 마</p>', 'economy', '2026-12-20T01:00:00Z', '2026-12-20T01:00:00Z')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO posts (slug, post_type, status, title, excerpt, content_html, category_slug, published_at, modified_at)
+       VALUES ('retired-no-slash', 'post', 'draft', '삭제글', '', '', 'economy', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')`,
+    ).run();
+
+    // Legacy WP sub-sitemaps return 410 Gone
+    for (const sm of [
+      "/wp-sitemap-posts-page-1.xml",
+      "/wp-sitemap-posts-post-1.xml",
+      "/wp-sitemap-taxonomies-category-1.xml",
+      "/wp-sitemap-taxonomies-post_tag-1.xml",
+    ]) {
+      const res = await handlePublicRequest(new Request(`https://blog.jclee.me${sm}`), env, ctx);
+      expect(res.status).toBe(410);
+      expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+    }
+
+    // Trailing-slash 301 redirects for canonical URLs
+    const redirects: ReadonlyArray<readonly [string, string]> = [
+      ["/seo-post", "https://blog.jclee.me/seo-post/"],
+      ["/seo-post?utm_source=x", "https://blog.jclee.me/seo-post/?utm_source=x"],
+      ["/about", "https://blog.jclee.me/about/"],
+      ["/category/economy", "https://blog.jclee.me/category/economy/"],
+      ["/category/economy/page/2", "https://blog.jclee.me/category/economy/page/2/"],
+      ["/category/economy/feed", "https://blog.jclee.me/category/economy/feed/"],
+      ["/tag/housing-hub", "https://blog.jclee.me/tag/housing-hub/"],
+      ["/tag/housing-hub/page/2", "https://blog.jclee.me/tag/housing-hub/page/2/"],
+      ["/feed", "https://blog.jclee.me/feed/"],
+      ["/page/2", "https://blog.jclee.me/page/2/"],
+    ];
+    for (const [fromPath, expectedLocation] of redirects) {
+      const res = await handlePublicRequest(
+        new Request(`https://blog.jclee.me${fromPath}`),
+        env,
+        ctx,
+      );
+      expect(res.status).toBe(301);
+      expect(res.headers.get("Location")).toBe(expectedLocation);
+    }
+
+    // Retired non-trailing-slash slug stays 410 and missing slug stays 404
+    const retired = await handlePublicRequest(
+      new Request("https://blog.jclee.me/retired-no-slash"),
+      env,
+      ctx,
+    );
+    expect(retired.status).toBe(410);
+
+    const missing = await handlePublicRequest(
+      new Request("https://blog.jclee.me/does-not-exist"),
+      env,
+      ctx,
+    );
+    expect(missing.status).toBe(404);
+
+    // robots.txt contents
+    const robots = await handlePublicRequest(
+      new Request("https://blog.jclee.me/robots.txt"),
+      env,
+      ctx,
+    );
+    expect(robots.status).toBe(200);
+    const robotsBody = await robots.text();
+    expect(robotsBody).toContain("Allow: /");
+    expect(robotsBody).toContain("Disallow: /*?s=");
+    expect(robotsBody).toContain("Sitemap: https://blog.jclee.me/wp-sitemap.xml");
+
+    // Verify kv_options (indexnow_key) is NOT queried on /robots.txt or /
+    const kvQueries: string[] = [];
+    const origPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (sql: string) => {
+      if (sql.includes("kv_options")) kvQueries.push(sql);
+      return origPrepare(sql);
+    };
+    await handlePublicRequest(new Request("https://blog.jclee.me/robots.txt"), env, ctx);
+    await handlePublicRequest(new Request("https://blog.jclee.me/"), env, ctx);
+    expect(kvQueries).toHaveLength(0);
+    env.DB.prepare = origPrepare;
+  });
+
+  test("semantic SEO markup: topical home H1, non-empty loan H2s, complete page descriptions, and Article JSON-LD", async () => {
+    const { env, db, ctx } = createMockEnv();
+    seedBasePages(db);
+    db.prepare(
+      `INSERT INTO posts (slug, post_type, status, title, excerpt, content_html, category_slug, published_at, modified_at)
+       VALUES ('article-ld', 'post', 'publish', '청약 자금 계획 가이드', '완전한 문장 요약입니다.', '<p>첫 문장 테스트 본문입니다.</p><h2>참고 자료</h2><ul><li><a href="https://www.yna.co.kr/view/1">연합뉴스</a></li></ul>', 'economy', '2026-12-20T01:00:00Z', '2026-12-20T01:00:00Z')`,
+    ).run();
+
+    // Homepage page 1 uses <p class="main-title"> in header and topical <h1> in main
+    const home = await (
+      await handlePublicRequest(new Request("https://blog.jclee.me/"), env, ctx)
+    ).text();
+    expect(home).toContain('<p class="main-title">');
+    expect(home).not.toContain('<h1 class="main-title">');
+    expect(home).toMatch(
+      /<main[\s\S]*<h1 class="page-title">아파트 청약 일정·가점 계산기·생활경제 가이드<\/h1>/,
+    );
+
+    // /loan-calculator/ has no empty <h2> tags
+    const loan = await (
+      await handlePublicRequest(new Request("https://blog.jclee.me/loan-calculator/"), env, ctx)
+    ).text();
+    expect(loan).not.toContain("<h2></h2>");
+    expect(loan).not.toContain('<h2 id="bm-plan-price"></h2>');
+    expect(loan).toContain('<p id="bm-plan-price" class="bm-plan-bridge__title"></p>');
+
+    // /about/ and /subscribe/ have complete sentence meta descriptions
+    const about = await (
+      await handlePublicRequest(new Request("https://blog.jclee.me/about/"), env, ctx)
+    ).text();
+    expect(about).toMatch(/<meta name="description" content="[^"]+\."/);
+
+    const subscribe = await (
+      await handlePublicRequest(new Request("https://blog.jclee.me/subscribe/"), env, ctx)
+    ).text();
+    expect(subscribe).toMatch(/<meta name="description" content="[^"]+\."/);
+
+    // Article JSON-LD includes isAccessibleForFree: true and wordCount
+    const article = await (
+      await handlePublicRequest(new Request("https://blog.jclee.me/article-ld/"), env, ctx)
+    ).text();
+    const ldMatch = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(article);
+    expect(ldMatch).not.toBeNull();
+    const ld = JSON.parse(ldMatch?.[1] ?? "{}") as {
+      "@graph": Array<Record<string, unknown>>;
+    };
+    const articleNode = ld["@graph"].find((n) => n["@type"] === "Article");
+    expect(articleNode?.["isAccessibleForFree"]).toBe(true);
+    expect(articleNode?.["wordCount"]).toBe(4);
+  });
+
+  test("edge cache stores public XML, robots, CSS, and media responses and returns 304 on ETag match", async () => {
+    const { env, db, store, ctx, waitPromises } = createMockEnv();
+    seedBasePages(db);
+    store.set("wp-content/uploads/2026/12/cache-test.webp", {
+      data: new Uint8Array([82, 73, 70, 70]),
+      contentType: "image/webp",
+      etag: "img-cache-1",
+    });
+
+    const cached = new Map<string, Response>();
+    const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
+    Object.defineProperty(globalThis, "caches", {
+      configurable: true,
+      value: {
+        default: {
+          async match(req: Request) {
+            return cached.get(req.url)?.clone();
+          },
+          async put(req: Request, res: Response) {
+            cached.set(req.url, res.clone());
+          },
+          async delete(req: Request) {
+            return cached.delete(req.url);
+          },
+        },
+      },
+    });
+
+    try {
+      const urls = [
+        "https://blog.jclee.me/wp-sitemap.xml",
+        "https://blog.jclee.me/robots.txt",
+        "https://blog.jclee.me/feed/",
+        "https://blog.jclee.me/wp-content/mu-plugins/blog-magazine.css",
+        "https://blog.jclee.me/wp-content/uploads/2026/12/cache-test.webp",
+      ];
+      for (const u of urls) {
+        const res = await handlePublicRequest(new Request(u), env, ctx);
+        expect(res.status).toBe(200);
+      }
+      await Promise.all(waitPromises);
+      for (const u of urls) {
+        expect(cached.has(u)).toBe(true);
+      }
+
+      // ETag 304 on cached media hit
+      const notModified = await handlePublicRequest(
+        new Request("https://blog.jclee.me/wp-content/uploads/2026/12/cache-test.webp", {
+          headers: { "If-None-Match": '"img-cache-1"' },
+        }),
+        env,
+        ctx,
+      );
+      expect(notModified.status).toBe(304);
+      expect(notModified.headers.get("ETag")).toBe('"img-cache-1"');
+
+      // Non-cacheable contact page stays out of edge cache
+      const contact = await handlePublicRequest(
+        new Request("https://blog.jclee.me/contact/"),
+        env,
+        ctx,
+      );
+      expect(contact.status).toBe(200);
+      await Promise.all(waitPromises);
+      expect(cached.has("https://blog.jclee.me/contact/")).toBe(false);
+    } finally {
+      if (origCaches) {
+        Object.defineProperty(globalThis, "caches", origCaches);
+      } else {
+        delete (globalThis as Record<string, unknown>)["caches"];
+      }
+    }
+  });
 });

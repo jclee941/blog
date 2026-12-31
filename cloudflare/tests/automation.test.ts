@@ -53,7 +53,8 @@ const {
   sanitizeResearchBrief,
 } = await import("../src/automation/deep-research");
 const { publishDigest } = await import("../src/automation/digest");
-const { buildIndexNowTargets, pingIndexNow } = await import("../src/automation/discovery");
+const { buildIndexNowTargets, cleanupStaleGscSitemaps, deleteGscSitemap, pingIndexNow } =
+  await import("../src/automation/discovery");
 const { parseSettings } = await import("../src/automation/env");
 const {
   clusterFeedRows,
@@ -78,8 +79,14 @@ const { bodySectionIndices, cutExcerpt, extractMarkdownLinks, renderMarkdownSafe
   await import("../src/automation/markdown");
 const { classify, consumeChatCompletionSse, repairModelArticleOutput } =
   await import("../src/automation/model");
-const { competition, cutoffs, extractComplexIndex, fetchOpenDataDocument, publishOpenData } =
-  await import("../src/automation/opendata");
+const {
+  competition,
+  cutoffs,
+  extractComplexIndex,
+  fetchOpenDataDocument,
+  normalizeOpenDataHtmlForDiff,
+  publishOpenData,
+} = await import("../src/automation/opendata");
 const { beginRun, bindRunCollector, record, runEvents } = await import("../src/automation/runlog");
 const { clearPromptCache, seedPromptForTest } = await import("../src/automation/prompts");
 const {
@@ -3601,5 +3608,336 @@ describe("Automation stability hardening (#213)", () => {
       ),
     ).rejects.toBe(drLogicErr);
     expect(drLogicCalls).toBe(1);
+  });
+});
+
+describe("SEO & GSC indexing diagnostics", () => {
+  test("cutExcerpt preserves complete Korean sentences and appends ellipsis when truncating mid-sentence", () => {
+    const completeSentence =
+      "정부가 2027년 1월 1일부터 대중교통비 환급 혜택을 대폭 확대하며 아침 추가 환급 시간을 오전 4시로 앞당깁니다. 추가 세부 기준은 카드사와 지자체 안내 페이지를 통해 순차적으로 공지되며 기존 이용자는 별도 재발급 절차 없이 새 기준을 자동으로 적용받습니다. 시행 초기 혼선을 줄이기 위해 전용 콜센터와 누리집 안내도 확대됩니다.";
+    expect(completeSentence.length).toBeGreaterThan(155);
+    const cutComplete = cutExcerpt(completeSentence);
+    expect(cutComplete).toBe(
+      "정부가 2027년 1월 1일부터 대중교통비 환급 혜택을 대폭 확대하며 아침 추가 환급 시간을 오전 4시로 앞당깁니다. 추가 세부 기준은 카드사와 지자체 안내 페이지를 통해 순차적으로 공지되며 기존 이용자는 별도 재발급 절차 없이 새 기준을 자동으로 적용받습니다.",
+    );
+
+    const noBreakLong =
+      "정부가 2027년 1월 1일부터 전국 모든 대중교통 이용객을 대상으로 아침 추가 환급 시작 시각을 오전 4시로 앞당기고 만 13세부터 18세까지 청소년 기본 환급률을 기존 20%에서 30%로 상향하는 개편 방안을 발표했으며 향후 추가 예산과 세부 시행 지침을 순차 공개할 예정이며 추가 지원 기준과 적용 대상도 함께 발표할 예정";
+    expect(noBreakLong.length).toBeGreaterThan(155);
+    const cutEllipsis = cutExcerpt(noBreakLong);
+    expect(cutEllipsis.length).toBeLessThanOrEqual(155);
+    expect(cutEllipsis.endsWith("…")).toBe(true);
+  });
+
+  test("normalizeOpenDataHtmlForDiff ignores midnight date-stamp ticks while keeping semantic changes", () => {
+    const day1 =
+      '<article class="bm-apt" data-as-of="2026-12-30"><p class="bm-apt__status">2026-12-30 (KST) 기준 · 접수 예정</p></article>';
+    const day2Same =
+      '<article class="bm-apt" data-as-of="2026-12-31"><p class="bm-apt__status">2026-12-31 (KST) 기준 · 접수 예정</p></article>';
+    const day2Changed =
+      '<article class="bm-apt" data-as-of="2026-12-31"><p class="bm-apt__status">2026-12-31 (KST) 기준 · 1순위 해당지역 접수일</p></article>';
+    expect(normalizeOpenDataHtmlForDiff(day1)).toBe(normalizeOpenDataHtmlForDiff(day2Same));
+    expect(normalizeOpenDataHtmlForDiff(day1)).not.toBe(normalizeOpenDataHtmlForDiff(day2Changed));
+  });
+
+  test("deleteGscSitemap and cleanupStaleGscSitemaps remove retired sitemaps, keep main, and respect STAGING_MODE", async () => {
+    const calls: Array<{ method: string; url: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      calls.push({ method, url });
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "tok-123" }), { status: 200 });
+      }
+      if (method === "GET" && url.endsWith("/sitemaps")) {
+        return new Response(
+          JSON.stringify({
+            sitemap: [
+              { path: "https://blog.jclee.me/wp-sitemap.xml", errors: 0, warnings: 0 },
+              { path: "https://blog.jclee.me/news-sitemap.xml", errors: 1, warnings: 0 },
+              {
+                path: "https://blog.jclee.me/wp-sitemap-posts-page-1.xml",
+                errors: 1,
+                warnings: 0,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const oauthEnv = {
+      GOOGLE_OAUTH_REFRESH_TOKEN: "r",
+      GOOGLE_OAUTH_CLIENT_ID: "c",
+      GOOGLE_OAUTH_CLIENT_SECRET: "s",
+    };
+
+    const stagingRes = await cleanupStaleGscSitemaps(
+      makeMockEnv({ STAGING_MODE: "true", ...oauthEnv }),
+      AbortSignal.timeout(5_000),
+    );
+    expect(stagingRes).toEqual({ removed: [], failed: [], remaining: [], submittedMain: false });
+    expect(calls).toHaveLength(0);
+
+    const prodRes = await cleanupStaleGscSitemaps(
+      makeMockEnv(oauthEnv),
+      AbortSignal.timeout(5_000),
+    );
+    expect(prodRes).toEqual({
+      removed: ["/news-sitemap.xml", "/wp-sitemap-posts-page-1.xml"],
+      failed: [],
+      remaining: ["/wp-sitemap.xml"],
+      submittedMain: false,
+    });
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(2);
+
+    const delStaging = await deleteGscSitemap(
+      makeMockEnv({ STAGING_MODE: "true", ...oauthEnv }),
+      "/news-sitemap.xml",
+      AbortSignal.timeout(5_000),
+    );
+    expect(delStaging).toEqual({ status: "skipped" });
+  });
+
+  test("runVisitorsReport preserves inspection diagnostics, surfaces anomalies, and cleans retired sitemaps", async () => {
+    const slackBodies: string[] = [];
+    const deletedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "tok-vis" }), { status: 200 });
+      }
+      if (url.includes(":runReport")) {
+        return new Response(JSON.stringify({ rows: [], rowCount: 0 }), { status: 200 });
+      }
+      if (url.includes("/searchAnalytics/query")) {
+        return new Response(
+          JSON.stringify({ rows: [{ keys: ["2026-12-29"], impressions: 0, clicks: 0 }] }),
+          { status: 200 },
+        );
+      }
+      if (method === "GET" && url.endsWith("/sitemaps")) {
+        return new Response(
+          JSON.stringify({
+            sitemap: [
+              { path: "https://blog.jclee.me/wp-sitemap.xml", errors: 0, warnings: 0 },
+              { path: "https://blog.jclee.me/news-sitemap.xml", errors: 1, warnings: 0 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "DELETE") {
+        deletedUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/urlInspection/index:inspect")) {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          inspectionUrl?: string;
+        };
+        const isScore = body.inspectionUrl?.includes("housing-subscription-score");
+        return new Response(
+          JSON.stringify({
+            inspectionResult: {
+              indexStatusResult: {
+                verdict: "NEUTRAL",
+                coverageState: "발견됨 - 현재 색인이 생성되지 않음",
+                robotsTxtState: isScore ? "DISALLOWED" : "ALLOWED",
+                indexingState: isScore ? "BLOCKED_BY_META_TAG" : "INDEXING_ALLOWED",
+                pageFetchState: isScore ? "ROBOTS_TXT_BLOCKED" : "SUCCESSFUL",
+                ...(isScore ? { googleCanonical: "https://blog.jclee.me/" } : {}),
+                referringUrls: ["https://blog.jclee.me/"],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/chat.postMessage")) {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+          text?: string;
+        };
+        slackBodies.push(body.text ?? "");
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const { Database } = await import("bun:sqlite");
+    const schemaSql = await Bun.file(
+      new URL("../migrations/0001_initial.sql", import.meta.url),
+    ).text();
+    const sqlite = new Database(":memory:");
+    sqlite.exec(schemaSql);
+    const wrapStmt = (sql: string, params: unknown[] = []) => ({
+      bind(...args: unknown[]) {
+        return wrapStmt(sql, args);
+      },
+      async first<T = unknown>() {
+        return (sqlite.query(sql).get(...(params as never[])) as T | null | undefined) ?? null;
+      },
+      async all<T = unknown>() {
+        return {
+          results: sqlite.query(sql).all(...(params as never[])) as T[],
+          success: true,
+          meta: { changes: 0 },
+        };
+      },
+      async run() {
+        const info = sqlite.query(sql).run(...(params as never[]));
+        return { results: [], success: true, meta: { changes: info.changes } };
+      },
+    });
+    const d1 = { prepare: (sql: string) => wrapStmt(sql) } as unknown as D1Database;
+
+    const env = makeMockEnv({
+      DB: d1,
+      GOOGLE_OAUTH_REFRESH_TOKEN: "r",
+      GOOGLE_OAUTH_CLIENT_ID: "c",
+      GOOGLE_OAUTH_CLIENT_SECRET: "s",
+      SLACK_BOT_TOKEN: "xoxb-test",
+      SLACK_CHANNEL_ID: "C123",
+    });
+
+    const result = await runVisitorsReport(env, AbortSignal.timeout(5_000));
+    expect(result.status).toBe("succeeded");
+    expect(deletedUrls.some((u) => u.includes("news-sitemap.xml"))).toBe(true);
+    expect(slackBodies).toHaveLength(1);
+    expect(slackBodies[0]).toContain("robots:DISALLOWED");
+    expect(slackBodies[0]).toContain("수집상태:ROBOTS_TXT_BLOCKED");
+    expect(slackBodies[0]).toContain("색인상태:BLOCKED_BY_META_TAG");
+    expect(slackBodies[0]).toContain("구글대표URL:https://blog.jclee.me/");
+  });
+
+  test("admin /admin/seo/inspect and /admin/seo/sitemaps/cleanup enforce auth and return structured JSON", async () => {
+    const env = makeMockEnv({
+      ADMIN_TOKEN: "secret-admin-tok",
+      GOOGLE_OAUTH_REFRESH_TOKEN: "r",
+      GOOGLE_OAUTH_CLIENT_ID: "c",
+      GOOGLE_OAUTH_CLIENT_SECRET: "s",
+    });
+    const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+
+    // Unauthorized without Bearer token
+    for (const path of ["/admin/seo/inspect", "/admin/seo/sitemaps/cleanup"]) {
+      const unauth = await handleAdminRequest(
+        new Request(`https://blog.jclee.me${path}`, { method: "POST" }),
+        env,
+        ctx,
+      );
+      expect(unauth.status).toBe(401);
+    }
+
+    // Reject cross-origin URLs
+    const badOrigin = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/seo/inspect", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-admin-tok",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ urls: ["https://evil.example.com/"] }),
+      }),
+      env,
+      ctx,
+    );
+    expect(badOrigin.status).toBe(400);
+
+    // Returns 503 cleanly when credentials are missing
+    const noCredsEnv = makeMockEnv({ ADMIN_TOKEN: "secret-admin-tok" });
+    const noCredsInspect = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/seo/inspect", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-admin-tok",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ urls: ["https://blog.jclee.me/"] }),
+      }),
+      noCredsEnv,
+      ctx,
+    );
+    expect(noCredsInspect.status).toBe(503);
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "tok-admin" }), { status: 200 });
+      }
+      if (method === "GET" && url.endsWith("/sitemaps")) {
+        return new Response(
+          JSON.stringify({
+            sitemap: [
+              { path: "https://blog.jclee.me/wp-sitemap.xml", errors: 0 },
+              { path: "https://blog.jclee.me/news-sitemap.xml", errors: 1 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/urlInspection/index:inspect")) {
+        return new Response(
+          JSON.stringify({
+            inspectionResult: {
+              indexStatusResult: {
+                verdict: "PASS",
+                coverageState: "제출되고 색인이 생성되었습니다.",
+                robotsTxtState: "ALLOWED",
+                pageFetchState: "SUCCESSFUL",
+                referringUrls: ["https://example.org/"],
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const inspectRes = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/seo/inspect", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret-admin-tok",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ urls: ["https://blog.jclee.me/"] }),
+      }),
+      env,
+      ctx,
+    );
+    expect(inspectRes.status).toBe(200);
+    const inspectBody = (await inspectRes.json()) as {
+      ok: boolean;
+      inspections: Record<string, { pageFetchState?: string; referringUrls?: string[] }>;
+    };
+    expect(inspectBody.ok).toBe(true);
+    expect(inspectBody.inspections["https://blog.jclee.me/"]?.pageFetchState).toBe("SUCCESSFUL");
+    expect(inspectBody.inspections["https://blog.jclee.me/"]?.referringUrls).toEqual([
+      "https://example.org/",
+    ]);
+
+    const cleanupRes = await handleAdminRequest(
+      new Request("https://blog.jclee.me/admin/seo/sitemaps/cleanup", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret-admin-tok" },
+      }),
+      env,
+      ctx,
+    );
+    expect(cleanupRes.status).toBe(200);
+    const cleanupBody = (await cleanupRes.json()) as { ok: boolean; removed: string[] };
+    expect(cleanupBody.ok).toBe(true);
+    expect(cleanupBody.removed).toEqual(["/news-sitemap.xml"]);
   });
 });

@@ -2,14 +2,15 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { probeDeepResearchStream } from "./deep-research";
 import { publishDigest } from "./digest";
-import { purgeEdgeCache } from "./discovery";
+import { cleanupStaleGscSitemaps, getGscSitemapsStatus, purgeEdgeCache } from "./discovery";
 import { parseSettings } from "./env";
 import { collectFeeds } from "./feeds";
-import { hasGoogleCredentials } from "./google-auth";
+import { getGoogleAccessToken, hasGoogleCredentials } from "./google-auth";
 import { workerFailure } from "./http";
 import { servedModels } from "./model";
 import { publishOpenData } from "./opendata";
-import { HttpUrlSchema, StorageError } from "./schema";
+import { HttpUrlSchema, StorageError, UNINDEXED_CATEGORIES } from "./schema";
+import { inspectUrls } from "./visitors-workflow";
 import {
   emitDefectWebhook,
   inspectT3DefectWebhookStatus,
@@ -198,6 +199,12 @@ const MigrateDbBodySchema = z.object({
 const CachePurgeBodySchema = z.object({
   urls: z.array(HttpUrlSchema).min(1).max(100),
 });
+
+const SeoInspectBodySchema = z
+  .strictObject({
+    urls: z.array(HttpUrlSchema).min(1).max(15).optional(),
+  })
+  .optional();
 
 const TriggerDailyBodySchema = z
   .object({
@@ -421,6 +428,14 @@ export async function handleAdminRequest(
     }
     const result = await purgeEdgeCache(parsed.data.urls);
     return jsonNoStore({ ok: true, ...result });
+  }
+
+  if (method === "POST" && path === "/admin/seo/inspect") {
+    return handleSeoInspect(request, env);
+  }
+
+  if (method === "POST" && path === "/admin/seo/sitemaps/cleanup") {
+    return handleSeoSitemapsCleanup(env);
   }
 
   return jsonNoStore({ error: "not-found" }, 404);
@@ -737,4 +752,104 @@ async function handleMigrateMedia(
     key,
     size: putResult?.size ?? payload.byteLength,
   });
+}
+
+async function handleSeoInspect(request: Request, env: Env): Promise<Response> {
+  let rawBody: unknown;
+  try {
+    rawBody = await readOptionalJson(request);
+  } catch {
+    return jsonNoStore({ error: "invalid-json" }, 400);
+  }
+  const parsed = SeoInspectBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return jsonNoStore({ error: "invalid-request", issues: parsed.error.issues }, 400);
+  }
+
+  const siteUrl = env.SITE_URL.replace(/\/$/, "");
+  const siteOrigin = new URL(siteUrl).origin;
+  let targetUrls: string[];
+  if (parsed.data?.urls) {
+    for (const candidate of parsed.data.urls) {
+      if (new URL(candidate).origin !== siteOrigin) {
+        return jsonNoStore({ error: "invalid-url-origin", url: candidate }, 400);
+      }
+    }
+    targetUrls = [...new Set(parsed.data.urls)];
+  } else {
+    const excluded = [...UNINDEXED_CATEGORIES];
+    const placeholders = excluded.map(() => "?").join(", ");
+    const latest = await env.DB.prepare(
+      `SELECT slug FROM posts
+       WHERE post_type = 'post' AND status = 'publish' AND is_password_protected = 0
+         AND (category_slug IS NULL OR category_slug NOT IN (${placeholders}))
+       ORDER BY published_at DESC, id DESC LIMIT 3`,
+    )
+      .bind(...excluded)
+      .all<{ slug: string }>();
+    targetUrls = [
+      `${siteUrl}/`,
+      `${siteUrl}/housing-subscription-schedule/`,
+      `${siteUrl}/housing-subscription-score/`,
+      `${siteUrl}/loan-calculator/`,
+      ...latest.results.map((r) => `${siteUrl}/${encodeURIComponent(r.slug)}/`),
+    ];
+  }
+
+  if (!hasGoogleCredentials(env)) {
+    return jsonNoStore({ ok: false, error: "google-credentials-missing" }, 503);
+  }
+  const signal = AbortSignal.timeout(60_000);
+  let token: string | null;
+  try {
+    token = await getGoogleAccessToken(env, signal);
+  } catch (error) {
+    const code = workerFailure(error)?.code ?? "google-auth-failed";
+    return jsonNoStore({ ok: false, error: code }, 502);
+  }
+  if (!token) {
+    return jsonNoStore({ ok: false, error: "google-credentials-missing" }, 503);
+  }
+
+  const property = env.GSC_PROPERTY_ID.trim() || `${siteUrl}/`;
+  try {
+    const [sitemaps, inspections] = await Promise.all([
+      getGscSitemapsStatus(env, token, signal),
+      inspectUrls(property, token, targetUrls, signal),
+    ]);
+    return jsonNoStore({
+      ok: true,
+      property,
+      sitemaps,
+      inspections,
+    });
+  } catch (error) {
+    const aborted =
+      signal.aborted ||
+      (error instanceof Error &&
+        (error.name === "AbortError" ||
+          error.name === "TimeoutError" ||
+          error.message === "aborted"));
+    if (aborted) {
+      return jsonNoStore({ ok: false, error: "gsc-inspect-timeout" }, 504);
+    }
+    const code = workerFailure(error)?.code ?? "gsc-inspect-failed";
+    return jsonNoStore({ ok: false, error: code }, 502);
+  }
+}
+
+async function handleSeoSitemapsCleanup(env: Env): Promise<Response> {
+  if (!hasGoogleCredentials(env)) {
+    return jsonNoStore({ ok: false, error: "google-credentials-missing" }, 503);
+  }
+  try {
+    const result = await cleanupStaleGscSitemaps(env, AbortSignal.timeout(30_000));
+    if (!result) {
+      return jsonNoStore({ ok: false, error: "gsc-sitemaps-unavailable" }, 502);
+    }
+    return jsonNoStore({ ok: true, ...result });
+  } catch (error) {
+    const code = workerFailure(error)?.code ?? "gsc-sitemap-cleanup-failed";
+    return jsonNoStore({ ok: false, error: code }, 502);
+  }
 }

@@ -959,7 +959,7 @@ export function renderCalculator(kind: "loan" | "score", contentHtml = ""): stri
   if (kind === "loan") {
     bridge =
       '<section class="bm-plan-bridge" hidden aria-labelledby="bm-plan-price">' +
-      '<h2 id="bm-plan-price"></h2><p>이 주택형의 최고 공급금액에서 분양 대금에 쓸 자기자금을 뺀 금액을 계산합니다. 옵션 비용과 세금은 별도입니다.</p>' +
+      '<p id="bm-plan-price" class="bm-plan-bridge__title"></p><p>이 주택형의 최고 공급금액에서 분양 대금에 쓸 자기자금을 뺀 금액을 계산합니다. 옵션 비용과 세금은 별도입니다.</p>' +
       '<label>자기자금(만원)<input type="number" inputmode="numeric" min="0" step="1" required autocomplete="off" aria-describedby="bm-plan-status"></label>' +
       '<button type="button">차액을 대출 금액에 적용</button> <a href="/loan-calculator/">대출 금액 직접 입력</a>' +
       '<p id="bm-plan-status" role="status"></p></section>';
