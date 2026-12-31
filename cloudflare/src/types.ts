@@ -15,6 +15,7 @@ export interface Env {
   GA4_PROPERTY_ID: string;
   GSC_PROPERTY_ID: string;
   ADSENSE_CLIENT: string;
+  COUPANG_PARTNERS_ENABLED?: string;
   INDEXNOW_KEY?: string;
   NAVER_VERIFICATION: string;
   STAGING_MODE: string;
