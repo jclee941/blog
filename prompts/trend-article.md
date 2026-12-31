@@ -28,7 +28,11 @@ How the post should read:
   year, urgency or superlative just to attract clicks.
   Make the value clear without hiding the answer behind a vague curiosity gap.
   Prefer concrete search-intent phrasing (대상·조건·금액·변경일·신청 방법) over
-  news-wire boilerplate endings such as "세미나 개최" or "전망 확산".
+  news-wire boilerplate endings such as "세미나 개최", "라운드테이블",
+  "견본주택 방문" or "전망 확산". Never frame the title or opening sentence
+  around event attendance counts or one-off ceremony recaps when the sources
+  contain an actionable policy, rate, price, eligibility, deadline, or
+  application detail.
   No ALL-CAPS, fabricated claims, exaggeration or "충격"/"경악" bait.
   Open with the news itself: the first sentence states the concrete fact
   behind the keyword (who did what, when, the key number). Do not open with

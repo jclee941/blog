@@ -1058,8 +1058,17 @@ export async function runVisitorsReport(
   } else {
     if (!dryRun) {
       for (const itemPath of Object.keys(sitemaps)) {
-        if (RETIRED_GSC_SITEMAP_RE.test(itemPath)) {
-          await deleteGscSitemap(env, itemPath, signal, accessToken).catch(() => undefined);
+        if (!RETIRED_GSC_SITEMAP_RE.test(itemPath)) continue;
+        if (signal.aborted) {
+          throw new Error("aborted");
+        }
+        try {
+          await deleteGscSitemap(env, itemPath, signal, accessToken);
+        } catch (error) {
+          if (signal.aborted) {
+            throw new Error("aborted", { cause: error });
+          }
+          // Non-fatal per-sitemap delete failure; continue inspecting remaining entries.
         }
       }
     }

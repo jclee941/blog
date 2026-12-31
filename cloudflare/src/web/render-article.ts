@@ -1,4 +1,4 @@
-import type { MediaRow, MediaSize, OpenDataBlockRow, PostRow, TagRow } from "../types";
+import type { Env, MediaRow, MediaSize, OpenDataBlockRow, PostRow, TagRow } from "../types";
 import { BLOG_HUB_MIN_POSTS, getCategoryMeta, isUnindexedCategory } from "./categories";
 import {
   crc32,
@@ -744,12 +744,51 @@ export function bmArticleDisclosure(postId: number, siteUrl: string): string {
   return `<div class="bm-disclosure">이 글은 공공기관 보도자료와 언론 보도를 바탕으로 AI의 도움을 받아 정리한 글입니다. 본문에 연결된 원문 자료를 함께 확인해 주세요. <a href="${escapeHtml(`${baseUrl}/about/`)}">편집 원칙 보기</a> <form method="get" action="${escapeHtml(`${baseUrl}/contact/#respond`)}"><input type="hidden" name="article" value="${postId}"><button type="submit">잘못된 내용 알리기</button></form></div>`;
 }
 
-export function renderPartnersBanner(): string {
-  return `<aside class="bm-partners" aria-label="쿠팡 추천 상품">
+export const BM_PARTNERS_BANNER = `<aside class="bm-partners" aria-label="쿠팡 추천 상품">
 <div class="bm-partners__slot"></div>
 <script>(function(){var box=document.currentScript.parentNode;var slot=box.querySelector('.bm-partners__slot');function load(){var s=document.createElement('script');s.src='https://ads-partners.coupang.com/g.js';s.onload=function(){new PartnersCoupang.G({"id":1051312,"template":"carousel","trackingCode":"AF4097691","width":"100%","height":"140","tsource":"","container":slot});};document.head.appendChild(s);}if('IntersectionObserver' in window){new IntersectionObserver(function(entries,observer){if(entries[0].isIntersecting){observer.disconnect();load();}},{rootMargin:'300px'}).observe(box);}else{load();}})();</script>
 <p class="bm-partners__note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
 </aside>`;
+
+export function isCoupangPartnersEnabled(env: Pick<Env, "COUPANG_PARTNERS_ENABLED">): boolean {
+  return env.COUPANG_PARTNERS_ENABLED?.trim().toLowerCase() !== "false";
+}
+
+export function renderPartnersBanner(enabled = true): string {
+  return enabled ? BM_PARTNERS_BANNER : "";
+}
+
+const CORE_TOOL_LINKS: ReadonlyArray<readonly [string, string, string]> = [
+  ["housing-subscription-schedule", "아파트 청약 일정", "모집공고·경쟁률"],
+  ["housing-subscription-score", "청약 가점 계산기", "당첨 가점 비교"],
+  ["loan-calculator", "대출 이자 계산기", "월 상환액 계산"],
+];
+
+export function renderArticleToolNav(
+  post: PostRow,
+  siteUrl: string,
+  availablePages: ReadonlySet<string>,
+): string {
+  if (
+    post.is_password_protected === 1 ||
+    (post.category_slug !== "economy" && post.category_slug !== "society") ||
+    isUnindexedCategory(post.category_slug)
+  ) {
+    return "";
+  }
+  const subject = plainText(`${post.title}. ${post.excerpt}`);
+  if (bmArticleTool(subject) !== null) {
+    return "";
+  }
+  const baseUrl = normalizeSiteUrl(siteUrl);
+  const items = CORE_TOOL_LINKS.filter(([slug]) => availablePages.has(slug)).map(
+    ([slug, label, hint]) =>
+      `<li><a href="${escapeHtml(`${baseUrl}/${slug}/`)}">${escapeHtml(label)}<span>${escapeHtml(hint)}</span></a></li>`,
+  );
+  if (items.length === 0) {
+    return "";
+  }
+  return `<nav class="bm-hubs bm-tool-nav" aria-labelledby="bm-tool-nav-title"><h2 id="bm-tool-nav-title">청약·대출 도구 바로가기</h2><ul class="bm-hubs__list">${items.join("")}</ul></nav>`;
 }
 
 export const BM_POST_FOOTER_EXTRA = `<div class="bm-progress" aria-hidden="true"></div>
@@ -897,6 +936,7 @@ export interface ArticleRenderContext {
   readonly relatedPosts: readonly PostRow[];
   readonly prevPost?: PostRow | null;
   readonly nextPost?: PostRow | null;
+  readonly partnersEnabled?: boolean;
   readonly nowMs?: number;
 }
 
@@ -951,12 +991,13 @@ export function renderFullArticle(ctx: ArticleRenderContext): string {
     ctx.mediaById,
   );
   const share = renderShareBar(url, ctx.post.title);
+  const toolNav = renderArticleToolNav(ctx.post, ctx.siteUrl, ctx.availablePages);
   const subscribe = renderSubscribeBox(ctx.post, ctx.siteUrl, ctx.availablePages);
   const disclosure =
     ctx.post.category_slug !== "digest" && ctx.post.is_password_protected === 0
       ? bmArticleDisclosure(ctx.post.id, ctx.siteUrl)
       : "";
-  const partners = renderPartnersBanner();
+  const partners = renderPartnersBanner(ctx.partnersEnabled !== false);
 
   const navParts: string[] = [];
   if (ctx.prevPost) {
@@ -988,10 +1029,9 @@ ${body}
 ${hubs}
 ${related}
 ${share}
-${subscribe}
+${toolNav ? `${toolNav}\n` : ""}${subscribe}
 ${disclosure}
-${partners}
-<footer class="entry-meta">${postNav}</footer>
+${partners ? `${partners}\n` : ""}<footer class="entry-meta">${postNav}</footer>
 </div>
 </article>`;
 }

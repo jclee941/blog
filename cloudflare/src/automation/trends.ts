@@ -30,6 +30,10 @@ const PROMO_HEADLINE =
   /VIP|원데이\s*패스|팝업\s*스토어|한정판\s*굿즈|프로모션|경품\s*이벤트|(?:기프트\s*카드|사은|스페셜|명품|백화점).{0,16}(?:패키지|세트|행사|증정)/iu;
 const CONSUMER_RIGHTS_HEADLINE =
   /환급|개편|규제|법안|약관|수수료|피해|주의보|리콜|지원금|보조금|세금|공제/u;
+const EPHEMERAL_WIRE_HEADLINE =
+  /(?:세미나|포럼|심포지엄|컨퍼런스|콘퍼런스|워크숍|토론회|간담회|설명회)(?:\s*(?:개최|열어|열려|성료|진행|마쳐))?|라운드\s*테이블|(?:견본\s*주택|모델\s*하우스).{0,24}(?:방문|인파|북적|성황|몰려|발길|오픈\s*첫날)|방문객.{0,12}(?:명|북적|성황|몰려)|(?:업무\s*협약(?:\s*\(MOU\))?|MOU)\s*(?:체결|맺어)|(?:시상식|표창|기념식|출범식|발대식)\s*(?:개최|열어|열려|성료|진행)?/u;
+const ACTIONABLE_CHANGE_HEADLINE =
+  /개편|개정|시행|확대|축소|완화|강화|상향|하향|인하|인상|동결|유예|연장|신설|폐지|도입|변경|지급|환급|공제|법안|규제|약관|수수료|분양가|모집\s*공고|입주자\s*모집|청약\s*일정|청약\s*접수|지원\s*대상|적용\s*대상|자격\s*요건|소득\s*기준|자산\s*기준|대출\s*한도|세율|지원금|보조금|대책|피해|주의보|리콜/u;
 
 const KNOWN_NEWS_OUTLETS = [
   "중앙일보",
@@ -64,10 +68,18 @@ export function screeningOrder<
   const released: T[] = [];
   const practical: T[] = [];
   const rest: T[] = [];
+  const demoted: T[] = [];
   for (const cluster of clusters) {
     const release = cluster.news.some((news) => official.has(news.outlet));
     const promo =
       PROMO_HEADLINE.test(cluster.keyword) && !CONSUMER_RIGHTS_HEADLINE.test(cluster.keyword);
+    const ephemeral =
+      EPHEMERAL_WIRE_HEADLINE.test(cluster.keyword) &&
+      !ACTIONABLE_CHANGE_HEADLINE.test(cluster.keyword);
+    if (ephemeral) {
+      demoted.push(cluster);
+      continue;
+    }
     const headline = PRACTICAL_HEADLINE.test(cluster.keyword) && !promo;
     (release && headline ? both : release ? released : headline ? practical : rest).push(cluster);
   }
@@ -77,7 +89,7 @@ export function screeningOrder<
   ])
     .flat()
     .filter((cluster): cluster is T => cluster !== undefined);
-  return [...both, ...turns, ...rest];
+  return [...both, ...turns, ...rest, ...demoted];
 }
 
 export function pressReleasesFirst<T extends { readonly outlet: string }>(

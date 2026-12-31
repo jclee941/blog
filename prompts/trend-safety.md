@@ -21,6 +21,7 @@ Deny a topic when it is mainly about ANY of the following:
 - consumer product/gadget launches (smartphones, AI glasses, cars, games, retail/food items), technology/AI research, cybersecurity CVEs, space launches, or department store/brand VIP promotions and events;
 - celebrity/entertainment gossip, broadcast episodes, sports matches/transfers, cultural festivals, museum/concert tours, travel promos, weather forecasts, or regional agricultural/university news;
 - foreign countries' domestic or municipal rules with no direct impact on Korean household finance or Korean public policy;
+- low-search-value ephemeral wire items with no concrete policy, rate, tax, eligibility, limit, or deadline change (such as one-off seminars, roundtables, forums, symposiums, workshops, policy briefings, MOU signings, award/commendation ceremonies, or model-home opening visitor-count recaps like "세미나 개최", "라운드테이블", "견본주택 방문");
 - single-day school/exam logistics (unless tied to nationwide financial/welfare support),
   headlines with too little substance to explain what happened, its background, and
   why it matters, or generic keywords whose headlines cover unrelated stories.
@@ -32,7 +33,7 @@ For every topic also give the one category that best fits its headlines:
 "society" (pensions, retirement/labor standards, welfare grants, public administrative rules for citizens),
 "entertainment", "sports", "tech", or "life".
 
-Set "lasting" to true ONLY when readers will keep looking the topic up for days or weeks to check eligibility, rates, tax rules, deadlines, or application steps across the five core domains above. Set "lasting" to false for all transient news (daily price moves, corporate results, gossip, product announcements, one-off events).
+Set "lasting" to true ONLY when readers will keep looking the topic up for days or weeks to check eligibility, rates, tax rules, deadlines, or application steps across the five core domains above. Set "lasting" to false for all transient news (daily price moves, corporate results, gossip, product announcements, one-off events, seminars, roundtables, MOUs, and model-home visitor counts).
 
 Give exactly one decision per input topic, in input order, with the keyword
 exactly as given. Reply with only this JSON shape and no other fields or
