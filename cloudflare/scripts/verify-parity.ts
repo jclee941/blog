@@ -39,7 +39,14 @@ const CALCULATOR_PAGES = new Set<string>(["/housing-subscription-score/", "/loan
 
 const SCHEDULE_PAGES = new Set<string>(["/housing-subscription-schedule/"]);
 
-const EXCLUDED_POST_PREFIXES = ["/category/", "/tag/", "/page/", "/author/", "/wp-"] as const;
+const EXCLUDED_POST_PREFIXES = [
+  "/category/",
+  "/tag/",
+  "/page/",
+  "/author/",
+  "/wp-",
+  "/housing/",
+] as const;
 
 function readIndexNowKeyFromEnv(): string | null {
   const key = process.env["INDEXNOW_KEY"]?.trim();
@@ -329,6 +336,31 @@ async function main(): Promise<void> {
       ? "no post URLs found in sitemap"
       : `checked=${checkedPosts} failed=${failedPosts.length}${failedPosts.length > 0 ? ` sample=${failedPosts.slice(0, 5).join("; ")}` : ""}`,
   );
+
+  // 11b. Optional apartment complex detail pages (/housing/<key>/) in wp-sitemap.xml.
+  const housingPaths = [...new Set(sitemapPaths)].filter((p) => p.startsWith("/housing/"));
+  if (housingPaths.length > 0) {
+    const sampleHousing = housingPaths.slice(0, 10);
+    const failedHousing: string[] = [];
+    for (const housingPath of sampleHousing) {
+      const res = await fetchText(`${opts.baseUrl}${housingPath}`);
+      const hasWebPageLd =
+        res.body.includes('"@type":"WebPage"') || res.body.includes('"@type": "WebPage"');
+      const hasOgTitle =
+        res.body.includes('property="og:title"') || res.body.includes("property='og:title'");
+      const hasDataBlock = res.body.includes("bm-data");
+      if (res.status !== 200 || !hasWebPageLd || !hasOgTitle || !hasDataBlock) {
+        failedHousing.push(
+          `${housingPath}(status=${res.status},ld=${hasWebPageLd},og=${hasOgTitle},data=${hasDataBlock})`,
+        );
+      }
+    }
+    record(
+      "sitemap-housing",
+      failedHousing.length === 0,
+      `checked=${sampleHousing.length} total=${housingPaths.length} failed=${failedHousing.length}${failedHousing.length > 0 ? ` sample=${failedHousing.slice(0, 5).join("; ")}` : ""}`,
+    );
+  }
 
   let checkedImages = 0;
   const failedImages: string[] = [];
