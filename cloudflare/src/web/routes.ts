@@ -16,6 +16,15 @@ import {
   unlistedCategories,
 } from "./categories";
 import {
+  buildComplexDescription,
+  buildComplexTitle,
+  complexPagePath,
+  isValidComplexKey,
+  loadComplexByKey,
+  loadComplexCatalog,
+  renderComplexMainHtml,
+} from "./complex-page";
+import {
   compactWhitespace,
   encodeSlugPath,
   escapeHtml,
@@ -27,6 +36,7 @@ import {
   plainText,
   stripShortcodes,
   stripTags,
+  toKstParts,
   toW3c,
   trimWords,
 } from "./escape";
@@ -1732,6 +1742,75 @@ async function handleContactPost(
   });
 }
 
+async function renderComplexPage(
+  env: Env,
+  rawKey: string,
+  url: URL,
+  method: string,
+  requireTrailingSlash: boolean,
+): Promise<Response> {
+  const key = safeDecodeSegment(rawKey);
+  const db = getReadDb(env);
+  if (!isValidComplexKey(key)) {
+    return renderNotFound(env, method, undefined, db);
+  }
+  const complex = await loadComplexByKey(db, key);
+  if (!complex) {
+    return renderNotFound(env, method, undefined, db);
+  }
+  const siteUrl = normalizeSiteUrl(env.SITE_URL);
+  const pagePath = complexPagePath(complex.key);
+  if (requireTrailingSlash) {
+    return canonicalRedirect(`${siteUrl}${pagePath}${url.search}`);
+  }
+
+  const siteName = env.SITE_NAME || "오늘의 온도";
+  const homeUrl = `${siteUrl}/`;
+  const canonicalUrl = `${siteUrl}${pagePath}`;
+  const todayIso = toKstParts(Date.now()).isoDate;
+  const shell = await loadShellData(env, db);
+  const { publisher } = buildOrgAndPublisher(siteName, siteUrl);
+  const title = buildComplexTitle(complex, siteName);
+  const description = buildComplexDescription(complex);
+
+  const html = renderLayout({
+    env,
+    cssVersion: shell.cssVersion,
+    bodyClass: "page-template-default page separate-containers",
+    currentPath: pagePath,
+    navCategories: shell.navCategories,
+    availablePages: shell.availablePages,
+    head: {
+      title,
+      description,
+      canonicalUrl,
+      ogType: "website",
+      jsonLd: [
+        {
+          "@type": "WebPage",
+          name: title,
+          description,
+          url: canonicalUrl,
+          inLanguage: "ko-KR",
+          dateModified: toW3c(complex.updatedAt),
+          isPartOf: { "@type": "WebSite", name: siteName, url: homeUrl },
+          publisher,
+        },
+        buildBreadcrumbs([
+          ["홈", homeUrl],
+          ["아파트 청약 일정", `${siteUrl}/housing-subscription-schedule/`],
+          [complex.name, canonicalUrl],
+        ]),
+      ],
+    },
+    mainHtml: renderComplexMainHtml(complex, siteUrl, todayIso),
+  });
+
+  return htmlResponse(html, 200, method, {
+    ...(url.search === "" ? { cacheControl: PUBLIC_CACHE_CONTROL } : {}),
+  });
+}
+
 async function renderNotFound(
   env: Env,
   method: string,
@@ -1883,10 +1962,11 @@ async function renderSitemap(env: Env, method: string): Promise<Response> {
   const siteUrl = normalizeSiteUrl(env.SITE_URL);
   const homeUrl = `${siteUrl}/`;
   const db = getReadDb(env);
-  const [blocks, pagesMap, hubCounts] = await Promise.all([
+  const [blocks, pagesMap, hubCounts, complexes] = await Promise.all([
     loadAllDataBlocks(db),
     loadPublishedPages(db),
     loadHubCounts(db),
+    loadComplexCatalog(db),
   ]);
 
   const excl = unindexedSqlPlaceholders(1);
@@ -1984,6 +2064,14 @@ async function renderSitemap(env: Env, method: string): Promise<Response> {
         lastmod: toW3c(t.lastmod),
       });
     }
+  }
+
+  // 6. Permanent apartment complex landing pages
+  for (const complex of complexes) {
+    entries.push({
+      loc: `${siteUrl}${complexPagePath(complex.key)}`,
+      lastmod: toW3c(complex.updatedAt),
+    });
   }
 
   const urlsXml = entries
@@ -2315,6 +2403,12 @@ async function routeInner(request: Request, env: Env, ctx: ExecutionContext): Pr
       return canonicalRedirect(`${siteUrl}/tag/${encodeSlugPath(tag.slug)}/${url.search}`);
     }
     return renderTag(env, tagMatch[1], 1, method, hasSearchQuery);
+  }
+
+  // 11b. Apartment complex detail pages (/housing/<key>/)
+  const housingMatch = /^\/housing\/([^/]+)\/?$/.exec(path);
+  if (housingMatch && housingMatch[1]) {
+    return renderComplexPage(env, housingMatch[1], url, method, !path.endsWith("/"));
   }
 
   // 12. Single-segment post/page slug (or 410 Gone for retired posts)

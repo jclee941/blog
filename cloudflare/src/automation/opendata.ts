@@ -1,5 +1,12 @@
 import { z } from "zod";
 import type { ComplexIndexEntry, Env, OpenDataBlockName } from "../types";
+import {
+  COMPLEX_CATALOG_KEY,
+  COMPLEX_CATALOG_LIMIT,
+  mergeComplexSnapshots,
+  parseComplexCatalog,
+  type ComplexSnapshot,
+} from "../web/complex-page";
 import { koreanTime, kstDay, sendSlack, slackChannel } from "./alerts";
 import { pingIndexNow, purgeEdgeCache, submitGscSitemap } from "./discovery";
 import { parseSettings } from "./env";
@@ -669,12 +676,14 @@ const complexLink = (complex: Complex) =>
   complex.url
     ? `<a href="${html(complex.url)}" rel="noopener">${html(complex.name)}</a>`
     : html(complex.name);
+const complexDetailLink = (complex: Complex) =>
+  `<a href="/housing/${complex.key}/" aria-label="${html(complex.name)} 분양가·청약 일정·경쟁률 상세">상세 보기</a>`;
 const complexAttributes = (complex: Complex, section: string) =>
   `id="housing-${section}-${complex.key}" data-complex-key="${complex.key}" data-complex-name="${html(complex.name)}"`;
 const scheduleAttributes = (complex: Complex, section: string) =>
   `${complexAttributes(complex, section)} data-supply-region="${html(complex.supplyRegion)}"`;
 const complexCell = (complex: Complex, note: string) =>
-  `${complexLink(complex)}<small>${html(note)}</small>`;
+  `${complexLink(complex)}<small>${html(note)} · ${complexDetailLink(complex)}</small>`;
 const rateLabel = (rate: number) => `${rate.toFixed(rate < 10 ? 2 : 1)} 대 1`;
 const source = (text: string, dataset: string) =>
   `<p class="bm-data__source">자료: <a href="https://www.data.go.kr/data/${dataset}/openapi.do">${html(text)}(공공데이터포털)</a></p>`;
@@ -770,7 +779,7 @@ function complexCard(
   const status = receptionStatus(complex, today);
   return `<article class="bm-apt" ${scheduleAttributes(complex, `week-${weekStart}`)} data-as-of="${today}"><h3>${complexLink(complex)}</h3><p class="bm-apt__meta">${html(
     meta.join(" · "),
-  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl>${details}</article>`;
+  )}</p><p class="bm-apt__status bm-apt__status--${status.state}">${html(`${today} (KST) 기준 · ${status.label}`)}</p><dl>${facts.join("")}</dl>${details}<p><a href="/housing/${complex.key}/" aria-label="${html(complex.name)} 분양가·청약 일정·경쟁률 상세">${html(complex.name)} 상세 보기 &rarr;</a></p></article>`;
 }
 
 function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
@@ -799,11 +808,78 @@ function scheduleLead({ thisWeek, nextWeek }: Schedule, today: Day): string {
   return `이번 주(${week})에는 전국 ${count(thisWeek.complexes.length)}개 단지에서 ${supply}. 지역별로는 ${named}${ranked.length > 3 ? " 등" : ""}입니다.${ahead}`;
 }
 
+interface BlockBuildResult {
+  readonly html: string;
+  readonly snapshots: readonly ComplexSnapshot[];
+}
+
+function toComplexSnapshot(
+  complex: Complex,
+  extras: {
+    readonly models?: readonly z.output<typeof ModelSchema>[];
+    readonly competition?: Competition | null;
+    readonly scoreCutoffs?: Cutoffs | null;
+  },
+  updatedAt: string,
+): ComplexSnapshot {
+  return {
+    key: complex.key,
+    name: complex.name,
+    region: complex.region,
+    supplyRegion: complex.supplyRegion,
+    kind: complex.kind,
+    households: complex.households,
+    reception: complex.reception,
+    phases: complex.phases,
+    winners: complex.winners,
+    contract: complex.contract,
+    moveIn: complex.moveIn,
+    priceCap: complex.priceCap,
+    url: complex.url,
+    models: extras.models ?? [],
+    competition: extras.competition ?? null,
+    scoreCutoffs: extras.scoreCutoffs ?? null,
+    updatedAt,
+  };
+}
+
+async function upsertComplexCatalog(
+  db: D1Database,
+  incoming: readonly ComplexSnapshot[],
+): Promise<readonly string[]> {
+  if (incoming.length === 0) return [];
+  const existingRow = await db
+    .prepare("SELECT value_json FROM kv_options WHERE key = ?1 LIMIT 1")
+    .bind(COMPLEX_CATALOG_KEY)
+    .first<{ value_json: string }>();
+  const existing = parseComplexCatalog(existingRow?.value_json);
+  const nowIso = new Date().toISOString();
+  const { catalog, changedKeys, didChange } = mergeComplexSnapshots(
+    existing,
+    incoming,
+    nowIso,
+    COMPLEX_CATALOG_LIMIT,
+  );
+  if (!didChange) return [];
+  const nowSec = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      `INSERT INTO kv_options (key, value_json, updated_at)
+       VALUES (?1, ?2, ?3)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(COMPLEX_CATALOG_KEY, JSON.stringify(catalog), nowSec)
+    .run();
+  return changedKeys;
+}
+
 async function scheduleBlock(
   complexes: readonly Complex[],
   today: Day,
   context: OpenDataContext,
-): Promise<string> {
+): Promise<BlockBuildResult> {
   const view = schedule(complexes, today);
   const prices = new Map<string, z.output<typeof ModelSchema>[]>();
   for (const complex of [...view.thisWeek.complexes, ...view.nextWeek.complexes]) {
@@ -812,11 +888,34 @@ async function scheduleBlock(
     prices.set(complex.key, models);
   }
   const rated: { complex: Complex; result: Competition | null }[] = [];
+  const competitionByKey = new Map<string, Competition | null>();
   for (const complex of view.closed) {
     const result = competition(
       await fetchRows(APPLYHOME.competition, byNotice(complex), CompetitionSchema, context),
     );
     rated.push({ complex, result });
+    competitionByKey.set(complex.key, result);
+  }
+  const nowIso = new Date().toISOString();
+  const snapshotByKey = new Map<string, ComplexSnapshot>();
+  for (const complex of [
+    ...view.thisWeek.complexes,
+    ...view.nextWeek.complexes,
+    ...view.winners,
+    ...view.closed,
+  ]) {
+    if (snapshotByKey.has(complex.key)) continue;
+    snapshotByKey.set(
+      complex.key,
+      toComplexSnapshot(
+        complex,
+        {
+          models: prices.get(complex.key) ?? [],
+          competition: competitionByKey.get(complex.key) ?? null,
+        },
+        nowIso,
+      ),
+    );
   }
   const rendered = new Set<string>();
   const cards = (
@@ -847,7 +946,7 @@ async function scheduleBlock(
     ...(view.winners.length ? ['<a href="#housing-winners">당첨자 발표</a>'] : []),
     ...(rated.length ? ['<a href="#housing-competition">마감 단지 경쟁률</a>'] : []),
   ];
-  return [
+  const blockHtml = [
     `<p data-week-start="${view.thisWeek.week.from}">${html(scheduleLead(view, today))}</p>`,
     `<nav class="bm-schedule-nav" aria-label="청약 일정 바로가기">${links.join(" ")}</nav>`,
     `<h2 id="housing-this-week">이번 주 청약 접수 (${spanLabel(view.thisWeek.week, today, false)})</h2>`,
@@ -909,13 +1008,14 @@ async function scheduleBlock(
         ]
       : []),
   ].join("");
+  return { html: blockHtml, snapshots: [...snapshotByKey.values()] };
 }
 
 async function scoresBlock(
   complexes: readonly Complex[],
   today: Day,
   context: OpenDataContext,
-): Promise<string> {
+): Promise<BlockBuildResult> {
   const announced = complexes
     .filter(
       ({ kind, winners }) =>
@@ -946,7 +1046,11 @@ async function scoresBlock(
     .filter((row) => row.month === newest && row.residence === "해당지역")
     .sort((a, b) => b.average - a.average);
   if (!scored.length && !regional.length) throw new WorkerError("opendata-empty");
-  return [
+  const nowIso = new Date().toISOString();
+  const snapshots = scored.map(({ complex, result }) =>
+    toComplexSnapshot(complex, { scoreCutoffs: result }, nowIso),
+  );
+  const blockHtml = [
     ...(scored.length
       ? [
           "<h2>최근 당첨 가점</h2>",
@@ -999,6 +1103,7 @@ async function scoresBlock(
         ]
       : []),
   ].join("");
+  return { html: blockHtml, snapshots };
 }
 
 function rateButton(
@@ -1333,28 +1438,35 @@ export async function publishOpenData(
   const today = kstDay(new Date());
   let announced: Promise<Complex[]> | undefined;
   const complexes = () => (announced ??= announcements(today, context));
-  const housingBlocks: readonly (readonly [OpenDataBlockName, () => Promise<string>])[] = [
-    ["housing-schedule", async () => scheduleBlock(await complexes(), today, context)],
-    ["housing-scores", async () => scoresBlock(await complexes(), today, context)],
-  ];
-  const loanBlocks: readonly (readonly [OpenDataBlockName, () => Promise<string>])[] = [
-    ["loan-didimdol", () => didimdolBlock(today, context)],
-    ["loan-jeonse", () => jeonseBlock(today, context)],
+  const housingBlocks: readonly (readonly [OpenDataBlockName, () => Promise<BlockBuildResult>])[] =
+    [
+      ["housing-schedule", async () => scheduleBlock(await complexes(), today, context)],
+      ["housing-scores", async () => scoresBlock(await complexes(), today, context)],
+    ];
+  const loanBlocks: readonly (readonly [OpenDataBlockName, () => Promise<BlockBuildResult>])[] = [
+    ["loan-didimdol", async () => ({ html: await didimdolBlock(today, context), snapshots: [] })],
+    ["loan-jeonse", async () => ({ html: await jeonseBlock(today, context), snapshots: [] })],
   ];
 
   type BlockOutcome =
     | { readonly ok: true; readonly changed: boolean; readonly at: number }
     | { readonly ok: false; readonly code: string; readonly at: number };
   const outcomes = new Map<OpenDataBlockName, BlockOutcome>();
+  const changedComplexKeys = new Set<string>();
 
   const runLane = async (
-    lane: readonly (readonly [OpenDataBlockName, () => Promise<string>])[],
+    lane: readonly (readonly [OpenDataBlockName, () => Promise<BlockBuildResult>])[],
   ): Promise<void> => {
     for (const [block, build] of lane) {
       const started = performance.now();
       try {
-        const blockHtml = await build();
-        const { changed } = await upsertOpenDataBlock(env.DB, block, blockHtml);
+        const built = await build();
+        const { changed } = await upsertOpenDataBlock(env.DB, block, built.html);
+        if (built.snapshots.length > 0) {
+          for (const key of await upsertComplexCatalog(env.DB, built.snapshots)) {
+            changedComplexKeys.add(key);
+          }
+        }
         outcomes.set(block, { ok: true, changed, at: Date.now() });
       } catch (error) {
         const failure = localFailure(error, signal);
@@ -1407,14 +1519,16 @@ export async function publishOpenData(
 
   if (!published.length) throw new WorkerError("opendata-unavailable", true);
 
-  if (changedBlocks.length > 0 && env.STAGING_MODE !== "true") {
+  if ((changedBlocks.length > 0 || changedComplexKeys.size > 0) && env.STAGING_MODE !== "true") {
     const siteUrl = env.SITE_URL.replace(/\/$/, "");
     const changedPageUrls = [
       ...new Set(changedBlocks.map((name) => `${siteUrl}/${BLOCK_TO_SLUG[name]}/`)),
     ];
+    const changedComplexUrls = [...changedComplexKeys].map((key) => `${siteUrl}/housing/${key}/`);
     const includeHome = changedBlocks.includes("housing-schedule");
     const cacheUrls = [
       ...changedPageUrls,
+      ...changedComplexUrls,
       `${siteUrl}/wp-sitemap.xml`,
       `${siteUrl}/sitemap.xml`,
       ...(includeHome ? [`${siteUrl}/`] : []),
@@ -1422,7 +1536,7 @@ export async function publishOpenData(
     await purgeEdgeCache(cacheUrls);
     await pingIndexNow(
       env,
-      changedPageUrls,
+      [...changedPageUrls, ...changedComplexUrls],
       includeHome,
       `opendata:${changedBlocks.join(",")}`,
       signal,
